@@ -13,7 +13,7 @@ local FILES = {"Debug","Version","Comm","Repair","Bounty","Sync","Crafting/Clien
     "Crafting/Professions","Crafting/ProfDirectory","Crafting/ProfSync","Crafting/CraftOrders","Crafting/Sync",
     "Crafting/Page","MemberGear"}
 local function client(first, surname)
-    local c = {guild=7, name=first.." "..surname, whisperName=first.."-"..surname, tickers={}, frames={},
+    local c = {guild=7, name=first.." "..surname, whisperName=first.."-"..surname, tickers={}, frames={}, roster={},
         gear={[16]="|cff00ff00|Hitem:123:0|h[Sword]|h|r"}}
     local comm, handlers = {}, {}
     function comm.RegisterComm(_,prefix,callback) handlers[prefix]=callback end
@@ -40,7 +40,7 @@ local function client(first, surname)
         GetProfessions=function() if first=="Second" then return 1 end end,
         GetProfessionInfo=function() return "Alchemy",nil,150,150,nil,nil,171 end,
         IsPlayerSpell=function(id) return id==2329 end,
-        GetNumGuildMembers=function() return 0 end,
+        GetNumGuildMembers=function() return #c.roster end, GetGuildRosterInfo=function(i) return c.roster[i] end,
         GetInventoryItemLink=function(_,slot) return c.gear[slot] end,
         GetInventoryItemID=function() return nil end,
         UnitRace=function() return "Human","Human",1 end, UnitSex=function() return 2 end,
@@ -216,8 +216,16 @@ assert(logged(a,"bounced, sent on the guild channel")==1)
 
 -- A whisper is read only from a member heard on the guild channel.
 local stranger=wire:EncodeForWoWAddonChannel(codec:Serialize({v=2,g="7",d="bounty",a="hello",p=false}))
+a.roster={"Second-Lemon"}
 a.receive("EVRSync2",stranger,"WHISPER","Stranger Lemon")
 assert(logged(a,"whisper from Stranger Lemon  ·  not heard in the guild")==1)
+-- At login a guildmate may whisper an answer before this copy hears them on the guild channel:
+-- one on the guild roster is read.
+a.roster={"Second-Lemon","Stranger-Lemon"}
+a.receive("EVRSync2",stranger,"WHISPER","Stranger Lemon")
+assert(logged(a,"%[Bounty In%]  hello %(asks for revisions%) from Stranger Lemon")==1)
+assert(logged(a,"whisper from Stranger Lemon  ·  not heard in the guild")==1)
+a.roster={}
 -- The ask limit: twice in a row at most, then a rest, then asking starts over; a new version of
 -- the entry is asked for at once.
 local asker=a.Repair.Asker(10,2,100)

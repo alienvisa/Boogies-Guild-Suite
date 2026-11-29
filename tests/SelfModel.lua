@@ -47,10 +47,18 @@ C_Club={GetGuildClubId=function() return 7 end}
 GetInventoryItemLink=noop
 GetInventorySlotInfo=noop
 function hooksecurefunc(obj,k,fn) obj[k]=fn end
+local logged={}
 local addon={Crafting={Compat={IsSecret=function() return false end},BindGuild=noop,
-    Professions={Get=noop},ProfCatalog={professions={}}},Profile={Get=noop,Request=noop}}
+    Professions={Get=noop},ProfCatalog={professions={}}},Profile={Get=noop,Request=noop},
+    Log=function(cat,fmt,...) logged[#logged+1]="["..cat.."]  "..string.format(fmt,...) end}
+local function wasLogged(pattern) for _,l in ipairs(logged) do if l:find(pattern) then return true end end end
 assert(loadfile("EVILRises/Bounty.lua"))("EVILRises",addon)
-function UnitFullName() return "Sticky","Tickle" end
+local units={player={"Sticky","Tickle"}}
+function UnitFullName(unit) local u=units[unit] if u then return u[1],u[2] end end
+function UnitIsPlayer(unit) return units[unit]~=nil end
+UnitGUID=function() return nil end
+IsInRaid=function() return false end
+GetNumGroupMembers=function() return 0 end
 assert(loadfile("EVILRises/MemberFlyout.lua"))("EVILRises",addon)
 listener.scripts.OnEvent(nil,"ADDON_LOADED")
 assert(model.visible and model.unit=="player" and model.dressed and model.camera==0)
@@ -97,6 +105,24 @@ model.worn={}
 card:DisplayMember()
 assert(model.visible==false and #model.worn==0 and said["Model shows when they are nearby"])
 missing.SetCustomRace=nil
+-- The card gives no GUID: a guildmate in the target is found by name and drawn live. Targeting
+-- them with the card open redraws it.
+local timers=0
+C_Timer={After=function(_,fn) timers=timers+1 fn() end}
+units.target={"Near","Lemon"}
+card.info={name="Near Lemon"}
+card:DisplayMember()
+assert(model.visible==false and wasLogged("%[Card%]  Near Lemon  ·  the client will not draw target  ·  the card gives no GUID"))
+methods.CanSetUnit=function() return true end
+units.target=nil
+card:DisplayMember()
+assert(model.visible==false and wasLogged("%[Card%]  Near Lemon  ·  not nearby, no model"))
+units.target={"Near","Lemon"}
+listener.scripts.OnEvent(nil,"PLAYER_TARGET_CHANGED")
+assert(timers==1)
+assert(model.visible and model.unit=="target" and wasLogged("%[Card%]  Near Lemon  ·  drawn live from target"))
+units.target=nil
+methods.CanSetUnit=function() return false end
 -- Close enough for a nameplate: drawn live, and remembered once the model loads.
 local remembered={}
 addon.Profile.Remember=function(key,unit) remembered[#remembered+1]={key,unit} end
@@ -109,8 +135,7 @@ assert(model.unit=="nameplate3")
 model.scripts.OnModelLoaded(model)
 assert(#remembered==1 and remembered[1][1]=="Far Lemon" and remembered[1][2]=="nameplate3")
 -- Nameplates for other players do not redraw the flyout; the shown member's do.
-local timers=0
-C_Timer={After=function() timers=timers+1 end}
+timers=0
 listener.scripts.OnEvent(nil,"NAME_PLATE_UNIT_ADDED","nameplate9")
 listener.scripts.OnEvent(nil,"UPDATE_MOUSEOVER_UNIT")
 assert(timers==0)

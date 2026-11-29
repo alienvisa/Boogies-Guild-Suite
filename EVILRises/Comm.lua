@@ -205,6 +205,17 @@ local function dispatch(label, area, action, payload, sender, target, bytes, gui
     spec.handle(action, payload, sender, { target = target, bytes = bytes, channel = channel })
 end
 
+-- Whether `key` is on the guild roster. At login guildmates may whisper an answer before this
+-- copy hears them on the guild channel.
+local function onRoster(key)
+    if not (GetNumGuildMembers and GetGuildRosterInfo) then return false end
+    for i = 1, GetNumGuildMembers() or 0 do
+        local full = GetGuildRosterInfo(i)
+        if type(full) == "string" and owner(full) == key then return true end
+    end
+    return false
+end
+
 -- Own messages come back on the guild channel, and a sender must be a named player.
 local function fromGuildmate(sender)
     local from = type(sender) == "string" and owner(sender)
@@ -228,17 +239,24 @@ end
 comm.RegisterComm(Comm, PREFIX, function(_, message, channel, sender)
     if not fromGuildmate(sender) then return end
     if channel == "WHISPER" then
-        local peer = peers[owner(sender)]
+        local key = owner(sender)
+        local peer = peers[key]
         if not (peer and peer.guild and peer.guild == guildID()) then
-            logSync("drop", "Sync", "whisper from %s  ·  not heard in the guild", sender)
-            return
+            if not (guildID() and onRoster(key)) then
+                logSync("drop", "Sync", "whisper from %s  ·  not heard in the guild", sender)
+                return
+            end
+            peer = peer or {}
+            peers[key] = peer
+            peer.guild = guildID()
         end
     end
     local raw = decode("Sync", message, channel, sender, MAX_BYTES, true)
     if not raw then return end
     local ok, m = codec:Deserialize(raw)
     if not ok or type(m) ~= "table" or type(m.v) ~= "number" or type(m.d) ~= "string" then
-        logSync("drop", "Sync", "from %s  ·  could not read", sender)
+        logSync("drop", "Sync", "from %s on %s  ·  %d bytes  ·  could not read (%s)", sender, channel, #message,
+            not ok and tostring(m) or "not a message")
         return
     end
     local spec = areas[m.d]
