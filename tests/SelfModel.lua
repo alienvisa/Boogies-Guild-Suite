@@ -135,6 +135,37 @@ card:DisplayMember()
 assert(model.unit=="nameplate3")
 model.scripts.OnModelLoaded(model)
 assert(#remembered==1 and remembered[1][1]=="Far Lemon" and remembered[1][2]=="nameplate3")
+-- Each model is framed as it loads (the camera kept the last model's framing), and the wheel
+-- zooms between the whole figure and close up; another member starts from the whole figure.
+local refreshed=0
+methods.RefreshCamera=function() refreshed=refreshed+1 end
+methods.SetPortraitZoom=function(self,z) self.zoom=z end
+model.scripts.OnModelLoaded(model)
+assert(refreshed==1 and model.zoom==0 and model.camera==0)
+local function wheel(delta,times) for _=1,times do model.scripts.OnMouseWheel(model,delta) end end
+wheel(1,3)
+assert(math.abs(model.zoom-0.3)<1e-9)
+wheel(1,20)
+assert(math.abs(model.zoom-0.9)<1e-9)
+model.scripts.OnModelLoaded(model)            -- a reload keeps the zoom
+assert(math.abs(model.zoom-0.9)<1e-9)
+wheel(-1,20)
+assert(model.zoom==0)
+wheel(1,2)
+card.info={name="Sticky Tickle",isSelf=true}
+card:DisplayMember()
+assert(model.zoom==0)
+-- Without portrait zoom, the wheel moves the camera from where the load framed it.
+missing.SetPortraitZoom=true
+methods.GetCameraDistance=function() return 5 end
+methods.SetCameraDistance=function(self,d) self.distance=d end
+model.scripts.OnModelLoaded(model)
+wheel(1,1)
+assert(math.abs(model.distance-4.7)<1e-9)
+missing.SetPortraitZoom=nil
+methods.RefreshCamera,methods.SetPortraitZoom,methods.GetCameraDistance,methods.SetCameraDistance=nil,nil,nil,nil
+card.info={name="Far Lemon",guid="Player-4"}
+card:DisplayMember()
 -- Nameplates for other players do not redraw the flyout; the shown member's do.
 timers=0
 listener.scripts.OnEvent(nil,"NAME_PLATE_UNIT_ADDED","nameplate9")
