@@ -67,8 +67,36 @@ local function outfit()
         end
     end
 end
+-- How close the camera is: 0 frames the whole figure, ZOOM_MAX the closest the wheel goes.
+local ZOOM_STEP,ZOOM_MAX=0.1,0.9
+local zoom,baseDistance,loggedView=0
+local function applyZoom()
+    if model.SetPortraitZoom then
+        pcall(model.SetPortraitZoom,model,zoom)
+    elseif baseDistance and model.SetCameraDistance then
+        pcall(model.SetCameraDistance,model,baseDistance*(1-zoom*0.6))
+    end
+end
+-- A camera set before a model loads keeps the framing of the model before it: a gnome's framing
+-- on a taller guildmate shows only their head. Frame each model as it loads, then zoom.
+local function frameModel()
+    pcall(model.SetCamera,model,0)
+    if model.RefreshCamera then pcall(model.RefreshCamera,model) end
+    baseDistance=nil
+    if model.GetCameraDistance then
+        local ok,d=pcall(model.GetCameraDistance,model)
+        if ok and type(d)=="number" and d>0 then baseDistance=d end
+    end
+    applyZoom()
+    if not loggedView then
+        loggedView=true
+        log("Card","Model framed: camera distance %s, zoom by %s",tostring(baseDistance),
+            model.SetPortraitZoom and "portrait zoom" or "camera distance")
+    end
+end
 local function setModel(key,unit,info,p)
     if modelKey==key and modelUnit==unit and modelGuid==info.guid and modelSnapshot==p then return end
+    if modelKey~=key then zoom=0 end
     modelSnapshot=nil
     model:ClearModel()
     modelKey,modelUnit,modelGuid,modelSnapshot=key,unit,info.guid,p
@@ -76,7 +104,7 @@ local function setModel(key,unit,info,p)
         model:Show()
         model:SetAutoDress(true)
         model:SetUnit(unit)
-        model:SetCamera(0)
+        frameModel()
         caption:SetText("Live appearance")
     else
         -- Race and sex build the base model where the client can. Forever's cannot: it draws
@@ -214,6 +242,7 @@ local function attach()
     model:SetPoint("TOPLEFT",46,-36)
     model:SetPoint("BOTTOMRIGHT",-46,138)
     model:SetScript("OnModelLoaded",function()
+        frameModel()
         if modelUnit then
             if profile.Remember then profile.Remember(modelKey,modelUnit,model) end
         else
@@ -228,6 +257,12 @@ local function attach()
             m:SetFacing(m:GetFacing()+(x-last)*0.012)
             last=x
         end)
+    end)
+    -- The wheel zooms while the pointer is over the model.
+    model:EnableMouseWheel(true)
+    model:SetScript("OnMouseWheel",function(_,delta)
+        zoom=math.max(0,math.min(ZOOM_MAX,zoom+delta*ZOOM_STEP))
+        applyZoom()
     end)
     local function stop(m) m:SetScript("OnUpdate",nil) end
     model:SetScript("OnMouseUp",stop)
