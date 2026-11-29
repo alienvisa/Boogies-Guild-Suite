@@ -134,12 +134,15 @@ for _,p in ipairs({a,c}) do
     assert(held and held.profs[171] and held.profs[171].h==own.h and held.profs[171].recipes, p.name)
 end
 
--- A gear snapshot lost on the way to one guildmate comes back from the next summary, by whisper
--- to that guildmate only.
+-- Everyone shared its gear on binding the guild. A change lost on the way to one guildmate comes
+-- back from the next summary, by whisper to that guildmate only.
 local G="memberGear"
+assert(b.Profile.Get(a.name) and c.Profile.Get(a.name))
+now=now+5
+a.gear[3]="|cff00ff00|Hitem:79:0|h[Pauldrons]|h|r"
 a.Profile.Request(a.name)
 deliver(lose(G,"gear",{c}))
-assert(b.Profile.Get(a.name) and not c.Profile.Get(a.name))
+assert(b.Profile.Get(a.name).items[3]=="item:79:0" and c.Profile.Get(a.name).items[3]==nil)
 local mark=#sent+1
 tick(a,600)
 assert(c.Profile.Get(a.name).time==a.Profile.Get(a.name).time)

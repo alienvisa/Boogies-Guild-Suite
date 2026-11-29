@@ -38,6 +38,8 @@ craft.SyncService = {}
 -- Comm has checked the channel, the guild and the size, and that the sender is a guildmate.
 local function receive(domain)
     return function(act,data,sender,info)
+        -- The guild may have loaded since the last bind: a guildmate's message is the first sign.
+        if craft.guild~=addon.GuildID() then craft.BindGuild() end
         if craft.guild~=addon.GuildID() then
             logSync("drop","Craft","from %s  ·  another guild",sender)
             return
@@ -68,6 +70,7 @@ function craft.SyncService:On(domain, fn)
 end
 function craft.SyncService:Publish(domain, action, data, options)
     local guild = addon.GuildID()
+    if guild and guild ~= craft.guild then craft.BindGuild() end
     if not guild or guild ~= craft.guild then return end
     local target = options and options.target
     local bytes = addon.Comm:Send(domain,action,data,{target=target,newOnly=options and options.newOnly})
@@ -76,13 +79,26 @@ function craft.SyncService:Publish(domain, action, data, options)
     end
 end
 
-local initialized
+local initialized, retrying
+-- At login the client may say the player is in a guild before it knows which: try again every
+-- BIND_RETRY seconds until it does, rather than wait for a guild event that may come minutes later.
+local BIND_RETRY = 5
 function craft.BindGuild()
     local guild = addon.GuildID()
+    local waiting = not guild and IsInGuild()
+    if waiting and not retrying then
+        retrying = true
+        C_Timer.After(BIND_RETRY, function()
+            retrying = false
+            craft.BindGuild()
+        end)
+    end
     if craft.db and craft.guild==guild then return end
     EVILRisesCrafting = EVILRisesCrafting or {}
     craft.guild = guild
-    log("Guild", guild and "Crafting and gear sync bound to guild %s" or "No guild: crafting and gear sync are idle", guild)
+    log("Guild", guild and "Crafting and gear sync bound to guild %s"
+        or waiting and "Guild not loaded yet: crafting and gear sync wait for it"
+        or "No guild: crafting and gear sync are idle", guild)
     craft.db = guild and EVILRisesCrafting[guild] or nil
     if not craft.db then
         craft.db = {professions={},craftOrders={}}
@@ -117,6 +133,8 @@ function craft.BindGuild()
         end
     end
     if craft.ResetPage then craft.ResetPage() end
+    -- Gear shares its snapshot with a newly bound guild, whatever brought the bind about.
+    if guild and addon.Profile and addon.Profile.GuildBound then addon.Profile.GuildBound() end
 end
 -- The handler goes on first, and each event through Compat: a client without one of these events
 -- (WoW: Forever has no CLUBS_LOADED) rejects it with an error, which must not stop the others.
