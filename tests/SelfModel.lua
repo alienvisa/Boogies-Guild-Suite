@@ -1,5 +1,5 @@
 -- A solo install, no self flag, no GUID, no cached appearance, and a
--- DressUpModel that declines CanSetUnit until it has been initialized.
+-- DressUpModel whose CanSetUnit declines every unit (Forever's answers nothing).
 local noop=function() end
 local card,listener,model,panel
 local methods,missing,said={},{},{}
@@ -56,6 +56,8 @@ assert(loadfile("EVILRises/Bounty.lua"))("EVILRises",addon)
 local units={player={"Sticky","Tickle"}}
 function UnitFullName(unit) local u=units[unit] if u then return u[1],u[2] end end
 function UnitIsPlayer(unit) return units[unit]~=nil end
+local hidden={}
+function UnitIsVisible(unit) return not hidden[unit] end
 UnitGUID=function() return nil end
 IsInRaid=function() return false end
 GetNumGroupMembers=function() return 0 end
@@ -110,10 +112,11 @@ missing.SetCustomRace=nil
 local timers=0
 C_Timer={After=function(_,fn) timers=timers+1 fn() end}
 units.target={"Near","Lemon"}
+hidden.target=true
 card.info={name="Near Lemon"}
 card:DisplayMember()
-assert(model.visible==false and wasLogged("%[Card%]  Near Lemon  ·  the client will not draw target  ·  the card gives no GUID"))
-methods.CanSetUnit=function() return true end
+assert(model.visible==false and wasLogged("%[Card%]  Near Lemon  ·  in target but out of sight  ·  the card gives no GUID"))
+hidden.target=nil
 units.target=nil
 card:DisplayMember()
 assert(model.visible==false and wasLogged("%[Card%]  Near Lemon  ·  not nearby, no model"))
@@ -122,13 +125,11 @@ listener.scripts.OnEvent(nil,"PLAYER_TARGET_CHANGED")
 assert(timers==1)
 assert(model.visible and model.unit=="target" and wasLogged("%[Card%]  Near Lemon  ·  drawn live from target"))
 units.target=nil
-methods.CanSetUnit=function() return false end
 -- Close enough for a nameplate: drawn live, and remembered once the model loads.
 local remembered={}
 addon.Profile.Remember=function(key,unit) remembered[#remembered+1]={key,unit} end
 C_NamePlate={GetNamePlates=function() return {{namePlateUnitToken="nameplate3"}} end}
 UnitGUID=function(unit) if unit=="nameplate3" then return "Player-4" end end
-methods.CanSetUnit=function() return true end
 card.info={name="Far Lemon",guid="Player-4"}
 card:DisplayMember()
 assert(model.unit=="nameplate3")
@@ -141,7 +142,6 @@ listener.scripts.OnEvent(nil,"UPDATE_MOUSEOVER_UNIT")
 assert(timers==0)
 listener.scripts.OnEvent(nil,"NAME_PLATE_UNIT_REMOVED","nameplate3")
 assert(timers==1)
-methods.CanSetUnit=function() return false end
 print("Solo player model, missing roster identifiers, full surname match, member switching and shared race models, worn outfits, nameplate live models and event filtering passed.")
 
 panel.scripts.OnShow(panel)

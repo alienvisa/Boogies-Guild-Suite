@@ -130,10 +130,12 @@ local function render(ask)
     craft.BindGuild()
     local key=addon.Owner(info.name)
     local unit=unitFor(info,key)
-    local refused
-    if unit and unit~="player" and model.CanSetUnit and not model:CanSetUnit(unit) then refused,unit=unit,nil end
+    -- Forever's CanSetUnit answers nothing for every unit, though SetUnit draws any player in
+    -- sight: draw a member only while they are in view.
+    local unseen
+    if unit and unit~="player" and not UnitIsVisible(unit) then unseen,unit=unit,nil end
     if key~=addon.Owner() then
-        local why=unit and ("drawn live from "..unit) or refused and ("the client will not draw "..refused)
+        local why=unit and ("drawn live from "..unit) or unseen and ("in "..unseen.." but out of sight")
             or "not nearby, no model"
         why=key.."  ·  "..why..(info.guid and "" or "  ·  the card gives no GUID")
         if why~=lastWhy then lastWhy=why log("Card",why) end
