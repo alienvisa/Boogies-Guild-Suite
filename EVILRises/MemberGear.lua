@@ -177,6 +177,8 @@ function schedule(force,delay)
         update(send)
     end)
 end
+-- Crafting sync bound a guild: share this character's snapshot with it.
+function profile.GuildBound() schedule(false) end
 function profile.Get(key)
     local data=store()
     return data and data[key]

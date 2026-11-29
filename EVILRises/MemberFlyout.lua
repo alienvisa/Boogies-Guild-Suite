@@ -10,15 +10,24 @@ local slots={
 local card,panel,model,heading,caption,skills,balance,expander
 local icons={}
 local expanded=true
-local modelUnit,modelGuid,modelSnapshot,modelKey
+local modelUnit,modelGuid,modelSnapshot,modelKey,lastWhy
+local log=addon.Log or function() end
+-- The member key of the player in a unit, as the guild roster names them (with their surname).
+local function keyOf(token)
+    if not UnitIsPlayer(token) then return end
+    local first,surname=UnitFullName(token)
+    if craft.Compat.IsSecret(first,surname) or type(first)~="string" then return end
+    return addon.Owner(type(surname)=="string" and surname~="" and first.." "..surname or first)
+end
 local function unitFor(info,key)
     -- The member card may omit isSelf and guid. The current character's
     -- guild name (including their Forever surname) still identifies our row.
     if info.isSelf or key==addon.Owner() then return "player" end
-    if not info.guid then return end
+    -- By GUID when the card has one, else by name.
     local function matches(token)
         local guid=UnitGUID(token)
-        return not craft.Compat.IsSecret(guid) and guid==info.guid
+        if info.guid and not craft.Compat.IsSecret(guid) and guid==info.guid then return true end
+        return keyOf(token)==key
     end
     for _,unit in ipairs({"player","target","focus","mouseover"}) do
         if matches(unit) then return unit end
@@ -69,16 +78,19 @@ local function setModel(key,unit,info,p)
         model:SetUnit(unit)
         model:SetCamera(0)
         caption:SetText("Live appearance")
-    elseif p and (p.race or p.display) then
-        model:Show()
-        -- Race and sex build the base model; a model ID from an older version is the fallback.
-        local built=p.race and model.SetCustomRace and pcall(model.SetCustomRace,model,p.race,p.sex or 0)
-        if not built and p.display then model:SetDisplayInfo(p.display) end
-        outfit()
-        caption:SetText("Shared gear preview")
     else
-        model:Hide()
-        caption:SetText("No appearance shared yet")
+        -- Race and sex build the base model where the client can. Forever's cannot: it draws
+        -- another character only from a live unit, and a model ID gives a bare, untextured mesh.
+        -- Never dress a stand-in, since an empty DressUpModel draws the player's own character.
+        model:Show()
+        local built=p and p.race and model.SetCustomRace and pcall(model.SetCustomRace,model,p.race,p.sex or 0)
+        if built then
+            outfit()
+            caption:SetText("Shared gear preview")
+        else
+            model:Hide()
+            caption:SetText(p and "Model shows when they are nearby" or "No appearance shared yet")
+        end
     end
     model:SetFacing(0.2)
 end
@@ -118,7 +130,16 @@ local function render(ask)
     craft.BindGuild()
     local key=addon.Owner(info.name)
     local unit=unitFor(info,key)
-    if unit and unit~="player" and model.CanSetUnit and not model:CanSetUnit(unit) then unit=nil end
+    -- Forever's CanSetUnit answers nothing for every unit, though SetUnit draws any player in
+    -- sight: draw a member only while they are in view.
+    local unseen
+    if unit and unit~="player" and not UnitIsVisible(unit) then unseen,unit=unit,nil end
+    if key~=addon.Owner() then
+        local why=unit and ("drawn live from "..unit) or unseen and ("in "..unseen.." but out of sight")
+            or "not nearby, no model"
+        why=key.."  ·  "..why..(info.guid and "" or "  ·  the card gives no GUID")
+        if why~=lastWhy then lastWhy=why log("Card",why) end
+    end
     if ask then profile.Request(key) end
     local p=profile.Get(key)
     -- The model and gear icons come from the newest of their snapshot and the last live sighting.
@@ -257,7 +278,8 @@ local function concernsShown(unit)
     if not unit or not modelKey then return false end
     if unit==modelUnit then return true end
     local guid=UnitGUID(unit)
-    return modelGuid~=nil and not craft.Compat.IsSecret(guid) and guid==modelGuid
+    if modelGuid~=nil and not craft.Compat.IsSecret(guid) and guid==modelGuid then return true end
+    return keyOf(unit)==modelKey
 end
 local events=CreateFrame("Frame")
 for _,event in ipairs({"ADDON_LOADED","PLAYER_TARGET_CHANGED","PLAYER_FOCUS_CHANGED","GROUP_ROSTER_UPDATE","UPDATE_MOUSEOVER_UNIT","GET_ITEM_INFO_RECEIVED","UNIT_MODEL_CHANGED","NAME_PLATE_UNIT_ADDED","NAME_PLATE_UNIT_REMOVED"}) do

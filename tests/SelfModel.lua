@@ -1,10 +1,10 @@
 -- A solo install, no self flag, no GUID, no cached appearance, and a
--- DressUpModel that declines CanSetUnit until it has been initialized.
+-- DressUpModel whose CanSetUnit declines every unit (Forever's answers nothing).
 local noop=function() end
 local card,listener,model,panel
-local methods={}
+local methods,missing,said={},{},{}
 local function widget()
-    return setmetatable({scripts={}}, {__index=function(_,k) return methods[k] or noop end})
+    return setmetatable({scripts={}}, {__index=function(_,k) if missing[k] then return nil end return methods[k] or noop end})
 end
 function methods:SetScript(k,fn) self.scripts[k]=fn end
 methods.HookScript=methods.SetScript
@@ -26,7 +26,7 @@ function methods:SetCamera(n) self.camera=n end
 function methods:ClearModel() self.unit=nil end
 function methods:Show() self.visible=true end
 function methods:Hide() self.visible=false end
-function methods:SetText(t) self.text=t end
+function methods:SetText(t) self.text=t; said[t]=true end
 function methods:SetCustomRace(race,sex) self.race,self.sex=race,sex end
 function methods:SetDisplayInfo(id) self.display=id end
 function methods:Undress() self.worn={} end
@@ -47,10 +47,20 @@ C_Club={GetGuildClubId=function() return 7 end}
 GetInventoryItemLink=noop
 GetInventorySlotInfo=noop
 function hooksecurefunc(obj,k,fn) obj[k]=fn end
+local logged={}
 local addon={Crafting={Compat={IsSecret=function() return false end},BindGuild=noop,
-    Professions={Get=noop},ProfCatalog={professions={}}},Profile={Get=noop,Request=noop}}
+    Professions={Get=noop},ProfCatalog={professions={}}},Profile={Get=noop,Request=noop},
+    Log=function(cat,fmt,...) logged[#logged+1]="["..cat.."]  "..string.format(fmt,...) end}
+local function wasLogged(pattern) for _,l in ipairs(logged) do if l:find(pattern) then return true end end end
 assert(loadfile("EVILRises/Bounty.lua"))("EVILRises",addon)
-function UnitFullName() return "Sticky","Tickle" end
+local units={player={"Sticky","Tickle"}}
+function UnitFullName(unit) local u=units[unit] if u then return u[1],u[2] end end
+function UnitIsPlayer(unit) return units[unit]~=nil end
+local hidden={}
+function UnitIsVisible(unit) return not hidden[unit] end
+UnitGUID=function() return nil end
+IsInRaid=function() return false end
+GetNumGroupMembers=function() return 0 end
 assert(loadfile("EVILRises/MemberFlyout.lua"))("EVILRises",addon)
 listener.scripts.OnEvent(nil,"ADDON_LOADED")
 assert(model.visible and model.unit=="player" and model.dressed and model.camera==0)
@@ -74,11 +84,11 @@ card.info={name="Far Lemon",guid="Player-1"}
 card:DisplayMember()
 assert(model.visible and rawget(model,"unit")==nil and model.race==4 and model.sex==1 and rawget(model,"display")==nil)
 assert(#model.worn==2)
--- A snapshot from an older version has only a model ID.
-shared={time=2,display=81,items={}}
+-- A snapshot from an older version has only a model ID, which draws a bare mesh: no model.
+shared={time=2,display=81,items={[5]="item:42:0"}}
 card.info={name="Far Lemon",guid="Player-2"}
 card:DisplayMember()
-assert(rawget(model,"display")==81)
+assert(model.visible==false and rawget(model,"display")==nil and said["Model shows when they are nearby"])
 -- A snapshot with the outfit as worn: each slot's appearance goes onto the preview.
 local applied={}
 ItemUtil={CreateItemTransmogInfo=function(a,b,c) return {a,b,c} end}
@@ -87,26 +97,51 @@ shared={time=3,race=4,sex=1,mog={[1]={500,0,0},[16]={900,0,77}},items={[16]="ite
 card.info={name="Far Lemon",guid="Player-3"}
 card:DisplayMember()
 assert(applied[1][1]==500 and applied[16][3]==77 and #model.worn==0)
+-- A client that cannot build a race (Forever) draws no stand-in: dressing an empty model would
+-- draw the player's own character in the guildmate's gear.
+missing.SetCustomRace=true
+said["Model shows when they are nearby"]=nil
+shared={time=4,race=4,sex=1,items={[5]="item:42:0",[16]="item:123:9"}}
+card.info={name="Far Lemon",guid="Player-5"}
+model.worn={}
+card:DisplayMember()
+assert(model.visible==false and #model.worn==0 and said["Model shows when they are nearby"])
+missing.SetCustomRace=nil
+-- The card gives no GUID: a guildmate in the target is found by name and drawn live. Targeting
+-- them with the card open redraws it.
+local timers=0
+C_Timer={After=function(_,fn) timers=timers+1 fn() end}
+units.target={"Near","Lemon"}
+hidden.target=true
+card.info={name="Near Lemon"}
+card:DisplayMember()
+assert(model.visible==false and wasLogged("%[Card%]  Near Lemon  ·  in target but out of sight  ·  the card gives no GUID"))
+hidden.target=nil
+units.target=nil
+card:DisplayMember()
+assert(model.visible==false and wasLogged("%[Card%]  Near Lemon  ·  not nearby, no model"))
+units.target={"Near","Lemon"}
+listener.scripts.OnEvent(nil,"PLAYER_TARGET_CHANGED")
+assert(timers==1)
+assert(model.visible and model.unit=="target" and wasLogged("%[Card%]  Near Lemon  ·  drawn live from target"))
+units.target=nil
 -- Close enough for a nameplate: drawn live, and remembered once the model loads.
 local remembered={}
 addon.Profile.Remember=function(key,unit) remembered[#remembered+1]={key,unit} end
 C_NamePlate={GetNamePlates=function() return {{namePlateUnitToken="nameplate3"}} end}
 UnitGUID=function(unit) if unit=="nameplate3" then return "Player-4" end end
-methods.CanSetUnit=function() return true end
 card.info={name="Far Lemon",guid="Player-4"}
 card:DisplayMember()
 assert(model.unit=="nameplate3")
 model.scripts.OnModelLoaded(model)
 assert(#remembered==1 and remembered[1][1]=="Far Lemon" and remembered[1][2]=="nameplate3")
 -- Nameplates for other players do not redraw the flyout; the shown member's do.
-local timers=0
-C_Timer={After=function() timers=timers+1 end}
+timers=0
 listener.scripts.OnEvent(nil,"NAME_PLATE_UNIT_ADDED","nameplate9")
 listener.scripts.OnEvent(nil,"UPDATE_MOUSEOVER_UNIT")
 assert(timers==0)
 listener.scripts.OnEvent(nil,"NAME_PLATE_UNIT_REMOVED","nameplate3")
 assert(timers==1)
-methods.CanSetUnit=function() return false end
 print("Solo player model, missing roster identifiers, full surname match, member switching and shared race models, worn outfits, nameplate live models and event filtering passed.")
 
 panel.scripts.OnShow(panel)
