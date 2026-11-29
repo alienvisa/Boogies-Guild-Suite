@@ -69,16 +69,19 @@ local function setModel(key,unit,info,p)
         model:SetUnit(unit)
         model:SetCamera(0)
         caption:SetText("Live appearance")
-    elseif p and (p.race or p.display) then
-        model:Show()
-        -- Race and sex build the base model; a model ID from an older version is the fallback.
-        local built=p.race and model.SetCustomRace and pcall(model.SetCustomRace,model,p.race,p.sex or 0)
-        if not built and p.display then model:SetDisplayInfo(p.display) end
-        outfit()
-        caption:SetText("Shared gear preview")
     else
-        model:Hide()
-        caption:SetText("No appearance shared yet")
+        -- Race and sex build the base model where the client can. Forever's cannot: it draws
+        -- another character only from a live unit, and a model ID gives a bare, untextured mesh.
+        -- Never dress a stand-in, since an empty DressUpModel draws the player's own character.
+        model:Show()
+        local built=p and p.race and model.SetCustomRace and pcall(model.SetCustomRace,model,p.race,p.sex or 0)
+        if built then
+            outfit()
+            caption:SetText("Shared gear preview")
+        else
+            model:Hide()
+            caption:SetText(p and "Model shows when they are nearby" or "No appearance shared yet")
+        end
     end
     model:SetFacing(0.2)
 end

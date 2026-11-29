@@ -2,9 +2,9 @@
 -- DressUpModel that declines CanSetUnit until it has been initialized.
 local noop=function() end
 local card,listener,model,panel
-local methods={}
+local methods,missing,said={},{},{}
 local function widget()
-    return setmetatable({scripts={}}, {__index=function(_,k) return methods[k] or noop end})
+    return setmetatable({scripts={}}, {__index=function(_,k) if missing[k] then return nil end return methods[k] or noop end})
 end
 function methods:SetScript(k,fn) self.scripts[k]=fn end
 methods.HookScript=methods.SetScript
@@ -26,7 +26,7 @@ function methods:SetCamera(n) self.camera=n end
 function methods:ClearModel() self.unit=nil end
 function methods:Show() self.visible=true end
 function methods:Hide() self.visible=false end
-function methods:SetText(t) self.text=t end
+function methods:SetText(t) self.text=t; said[t]=true end
 function methods:SetCustomRace(race,sex) self.race,self.sex=race,sex end
 function methods:SetDisplayInfo(id) self.display=id end
 function methods:Undress() self.worn={} end
@@ -74,11 +74,11 @@ card.info={name="Far Lemon",guid="Player-1"}
 card:DisplayMember()
 assert(model.visible and rawget(model,"unit")==nil and model.race==4 and model.sex==1 and rawget(model,"display")==nil)
 assert(#model.worn==2)
--- A snapshot from an older version has only a model ID.
-shared={time=2,display=81,items={}}
+-- A snapshot from an older version has only a model ID, which draws a bare mesh: no model.
+shared={time=2,display=81,items={[5]="item:42:0"}}
 card.info={name="Far Lemon",guid="Player-2"}
 card:DisplayMember()
-assert(rawget(model,"display")==81)
+assert(model.visible==false and rawget(model,"display")==nil and said["Model shows when they are nearby"])
 -- A snapshot with the outfit as worn: each slot's appearance goes onto the preview.
 local applied={}
 ItemUtil={CreateItemTransmogInfo=function(a,b,c) return {a,b,c} end}
@@ -87,6 +87,16 @@ shared={time=3,race=4,sex=1,mog={[1]={500,0,0},[16]={900,0,77}},items={[16]="ite
 card.info={name="Far Lemon",guid="Player-3"}
 card:DisplayMember()
 assert(applied[1][1]==500 and applied[16][3]==77 and #model.worn==0)
+-- A client that cannot build a race (Forever) draws no stand-in: dressing an empty model would
+-- draw the player's own character in the guildmate's gear.
+missing.SetCustomRace=true
+said["Model shows when they are nearby"]=nil
+shared={time=4,race=4,sex=1,items={[5]="item:42:0",[16]="item:123:9"}}
+card.info={name="Far Lemon",guid="Player-5"}
+model.worn={}
+card:DisplayMember()
+assert(model.visible==false and #model.worn==0 and said["Model shows when they are nearby"])
+missing.SetCustomRace=nil
 -- Close enough for a nameplate: drawn live, and remembered once the model loads.
 local remembered={}
 addon.Profile.Remember=function(key,unit) remembered[#remembered+1]={key,unit} end
