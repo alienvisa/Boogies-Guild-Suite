@@ -60,6 +60,24 @@ end
 -- The catalog's recipes on `line` (every line when nil), filtered by `mode` ("all", "guild":
 -- someone knows it, "gaps": nobody does) and a plain-text, case-insensitive `query` on the
 -- localized name; sorted by the yellow rank, then name.
+local function recipeRow(id, l, crafters)
+    local cat = catalog()
+    local F, r = cat.F, cat.recipes[id]
+    return {
+        id = id, line = l, name = ProfDirectory.RecipeName(id), yellow = r[F.yellow], grey = r[F.grey],
+        out = r[F.out], spec = r[F.spec], focus = r[F.focus], src = r[F.src],
+        reqSkill = r[F.reqSkill], recipeItem = r[F.recipeItem], crafters = crafters,
+    }
+end
+
+-- One recipe's row, as RecipeRows lists it; nil for a recipe the catalog does not have.
+function ProfDirectory.RecipeRow(id)
+    local cat = catalog()
+    local r = type(id) == "number" and cat.recipes[id]
+    if not r then return nil end
+    return recipeRow(id, r[cat.F.line], craft.Professions:CraftersOf(id))
+end
+
 function ProfDirectory.RecipeRows(line, mode, query)
     local cat, P = catalog(), craft.Professions
     local F = cat.F
@@ -74,12 +92,7 @@ function ProfDirectory.RecipeRows(line, mode, query)
                 if (mode ~= "guild" or known) and (mode ~= "gaps" or not known) then
                     local name = ProfDirectory.RecipeName(id)
                     if not q or name:lower():find(q, 1, true) then
-                        local r = cat.recipes[id]
-                        rows[#rows + 1] = {
-                            id = id, line = l, name = name, yellow = r[F.yellow], grey = r[F.grey],
-                            out = r[F.out], spec = r[F.spec], focus = r[F.focus], src = r[F.src],
-                            reqSkill = r[F.reqSkill], recipeItem = r[F.recipeItem], crafters = crafters,
-                        }
+                        rows[#rows + 1] = recipeRow(id, l, crafters)
                     end
                 end
             end

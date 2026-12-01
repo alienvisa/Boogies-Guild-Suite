@@ -76,6 +76,13 @@ local function qualityName(id, fallback)
     name = name or fallback or ("Item #" .. id)
     return c and c.hex and (c.hex .. name .. "|r") or name
 end
+-- Shift-click (the client's chat-link click) puts a recipe's link in chat. True when it did.
+local function linkRecipe(id)
+    if not (id and IsModifiedClick and IsModifiedClick("CHATLINK")) then return false end
+    local link = craft.Compat.RecipeLink(id)
+    return link ~= nil and craft.Compat.InsertLink(link)
+end
+local LINK_HINT = "Shift-click to link it in chat."
 local function inline(icon) return "|T" .. tostring(icon) .. ":16:16:0:0|t " end
 local function memberName(key, who)
     local w = who and who[key]
@@ -93,7 +100,7 @@ end
 -- A virtual list: a row per visible line, each with an icon, a name on the left and details on
 -- the right, alternating stripes, a highlight and a tooltip.
 local function buildListing(parent)
-    local rows, data, describe, click, enter = {}, nil, nil, nil, nil
+    local rows, data, describe, click, enter, linkOf = {}, nil, nil, nil, nil, nil
     local scroll = CreateFrame("ScrollFrame", nil, parent, "UIPanelScrollFrameTemplate")
     local child = CreateFrame("Frame", nil, scroll)
     child:SetSize(1, 1)
@@ -124,7 +131,11 @@ local function buildListing(parent)
                 row.right:SetJustifyH("RIGHT")
                 row.right:SetWordWrap(false)
                 row.left:SetPoint("RIGHT", row.right, "LEFT", -8, 0)
-                row:SetScript("OnClick", function(self) if self.value and click then click(self.value) end end)
+                row:SetScript("OnClick", function(self)
+                    if not self.value then return end
+                    if linkOf and linkRecipe(linkOf(self.value)) then return end
+                    if click then click(self.value) end
+                end)
                 row:SetScript("OnEnter", function(self)
                     if not (self.value and enter) then return end
                     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -157,8 +168,9 @@ local function buildListing(parent)
     scroll:HookScript("OnVerticalScroll", draw)
     scroll:SetScript("OnSizeChanged", function(_, w) child:SetWidth(math.max(1, w)); draw() end)
     local list = {}
-    function list.Set(values, describer, clicker, tooltip, reset, emptyText)
-        data, describe, click, enter = values, describer, clicker, tooltip
+    -- linker(value) is the recipe a row links in chat, when it has one.
+    function list.Set(values, describer, clicker, tooltip, reset, emptyText, linker)
+        data, describe, click, enter, linkOf = values, describer, clicker, tooltip, linker
         child:SetHeight(math.max(1, #values * ROW))
         if reset then scroll:SetVerticalScroll(0) end
         empty:SetText(#values == 0 and emptyText or "")
@@ -293,7 +305,7 @@ function craft.Build(page)
         filter:GenerateMenu()
         profMenu:GenerateMenu()
         local q = (search:GetText() or ""):lower()
-        local values, describe, click, tooltip, emptyText = {}, nil, nil, nil, nil
+        local values, describe, click, tooltip, emptyText, linker = {}, nil, nil, nil, nil, nil
         if mode == 1 then
             values = D.RecipeRows(line ~= 0 and line or nil, coverage, q)
             describe = function(r)
@@ -306,7 +318,9 @@ function craft.Build(page)
             tooltip = function(r)
                 if r.out and r.out > 0 then GameTooltip:SetItemByID(r.out) else GameTooltip:SetSpellByID(r.id) end
                 GameTooltip:AddLine("Click to see the reagents and place an order.", 0.5, 0.8, 1)
+                GameTooltip:AddLine(LINK_HINT, 0.5, 0.8, 1)
             end
+            linker = function(r) return r.id end
             emptyText = q ~= "" and "No recipes match your search." or "No recipes for this filter."
         elseif mode == 2 then
             for _, entry in ipairs(lines) do
@@ -352,7 +366,9 @@ function craft.Build(page)
                 tooltip = function(e)
                     if e.out and e.out > 0 then GameTooltip:SetItemByID(e.out) else GameTooltip:SetSpellByID(e.id) end
                     GameTooltip:AddLine("Click to order it from " .. r.name .. ".", 0.5, 0.8, 1)
+                    GameTooltip:AddLine(LINK_HINT, 0.5, 0.8, 1)
                 end
+                linker = function(e) return e.id end
                 emptyText = "No recipes shared yet."
             end
         else
@@ -381,7 +397,7 @@ function craft.Build(page)
                 or "No open orders for recipes you know."
         end
         count:SetText(#values == 0 and "" or (#values == 1 and "1 result" or (#values .. " results")))
-        listing.Set(values, describe, click, tooltip, reset, emptyText)
+        listing.Set(values, describe, click, tooltip, reset, emptyText, linker)
     end
     if search.HookScript then search:HookScript("OnTextChanged", function() render(true) end) end
 
@@ -415,8 +431,10 @@ function craft.Build(page)
         if not self.item then return end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetItemByID(self.item)
+        if self.recipe then GameTooltip:AddLine(LINK_HINT, 0.5, 0.8, 1) end
         GameTooltip:Show()
     end)
+    hover:SetScript("OnMouseUp", function(self) linkRecipe(self.recipe) end)
     hover:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
     local body = CreateFrame("ScrollFrame", nil, detail, "UIPanelScrollFrameTemplate")
@@ -580,6 +598,7 @@ function craft.Build(page)
         browse:Hide(); detail:Show(); clearActions()
         icon:SetTexture(recipeIcon(r))
         hover.item = r.out and r.out > 0 and r.out or nil
+        hover.recipe = r.id
         heading:SetText(r.out and r.out > 0 and qualityName(r.out, r.name) or r.name)
         subline:SetText(D.DisplayName(r.line) .. "  ·  Skill " .. (r.reqSkill or 0))
         local makesItem = r.out and r.out > 0
@@ -615,6 +634,7 @@ function craft.Build(page)
         browse:Hide(); detail:Show(); form:Hide(); clearActions()
         icon:SetTexture(itemIcon(o.item))
         hover.item = o.item
+        hover.recipe = nil
         heading:SetText(qualityName(o.item) .. color(GRAY, "  ×" .. o.n))
         subline:SetText(stateText(o))
         local me = O:MyKey()
@@ -668,6 +688,15 @@ function craft.Build(page)
     end)
 
     function page:List() selectTab(mode) end
+    -- Opens one recipe on the Recipes tab, ready to order (from a recipe link clicked in chat).
+    function page:ShowRecipe(id)
+        local r = D.RecipeRow(id)
+        if not r then return false end
+        mode, forCrafter = 1, nil
+        highlightTab(1)
+        showRecipe(r)
+        return true
+    end
     craft.ResetPage = function() if page:IsVisible() then page:List() end end
     O.uiRefresh = function()
         if not page:IsVisible() then return end
