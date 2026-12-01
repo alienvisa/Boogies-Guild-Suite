@@ -29,6 +29,7 @@ function CreateFrame(_,_,parent,template)
     return f
 end
 function hooksecurefunc(obj,key,callback)
+    if type(obj)=="string" then obj,key,callback=_G,obj,key end
     local fn=assert(obj[key])
     obj[key]=function(...) fn(...); callback(...) end
 end
@@ -39,7 +40,17 @@ function b.Build(page)
     page.List=noop
     page.Compose=function(_,info) b.target=info end
 end
-b.Crafting={BindGuild=noop,Build=function(p) p.List=noop; b.crafts=p end}
+b.Crafting={BindGuild=noop,Build=function(p)
+    p.List=noop
+    p.ShowRecipe=function(_,id) b.recipe=id; return true end
+    b.crafts=p
+end,Compat={RecipeFromLink=function(l) return tonumber(l:match("^spell:(%d+)")) end},
+ProfCatalog={recipes={[2329]={}}}}
+SetItemRef=noop
+InCombatLockdown=function() return false end
+IsInGuild=function() return true end
+local modifier=false
+IsModifierKeyDown=function() return modifier end
 C_Club={GetGuildClubId=function() return 5 end}
 SlashCmdList={}
 COMMUNITIES_FRAME_DISPLAY_MODES={GUILD_INFO="info",MINIMIZED="min"}
@@ -61,6 +72,7 @@ function h:SetDisplayMode(mode)
 end
 function h:UpdateSelectedClubInfo(id) self.id=id end
 function h:GetSelectedClubId() return self.id end
+function h:SelectClub(id) self:UpdateSelectedClubInfo(id) end
 h:UpdateSelectedClubInfo(5)
 event:OnEvent()
 assert(tab:IsShown() and tab.anchor==h.GuildInfoTab and not b.page)
@@ -91,4 +103,16 @@ assert(tab.anchor==h.GuildPreferredPlaySettingsTab)
 tab:OnClick()
 h:UpdateSelectedClubInfo(9)
 assert(not b.page:IsShown() and not tab:IsShown())
-print("Passed native side-tab placement, guild-only visibility, selection and return navigation.")
+-- A recipe link clicked in chat opens the Crafting Orders page on that recipe; a modified click,
+-- another link, or a recipe outside the catalog does not.
+SetItemRef("spell:2329:0","[Elixir]","LeftButton")
+assert(b.recipe==2329 and b.crafts:IsShown() and craftTab.checked)
+b.recipe=nil
+modifier=true
+SetItemRef("spell:2329:0","[Elixir]","LeftButton")
+modifier=false
+SetItemRef("spell:2329:0","[Elixir]","RightButton")
+SetItemRef("item:2329:0","[Elixir]","LeftButton")
+SetItemRef("spell:999:0","[Other]","LeftButton")
+assert(b.recipe==nil)
+print("Passed chat recipe links, native side-tab placement, guild-only visibility, selection and return navigation.")

@@ -132,9 +132,26 @@ local rows = visibleRows()
 assert(#rows == 1, "one recipe the guild knows, got " .. #rows)
 assert(rows[1].left.text:find("1 crafter") == nil and rows[1].right.text:find("1 crafter"))
 
+-- Shift-click links the recipe in chat instead of opening it.
+local env, linked, shift = a.env, {}, true
+env.IsModifiedClick = function(kind) return shift and kind == "CHATLINK" end
+env.GetSpellLink = function(id) return "|cff71d5ff|Hspell:" .. id .. ":0|h[Recipe " .. id .. "]|h|r" end
+env.ChatEdit_InsertLink = function(link) linked[#linked + 1] = link; return true end
+rows[1].scripts.OnClick(rows[1])
+assert(#linked == 1 and linked[1]:find("|Hspell:2329:0|h", 1, true) and not shownText("Reagents"))
+shift = false
+
 -- Open it, then place an order with a quantity, a tip and a note.
 rows[1].scripts.OnClick(rows[1])
 assert(shownText("Reagents") and shownText("Second Lemon"))
+-- The recipe's icon links it too.
+local hover = find(function(w) return w.scripts.OnMouseUp ~= nil end)
+hover.scripts.OnMouseUp(hover)
+assert(#linked == 1)
+shift = true
+hover.scripts.OnMouseUp(hover)
+assert(#linked == 2 and linked[2] == linked[1])
+shift = false
 local qty = find(function(w) return w.kind == "EditBox" and w.template == "InputBoxTemplate" and w.text == "1" end)
 qty:SetText("3")
 assert(shownText("for 3"))
@@ -175,4 +192,16 @@ assert(#visibleRows() == 1 and buttonText("Back"), "back to the crafter's recipe
 buttonText("Back").scripts.OnClick()
 rows = visibleRows()
 assert(#rows == 1 and rows[1].left.text:find("Second Lemon"), "back to all crafters")
-print("Crafting page: tabs, recipe filter, ordering with quantity and tip, live order progress, crafter recipes and back navigation passed.")
+-- A recipe link from chat opens that recipe on the Recipes tab, ready to order; Back goes to
+-- the recipe book.
+local C = a.Crafting.Compat
+assert(C.RecipeFromLink("spell:2329:0") == 2329 and C.RecipeFromLink("enchant:2329") == 2329)
+assert(C.RecipeFromLink(linked[1]) == 2329 and not C.RecipeFromLink("item:2329:0"))
+rows = visibleRows()
+rows[1].scripts.OnClick(rows[1])                 -- into one crafter's recipes
+assert(page:ShowRecipe(2329) and shownText("Reagents") and buttonText("Place order"))
+buttonText("Back").scripts.OnClick()
+rows = visibleRows()
+assert(#rows == 1 and rows[1].right.text:find("1 crafter"), "back to the recipe book")
+assert(not page:ShowRecipe(1))
+print("Crafting page: chat links, tabs, recipe filter, ordering with quantity and tip, live order progress, crafter recipes and back navigation passed.")

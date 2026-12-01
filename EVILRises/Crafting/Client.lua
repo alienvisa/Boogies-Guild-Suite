@@ -127,6 +127,34 @@ function Compat.IsPlayerSpell(spellID)
     return IsPlayerSpell(spellID) and true or false
 end
 
+-- A chat link for a recipe: the client's spell link, as the profession window would give.
+function Compat.RecipeLink(recipeID)
+    local get = C_Spell and C_Spell.GetSpellLink or GetSpellLink
+    if get then
+        local ok, link = pcall(get, recipeID)
+        if ok and type(link) == "string" and link ~= "" then return link end
+    end
+end
+
+-- The recipe a chat link names: a spell or tradeskill (enchant) link, by its spell ID.
+function Compat.RecipeFromLink(link)
+    if type(link) ~= "string" then return nil end
+    local id = link:match("^spell:(%d+)") or link:match("^enchant:(%d+)")
+        or link:match("|Hspell:(%d+)") or link:match("|Henchant:(%d+)")
+    return id and tonumber(id)
+end
+
+-- Puts a link into the open chat box, or opens chat with it.
+function Compat.InsertLink(link)
+    local insert = ChatFrameUtil and ChatFrameUtil.InsertLink or ChatEdit_InsertLink
+    if insert and insert(link) then return true end
+    if ChatFrame_OpenChat then
+        ChatFrame_OpenChat(link)
+        return true
+    end
+    return false
+end
+
 function Compat.IsSecret(...)
     if not issecretvalue then return false end
     for i = 1, select("#", ...) do

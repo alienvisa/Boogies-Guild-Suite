@@ -138,15 +138,30 @@ events:SetScript("OnEvent",function(self)
     attach()
     if host then self:UnregisterEvent("ADDON_LOADED") end
 end)
-local function showBoard(info)
+-- Opens the Bounty Board (composing for `info` when given), or with `recipe` that recipe on the
+-- Crafting Orders page.
+local function showBoard(info, recipe)
     if InCombatLockdown() or not IsInGuild() then return end
     if not CommunitiesFrame or not CommunitiesFrame:IsShown() then ToggleGuildFrame() end
     attach()
     local id = C_Club.GetGuildClubId()
     if host and host:IsShown() and id then
         host:SelectClub(id)
-        open(info)
+        open(info, recipe ~= nil)
+        if recipe and craftPage:IsShown() and craftPage.ShowRecipe and craftPage:ShowRecipe(recipe) then
+            log("Window", "Opened recipe %d from a chat link", recipe)
+        end
     end
+end
+-- A recipe link clicked in chat opens that recipe, ready to order. A modified click (shift to
+-- link it on, ctrl to preview) stays the client's.
+if SetItemRef and hooksecurefunc then
+    hooksecurefunc("SetItemRef", function(link, _, button)
+        if button == "RightButton" or (IsModifierKeyDown and IsModifierKeyDown()) then return end
+        local craft = board.Crafting
+        local recipe = craft and craft.Compat and craft.Compat.RecipeFromLink(link)
+        if recipe and craft.ProfCatalog and craft.ProfCatalog.recipes[recipe] then showBoard(nil, recipe) end
+    end)
 end
 SLASH_EVILRISES1 = "/evil"
 SLASH_EVILRISES2 = "/evilrises"
