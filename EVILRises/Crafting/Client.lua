@@ -207,14 +207,41 @@ function Compat.SplitContainerItem(bag, slot, count)
     if SplitContainerItem then return SplitContainerItem(bag, slot, count) end
 end
 
-function Compat.TradeItemLinks()
+-- What a side of the trade holds: { { id, n } }. `link(i)` and `info(i)` read one slot.
+local function tradeItems(link, info)
     local out = {}
-    if not GetTradePlayerItemLink then return out end
+    if not link then return out end
     for i = 1, TRADE_SLOTS do
-        local link = GetTradePlayerItemLink(i)
-        if type(link) == "string" and not Compat.IsSecret(link) then out[#out + 1] = link end
+        local l = link(i)
+        if type(l) == "string" and not Compat.IsSecret(l) then
+            local count
+            if info then count = select(3, info(i)) end
+            if Compat.IsSecret(count) then count = nil end
+            local id = tonumber(l:match("item:(%d+)"))
+            if id then out[#out + 1] = { id = id, n = math.max(1, tonumber(count) or 1) } end
+        end
     end
     return out
+end
+function Compat.TradeItems() return tradeItems(GetTradePlayerItemLink, GetTradePlayerItemInfo) end
+function Compat.TradeTargetItems() return tradeItems(GetTradeTargetItemLink, GetTradeTargetItemInfo) end
+
+-- What the mail being written holds: { { id, n } }, and whether it asks for money on delivery.
+function Compat.SendMailItems()
+    local out = {}
+    for i = 1, Compat.MailAttachMax() do
+        local name, id, _, count
+        if GetSendMailItem then name, id, _, count = GetSendMailItem(i) end
+        if not Compat.IsSecret(name, id, count) and name then
+            if type(id) ~= "number" then
+                local link = GetSendMailItemLink and GetSendMailItemLink(i)
+                id = type(link) == "string" and not Compat.IsSecret(link) and tonumber(link:match("item:(%d+)"))
+            end
+            if id then out[#out + 1] = { id = id, n = math.max(1, tonumber(count) or 1) } end
+        end
+    end
+    local cod = GetSendMailCOD and GetSendMailCOD()
+    return out, not Compat.IsSecret(cod) and (tonumber(cod) or 0) > 0
 end
 
 function Compat.TradeSkillLearned()
@@ -235,14 +262,4 @@ function Compat.TradeSkillLearned()
         if info and info.learned then learned[#learned + 1] = id end
     end
     return line, learned
-end
-
-function Compat.TradeTargetItemLinks()
-    local out = {}
-    if not GetTradeTargetItemLink then return out end
-    for i = 1, TRADE_SLOTS do
-        local link = GetTradeTargetItemLink(i)
-        if type(link) == "string" and not Compat.IsSecret(link) then out[#out + 1] = link end
-    end
-    return out
 end

@@ -7,7 +7,7 @@ local AREAS = { prof="Professions", craftorder="Orders", memberGear="Gear" }
 -- Order actions race (two crafters accepting at once), so they do not wait behind recipe lists and
 -- gear. An area's capability number goes up when it learns actions older copies do not know.
 local PRIORITY = { craftorder="NORMAL" }
-local VERSION = { craftorder=2 }
+local VERSION = { craftorder=3 }
 local function count(t) return type(t)=="table" and #t or 0 end
 -- A message as the debug log names it: its area, action and the detail that tells two apart.
 local function describe(domain, act, data)

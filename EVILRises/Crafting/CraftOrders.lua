@@ -3,17 +3,20 @@ local craft = addon.Crafting
 ----------------------------------------------------------------------
 -- EVIL Rises - Craft orders (issue #389)
 --
--- A member asks the guild's crafters to make an item. The order is open to everyone who knows the
--- recipe until one accepts, or sent to one crafter (who may decline it back to everyone). The author
--- brings the materials or the crafter uses their own, with an optional tip on trust. Delivery is by
--- trade or by mail; a finished trade or a sent mail moves the order on by itself.
+-- A member asks the guild's crafters to make an item. The order is open to every guildmate until
+-- one accepts, or sent to one crafter (who may decline it back to everyone). The author brings the
+-- materials or the crafter uses their own, with an optional tip on trust. Delivery is by trade or by
+-- mail: the crafter's client counts what it hands over, and the last item completes the order.
+-- Changing an order withdraws it and places another that names it (`prev`, `next`), so nobody is
+-- held to terms they did not accept.
 --
 -- Every change goes through one rule (apply), the same for my own clicks and for what guildmates
 -- send: the author is always the sender, never what a message says.
 --
 --   domain "craftorder" (GUILD only)
---   new  { order }        acc { id, at, rg }   dec { id }   rel { id }
---   mats { id }           done { id }          can { id }
+--   new  { order, prev }  acc { id, at, rg }   dec { id }   rel { id }
+--   mats { id }           done { id }          can { id, next }
+--   dlv  { id, n }        (new clients only: the crafter has handed over n in all so far)
 --   ask  {}               have { l = { orders } }
 --
 -- Repair (new clients only): every SUMMARY_EVERY seconds a member lists the orders it speaks for
@@ -141,9 +144,12 @@ local function clean(v, who)
         ts = math.min(craft.Finite(v.ts) or t, t + CraftOrders.FUTURE),
         at = math.min(craft.Finite(v.at) or t, t + CraftOrders.FUTURE),
         acc = craft.Finite(v.acc),
+        got = int(v.got, 1, CraftOrders.MAX_N),
+        prev = cleanText(v.prev, 20), next = cleanText(v.next, 20),
     }
     if o.to == who then o.to = nil end
-    if o.st == "open" then o.cr, o.acc = nil, nil end
+    if o.st == "open" then o.cr, o.acc, o.got = nil, nil, nil end
+    if o.got then o.got = math.min(o.got, o.n) end
     if (o.st == "accepted" or o.st == "mats") and not o.cr then o.st = "open" end
     if o.st == "mats" and o.mode ~= "mats" then o.st = "accepted" end
     return o
@@ -189,6 +195,7 @@ function CraftOrders:Apply(act, data, by)
         local o = clean(data, by)
         if not o or orders[o.id] or openCount(by) >= self.OPEN_PER then return nil end
         o.st, o.cr, o.acc, o.ts, o.at = "open", nil, nil, math.min(o.ts, t + self.FUTURE), o.ts
+        o.got, o.next = nil, nil
         orders[o.id] = o
         self:Prune()
         return o
@@ -222,6 +229,7 @@ function CraftOrders:Apply(act, data, by)
         else
             return nil
         end
+        o.got = nil
         o.rg = cleanRg(data.rg) or o.rg
         o.y = int(data.y, 1, 1000) or o.y   -- the crafter knows how many one craft makes
     elseif act == "dec" then
@@ -230,7 +238,7 @@ function CraftOrders:Apply(act, data, by)
     elseif act == "rel" then
         if o.cr ~= by or not (st == "accepted" or st == "mats") then return nil end
         o.st, o.rel, o.relBy, o.relAcc = "open", math.max(at, o.acc or 0), o.cr, o.acc
-        o.cr, o.acc = nil, nil
+        o.cr, o.acc, o.got = nil, nil, nil
         if o.to == by then o.to = nil end
     elseif act == "mats" then
         if st ~= "accepted" or o.mode ~= "mats" or not (by == o.who or by == o.cr) then return nil end
@@ -240,7 +248,13 @@ function CraftOrders:Apply(act, data, by)
         o.st = "done"
     elseif act == "can" then
         if by ~= o.who or not ACTIVE[st] then return nil end
-        o.st = "cancelled"
+        o.st, o.next = "cancelled", cleanText(data.next, 20)
+    elseif act == "dlv" then
+        local n = int(data.n, 1, o.n)
+        if not n or not (st == "accepted" or st == "mats") or by ~= o.cr or n <= (o.got or 0) then return nil end
+        -- Progress only: `at` stays, or this copy would look newer than a change it missed.
+        o.got = n
+        return o
     else
         return nil
     end
@@ -392,8 +406,25 @@ local function sortRows(rows, t)
     return rows
 end
 
+-- Whether I may take an order: open, not mine, and sent to me or to everyone. Knowing the recipe is
+-- not needed: a member may have it made by another character.
+function CraftOrders:CanAccept(o)
+    local me = self:MyKey()
+    return CraftOrders.StateOf(o) == "open" and o.who ~= me and (o.to == nil or o.to == me)
+end
+
+-- The order that took this one's place when its author changed it, or the order itself.
+function CraftOrders:Current(o)
+    for _ = 1, 10 do
+        local after = o.next and o.next ~= o.id and store()[o.next]
+        if not after or after.who ~= o.who then return o end
+        o = after
+    end
+    return o
+end
+
 -- view: "mine" (orders I placed), "forme" (sent to me, or accepted by me), "open" (open to everyone,
--- for a recipe I know, not mine).
+-- for a recipe I know, not mine), "guild" (every running order).
 function CraftOrders:Rows(view)
     local me, t, rows = self:MyKey(), now(), {}
     for _, o in pairs(store()) do
@@ -405,7 +436,11 @@ function CraftOrders:Rows(view)
             take = o.cr == me or (o.to == me and st == "open")
         elseif view == "open" then
             take = st == "open" and not o.to and o.who ~= me and self:CanCraft(o.item)
+        elseif view == "guild" then
+            take = ACTIVE[st] == true
         end
+        -- A changed order shows as the one that replaced it.
+        if take and st == "cancelled" and self:Current(o) ~= o then take = false end
         if take then rows[#rows + 1] = o end
     end
     return sortRows(rows, t)
@@ -444,8 +479,8 @@ local function publish(act, data, options)
 end
 
 -- Place an order. opts = { n, mode ("mats"/"own"), tip (copper), note, to (a member key), recipe (the
--- catalog recipe opened, whose reagents and yield the order carries until a crafter answers) }.
--- Returns the order, or nil and why.
+-- catalog recipe opened, whose reagents and yield the order carries until a crafter answers), and
+-- from Modify id, prev, rg and y }. Returns the order, or nil and why.
 function CraftOrders:Place(item, opts)
     opts = opts or {}
     item = int(item, 1, MAX_ITEM_ID - 1)
@@ -456,13 +491,14 @@ function CraftOrders:Place(item, opts)
     end
     local t = now()
     local data = {
-        id = newId(), item = item,
+        id = opts.id or newId(), prev = opts.prev, item = item,
         n = math.max(1, math.min(self.MAX_N, math.floor(tonumber(opts.n) or 1))),
         mode = opts.mode == "own" and "own" or "mats",
         tip = math.max(0, math.min(self.TIP_MAX, math.floor(tonumber(opts.tip) or 0))),
         note = cleanText(opts.note, self.NOTE_MAX),
         to = opts.to ~= me and opts.to or nil,
-        rg = self:ReagentsFlat(item, opts.to, opts.recipe), y = self:KnownYield(item, opts.recipe, opts.to), ts = t, at = t,
+        rg = opts.rg or self:ReagentsFlat(item, opts.to, opts.recipe),
+        y = opts.y or self:KnownYield(item, opts.recipe, opts.to), ts = t, at = t,
     }
     local o = self:Apply("new", data, me)
     if not o then
@@ -475,16 +511,44 @@ function CraftOrders:Place(item, opts)
     return o
 end
 
+-- Whether I may change order `o`, or false and why not.
+function CraftOrders:CanModify(o)
+    local st = CraftOrders.StateOf(o)
+    if o.who ~= self:MyKey() or not (st == "open" or st == "accepted" or st == "mats") then return false end
+    if st == "mats" then return false, L["The materials were handed over: withdraw the order instead."] end
+    if (o.got or 0) > 0 then return false, L["Part of this order was delivered: withdraw it instead."] end
+    return true
+end
+
+-- Change my order `id`: opts = { n, mode, tip, note, to }. It is withdrawn and placed again, so a
+-- crafter who took it is asked anew (older copies see just that). Returns the new order, or nil and
+-- why.
+function CraftOrders:Modify(id, opts)
+    local o = self:Get(id)
+    if not o then return nil, L["That order is gone."] end
+    local ok, why = self:CanModify(o)
+    if not ok then return nil, why or L["The order could not be changed."] end
+    local me, fresh = self:MyKey(), newId()
+    local data = { id = id, at = now(), next = fresh }
+    if not self:Apply("can", data, me) then return nil, L["The order could not be changed."] end
+    log("Orders", "Changing order %s, now %s", id, fresh)
+    publish("can", data)
+    local placed, err = self:Place(o.item, { id = fresh, prev = id, n = opts.n, mode = opts.mode, tip = opts.tip,
+        note = opts.note, to = opts.to, rg = o.rg, y = o.y })
+    if placed then placed.paid = o.paid end
+    return placed, err
+end
+
 -- accept · decline · release · mats · done · cancel, on order `id`, by me.
 local ACTS = { accept = "acc", decline = "dec", release = "rel", mats = "mats", done = "done", cancel = "can" }
 local ACT_LOG = { accept = "Accepted", decline = "Declined", release = "Released", mats = "Marked materials sent for",
-    done = "Completed", cancel = "Cancelled" }
+    done = "Completed", cancel = "Withdrew" }
 function CraftOrders:Act(id, what)
     local act = ACTS[what] or what
     local data = { id = id, at = now() }
     local o = self:Get(id)
     -- The crafter tells the order what their own recipe takes and makes (issue #396).
-    if act == "acc" and o then
+    if act == "acc" and o and self:CanCraft(o.item) then
         local me = self:MyKey()
         data.rg, data.y = self:ReagentsFlat(o.item, me), self:KnownYield(o.item, nil, me)
     end
@@ -512,7 +576,9 @@ function CraftOrders:Notify(act, o, by)
     local who, what = CraftOrders.NameOf(by), itemText(o.item) .. (o.n > 1 and (" x" .. o.n) or "")
     local msg
     if act == "new" then
-        if o.to == me then
+        if o.to == me and o.prev then
+            msg = string.format(L["%s changed an order and asks you to craft %s. See the Orders tab."], who, what)
+        elseif o.to == me then
             msg = string.format(L["%s asks you to craft %s. See the Orders tab."], who, what)
         elseif not o.to and self:CanCraft(o.item) then
             msg = string.format(L["%s asks the guild's crafters for %s. See the Orders tab."], who, what)
@@ -522,10 +588,13 @@ function CraftOrders:Notify(act, o, by)
         elseif act == "dec" then msg = string.format(L["%s declined your order for %s: it is open to every crafter now."], who, what)
         elseif act == "rel" then msg = string.format(L["%s gave your order for %s back: it is open again."], who, what)
         elseif act == "done" then msg = string.format(L["%s finished your order for %s."], who, what)
-        elseif act == "mats" then msg = string.format(L["%s got your materials for %s."], who, what) end
+        elseif act == "mats" then msg = string.format(L["%s got your materials for %s."], who, what)
+        elseif act == "dlv" then msg = string.format(L["%s delivered %d of %d: %s."], who, o.got, o.n, itemText(o.item)) end
     elseif o.cr == me then
         if act == "mats" then msg = string.format(L["%s's materials for %s arrived."], who, what)
-        elseif act == "can" then msg = string.format(L["%s cancelled the order for %s."], who, what)
+        elseif act == "can" and o.next then
+            msg = string.format(L["%s is changing the order for %s: it is no longer yours."], who, what)
+        elseif act == "can" then msg = string.format(L["%s withdrew the order for %s."], who, what)
         elseif act == "done" then msg = string.format(L["%s got the %s you crafted."], who, what) end
     end
     if msg then
@@ -554,6 +623,7 @@ function CraftOrders:OnEnvelope(env, sender)
         local o = self:Apply(env.act, data, by)
         log("Orders", "%s %s from %s on order %s", o and "Applied" or "Ignored", tostring(env.act), by, tostring(data.id))
         if o then
+            if env.act == "done" then self.heardDone[o.id] = { by = by, at = now() } end
             if env.act == "acc" and before == self:MyKey() and o.cr ~= before then
                 craft:Print(string.format(L["%s accepted the order for %s at the same moment, and keeps it."],
                     CraftOrders.NameOf(by), itemText(o.item)))
@@ -608,6 +678,7 @@ function CraftOrders:Merge(list, by)
                 local cancel = o.st == "cancelled" and by == mine.who and ACTIVE[mine.st]
                 if forward or cancel then
                     mine.st, mine.at = o.st, o.at
+                    if cancel then mine.next = o.next end
                     if forward then mine.cr, mine.acc = o.cr, mine.acc or o.acc end
                     mine.rg, mine.y = mine.rg or o.rg, mine.y or o.y
                     changed = true
@@ -752,6 +823,7 @@ function CraftOrders:Replay(mine, o, by)
         local st = o.st
         if st == "accepted" and mine.mode == "mats" and (mine.st == "mats" or mine.st == "done") then st = "mats" end
         mine.cr, mine.acc, mine.st, mine.at = o.cr, o.acc, st, math.max(mine.at or 0, o.at or 0)
+        mine.got = o.got
         log("Orders", "Repaired acc from %s on order %s: %s accepted at the same moment as %s, and keeps it",
             by, o.id, o.cr, before)
         if before == self:MyKey() then
@@ -772,12 +844,13 @@ function CraftOrders:Replay(mine, o, by)
         if mine.cr == by and o.cr ~= by then acts[#acts + 1] = { "rel", mine.acc or o.at } end
         if o.cr == by and mine.cr ~= by then acts[#acts + 1] = { "acc", o.acc } end
         if (o.st == "mats" or o.st == "done") and o.mode == "mats" then acts[#acts + 1] = { "mats", o.at } end
+        if o.got and o.cr == by and o.st ~= "done" then acts[#acts + 1] = { "dlv", o.at } end
         if o.st == "done" then acts[#acts + 1] = { "done", o.at } end
     end
     local changed = false
     for _, step in ipairs(acts) do
         local act = step[1]
-        local data = { id = o.id, at = step[2], rg = o.rg, y = o.y }
+        local data = { id = o.id, at = step[2], rg = o.rg, y = o.y, n = o.got, next = o.next }
         local r = self:Apply(act, data, by)
         if r then
             changed = true
@@ -847,11 +920,89 @@ function CraftOrders:ToHand(o, role)
         end
         return {}, tip
     end
-    return { { itemID = o.item, need = o.n } }, 0
+    return { { itemID = o.item, need = o.n - (o.got or 0) } }, 0
 end
 
-local function idOf(link)
-    return type(link) == "string" and tonumber(link:match("item:(%d+)")) or nil
+-- { { id, n } } as { [id] = total }.
+local function totals(items)
+    local out = {}
+    for _, v in ipairs(items or {}) do out[v.id] = (out[v.id] or 0) + v.n end
+    return out
+end
+
+-- Rows of OrdersWith, the picked order first.
+local function pickedFirst(list, pick)
+    local out = {}
+    for _, x in ipairs(list) do if x.o.id == pick then out[1] = x end end
+    for _, x in ipairs(list) do if x.o.id ~= pick then out[#out + 1] = x end end
+    return out
+end
+
+-- What I handed to `partner` (role "crafter") or got from them ("author"), as totals, less what went
+-- to an order whose completion they already told this client: both clients see the same trade, and
+-- either may speak first.
+CraftOrders.heardDone = {}
+CraftOrders.HEARD = 15
+function CraftOrders:Handed(partner, items, role)
+    local left, me = totals(items), self:MyKey()
+    for id, h in pairs(self.heardDone) do
+        local o = self:Get(id)
+        if not o or now() - h.at > self.HEARD then
+            self.heardDone[id] = nil
+        elseif h.by == partner and (role == "author" and o.who or o.cr) == me and (left[o.item] or 0) > 0 then
+            left[o.item] = math.max(0, left[o.item] - (o.n - (o.got or 0)))
+            self.heardDone[id] = nil
+        end
+    end
+    return left
+end
+
+-- I handed `items` ({ { id, n } }) to `partner`, by trade or mail: they count toward the orders I
+-- took from them, the picked one first, then the oldest. An order is done with its last item; until
+-- then the author hears how many came. Returns whether any order moved.
+function CraftOrders:Delivered(partner, items, pick)
+    local left, moved = self:Handed(partner, items, "crafter"), false
+    for _, x in ipairs(pickedFirst(self:OrdersWith(partner), pick)) do
+        local o = x.o
+        local take = x.role == "crafter" and math.min(left[o.item] or 0, o.n - (o.got or 0)) or 0
+        if take > 0 then
+            moved = true
+            left[o.item] = left[o.item] - take
+            local got, who = (o.got or 0) + take, CraftOrders.NameOf(o.who)
+            if got >= o.n then
+                if self:Act(o.id, "done") then
+                    craft:Print(string.format(L["Order completed: you delivered %s to %s."],
+                        itemText(o.item) .. (o.n > 1 and (" x" .. o.n) or ""), who))
+                end
+            else
+                local data = { id = o.id, n = got, at = now() }
+                if self:Apply("dlv", data, self:MyKey()) then
+                    log("Orders", "Delivered %d of %d on order %s", got, o.n, o.id)
+                    publish("dlv", data, { newOnly = true })
+                    craft:Print(string.format(L["Delivered %d of %d to %s: %s."], got, o.n, who, itemText(o.item)))
+                end
+            end
+        end
+    end
+    return moved
+end
+
+-- I got `items` from `partner` in a trade. Only their client counts parts (it also knows what they
+-- mailed), so mine completes an order only when this one trade brought all of it. Returns the first
+-- order it was for, or nil.
+function CraftOrders:Received(partner, items, pick)
+    local left, first = self:Handed(partner, items, "author"), nil
+    for _, x in ipairs(pickedFirst(self:OrdersWith(partner), pick)) do
+        local o = x.o
+        if x.role == "author" and (left[o.item] or 0) > 0 then
+            first = first or o
+            if left[o.item] >= o.n then
+                left[o.item] = left[o.item] - o.n
+                self:Act(o.id, "done")
+            end
+        end
+    end
+    return first
 end
 
 -- Put `wants` ({ { itemID, need } }) from my bags into the free `slots`, through `drop(slot)`.
@@ -898,63 +1049,44 @@ end
 
 function CraftOrders:SnapshotTrade()
     local t = self.trade
-    if not t then return end
-    t.mine, t.theirs = Compat.TradeItemLinks(), Compat.TradeTargetItemLinks()
+    -- The slots empty as the window closes: what they held until then is what changed hands.
+    if not t or t.closed then return end
+    t.mine, t.theirs = Compat.TradeItems(), Compat.TradeTargetItems()
 end
 
 function CraftOrders:OnTradeClosed()
+    if self.trade then self.trade.closed = true end
     if self.uiTrade then craft:SafeCall(self.uiTrade, false) end
 end
 
 -- A trade went through: what it means for the order with that partner.
 function CraftOrders:OnTradeDone(partner, mine, theirs, tipPut, pick)
-    -- One trade moves one order: the one picked on the bar when what changed hands fits it, else the
-    -- oldest it fits. Item ids carry no counts, so two orders for the same item, or with a reagent in
-    -- common, never both move on one trade.
     local list = self:OrdersWith(partner)
     if #list == 0 then return end
-    local function effect(o, role)
-        local reagent = {}
-        for _, r in ipairs(self:Reagents(o.item, o)) do reagent[r.itemID] = true end
-        local gaveRg, gotRg, gaveItem, gotItem = false, false, false, false
-        for _, l in ipairs(mine or {}) do
-            local id = idOf(l)
-            if id and reagent[id] then gaveRg = true end
-            if id == o.item then gaveItem = true end
-        end
-        for _, l in ipairs(theirs or {}) do
-            local id = idOf(l)
-            if id and reagent[id] then gotRg = true end
-            if id == o.item then gotItem = true end
-        end
-        local matsStep = o.st == "accepted" and o.mode == "mats"
-        if role == "author" then
-            if gotItem then return "done" end
-            if gaveRg and matsStep then return "mats" end
-        else
-            if gaveItem then return "done" end
-            if gotRg and matsStep then return "mats" end
-        end
-        return nil
-    end
-    local chosen, act
-    for _, x in ipairs(list) do
-        if x.o.id == pick then chosen, act = x, effect(x.o, x.role) end
-    end
-    if not act then
-        chosen = nil
-        for _, x in ipairs(list) do
-            local a = effect(x.o, x.role)
-            if a then chosen, act = x, a break end
+    -- Crafted items first. A trade without any may have been the materials of one order: the one
+    -- picked on the bar when they fit it, else the oldest they fit.
+    local delivered = self:Delivered(partner, mine, pick)
+    local received = self:Received(partner, theirs, pick)
+    local chosen
+    if not (delivered or received) then
+        local gave, got = totals(mine), totals(theirs)
+        for _, x in ipairs(pickedFirst(list, pick)) do
+            local side = x.role == "author" and gave or got
+            if not chosen and x.o.st == "accepted" and x.o.mode == "mats" then
+                for _, r in ipairs(self:Reagents(x.o.item, x.o)) do
+                    if side[r.itemID] then chosen = x.o end
+                end
+            end
         end
     end
     -- The tip went with this trade: it belongs to the picked order, or the only one.
-    local tipFor = pick or (#list == 1 and list[1].o.id) or (chosen and chosen.o.id)
+    local tipFor = pick or (#list == 1 and list[1].o.id) or (received and received.id) or (chosen and chosen.id)
     for _, x in ipairs(list) do
         if x.role == "author" and tipPut and x.o.id == tipFor then x.o.paid = true end
     end
-    log("Orders", "Trade with %s finished: %s", partner, chosen and act and (act .. " on order " .. chosen.o.id) or "no order moved")
-    if chosen and act then self:Act(chosen.o.id, act) end
+    log("Orders", "Trade with %s finished: %s", partner, (delivered or received) and "items delivered"
+        or chosen and ("materials for order " .. chosen.id) or "no order moved")
+    if chosen then self:Act(chosen.id, "mats") end
     self:Refresh()
 end
 
@@ -994,33 +1126,66 @@ function CraftOrders:FillMail(row)
     Compat.FillSendMail(to, subject, tip)
     local missing, full = self:PutItems(wants, Compat.MailFreeSlots(), Compat.ClickSendMailItemButton)
     self.mailPending = { id = o.id, act = row.act, tip = tip > 0, to = to, subject = subject }
+    if row.act == "done" then
+        -- What was attached, for a client whose mail slots cannot be read.
+        local n = wants[1].need - (missing[o.item] or 0)
+        self.mailPending.items = n > 0 and { { id = o.item, n = n } } or nil
+    end
     self.lastSend = nil
     return missing, full
 end
 
--- The game is sending a mail (hooked SendMail): to whom and under what subject.
-function CraftOrders:OnSendMail(to, subject)
-    self.lastSend = { to = type(to) == "string" and to or "", subject = type(subject) == "string" and subject or "" }
+-- What the mail being written holds, kept as it changes: the slots may already be empty once the
+-- game has the mail.
+function CraftOrders:SnapshotMail()
+    self.mailItems, self.mailCOD = Compat.SendMailItems()
 end
 
--- Only the mail the bar wrote moves the order on: the same recipient and subject. Another mail
--- sent with the mailbox still open leaves the order where it was.
+-- The game is sending a mail (hooked SendMail): to whom, under what subject and with what.
+function CraftOrders:OnSendMail(to, subject)
+    local items, cod = Compat.SendMailItems()
+    if #items == 0 and self.mailItems then items, cod = self.mailItems, cod or self.mailCOD end
+    self.lastSend = { to = type(to) == "string" and to or "", subject = type(subject) == "string" and subject or "",
+        items = items, cod = cod }
+end
+
+-- The author of an order I took whom a mail to `name` reaches, in any letter case.
+function CraftOrders:AuthorNamed(name)
+    local key = keyOf(name)
+    if not key then return nil end
+    local me = self:MyKey()
+    for _, o in pairs(store()) do
+        if o.cr == me and o.who:lower() == key:lower() then return o.who end
+    end
+end
+
+-- A mail went. Items of an order I took, sent to its author, count as delivered whoever wrote the
+-- mail; materials and tips only in the mail the bar wrote (same recipient and subject). Money on
+-- delivery is not a delivery yet: the author may refuse it.
 function CraftOrders:OnMailSent()
     local p, sent = self.mailPending, self.lastSend
-    self.lastSend = nil
-    if not p then return end
-    local subj = sent and sent.subject or ""
-    local sameSubject = subj ~= "" and (p.subject:sub(1, #subj) == subj or subj:sub(1, #p.subject) == p.subject)
-    if not sent or sent.to:lower() ~= p.to:lower() or not sameSubject then
+    self.lastSend, self.mailItems = nil, nil
+    if not sent then return end
+    local subj = sent.subject
+    local prepared = p and sent.to:lower() == p.to:lower() and subj ~= ""
+        and (p.subject:sub(1, #subj) == subj or subj:sub(1, #p.subject) == p.subject)
+    if prepared then
+        log("Orders", "Mail for order %s sent to %s", p.id, p.to)
+        self.mailPending = nil
+        local o = self:Get(p.id)
+        if o and p.tip then o.paid = true end
+        if o and p.act == "mats" then self:Act(p.id, "mats") end
+    elseif p then
         log("Orders", "Mail sent, but not the one prepared for order %s", p.id)
-        return
     end
-    log("Orders", "Mail for order %s sent to %s", p.id, p.to)
-    self.mailPending = nil
-    local o = self:Get(p.id)
-    if not o then return end
-    if p.tip then o.paid = true end
-    if p.act == "mats" or p.act == "done" then self:Act(p.id, p.act) end
+    local author = self:AuthorNamed(sent.to)
+    if author and sent.cod then
+        log("Orders", "Mail to %s asks for money on delivery: no order moved", author)
+    elseif author then
+        local items = sent.items
+        if #items == 0 and prepared then items = p.items end
+        self:Delivered(author, items, prepared and p.id or nil)
+    end
     self:Refresh()
 end
 
@@ -1037,7 +1202,7 @@ function CraftOrders:Initialize()
     self.frame = f
     for _, ev in ipairs({ "TRADE_SHOW", "TRADE_CLOSED", "TRADE_PLAYER_ITEM_CHANGED", "TRADE_TARGET_ITEM_CHANGED",
                           "TRADE_ACCEPT_UPDATE", "UI_INFO_MESSAGE", "MAIL_SHOW", "MAIL_CLOSED",
-                          "MAIL_SEND_SUCCESS", "MAIL_FAILED" }) do
+                          "MAIL_SEND_INFO_UPDATE", "MAIL_SEND_SUCCESS", "MAIL_FAILED" }) do
         Compat.RegisterEvent(f, ev, true)
     end
     f:SetScript("OnEvent", function(_, event, a, b)
@@ -1058,13 +1223,15 @@ function CraftOrders:Initialize()
         elseif event == "MAIL_SHOW" then
             if CraftOrders.uiMail then craft:SafeCall(CraftOrders.uiMail, true) end
         elseif event == "MAIL_CLOSED" then
-            CraftOrders.mailPending = nil
+            CraftOrders.mailPending, CraftOrders.mailItems = nil, nil
             if CraftOrders.uiMail then craft:SafeCall(CraftOrders.uiMail, false) end
+        elseif event == "MAIL_SEND_INFO_UPDATE" then
+            CraftOrders:SnapshotMail()
         elseif event == "MAIL_SEND_SUCCESS" then
             craft:SafeCall(function() CraftOrders:OnMailSent() end)
             if CraftOrders.uiMail then craft:SafeCall(CraftOrders.uiMail, true) end
         elseif event == "MAIL_FAILED" then
-            CraftOrders.mailPending = nil
+            CraftOrders.mailPending, CraftOrders.lastSend = nil, nil
         end
     end)
     Compat.HookSendMail(function(to, subject) CraftOrders:OnSendMail(to, subject) end)

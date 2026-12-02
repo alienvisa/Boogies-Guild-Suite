@@ -7,8 +7,8 @@ local function noop() end
 -- test can click buttons and read what the page shows.
 local widgets = {}
 local methods = {}
-local function widget(kind, template)
-    local w = setmetatable({ kind = kind, template = template, scripts = {}, shown = true, text = "" },
+local function widget(kind, template, parent)
+    local w = setmetatable({ kind = kind, template = template, parent = parent, scripts = {}, shown = true, text = "" },
         -- Methods are capitalized; a missing field reads as nil, as on a real frame.
         { __index = function(_, k) return methods[k] or (type(k) == "string" and k:match("^%u") and noop) or nil end })
     widgets[#widgets + 1] = w
@@ -36,7 +36,7 @@ function methods:GetWidth() return 500 end
 function methods:GetStringHeight() return 40 end
 function methods:GetVerticalScroll() return 0 end
 function methods:SetEnabled(v) self.enabled = v end
-function methods:CreateFontString() return widget("FontString") end
+function methods:CreateFontString() return widget("FontString", nil, self) end
 function methods:CreateTexture() return widget("Texture") end
 function methods:SetupMenu(fn) self.menu = fn end
 
@@ -71,7 +71,7 @@ local function client(first, surname, ui)
         GetCoinTextureString = function(c) return c .. "c" end,
         C_Item = { GetItemIconByID = function() return 1 end, GetItemCount = function() return 2 end },
         C_Timer = { NewTicker = noop, After = function(delay, fn) pending[#pending + 1] = { at = now + delay, fn = fn } end },
-        CreateFrame = ui and function(kind, _, _, template) return widget(kind, template) end
+        CreateFrame = ui and function(kind, _, parent, template) return widget(kind, template, parent) end
             or function() return { SetScript = noop, RegisterEvent = noop } end,
         GameTooltip = widget("GameTooltip"),
         MoneyInputFrame_GetCopper = function() return 50 end,
@@ -108,16 +108,24 @@ a.Crafting.Build(page)
 local function find(pred)
     for _, w in ipairs(widgets) do if pred(w) then return w end end
 end
-local function buttonText(t) return find(function(w) return w.kind == "Button" and w.text == t and w.shown end) end
+-- Shown along with everything it is in.
+local function visible(w)
+    while w do
+        if not w.shown then return false end
+        w = w.parent
+    end
+    return true
+end
+local function buttonText(t) return find(function(w) return w.kind == "Button" and w.text == t and visible(w) end) end
 local function visibleRows()
     local out = {}
     for _, w in ipairs(widgets) do
-        if w.kind == "Button" and w.value ~= nil and w.shown then out[#out + 1] = w end
+        if w.kind == "Button" and w.value ~= nil and visible(w) then out[#out + 1] = w end
     end
     return out
 end
 local function shownText(pattern)
-    return find(function(w) return w.kind == "FontString" and w.shown and tostring(w.text):find(pattern) end)
+    return find(function(w) return w.kind == "FontString" and visible(w) and tostring(w.text):find(pattern) end)
 end
 local tabs = page.Tabs
 assert(#tabs == 3 and tabs[1].text == "Recipes" and tabs[1].template == "PanelTopTabButtonTemplate")
@@ -204,4 +212,103 @@ buttonText("Back").scripts.OnClick()
 rows = visibleRows()
 assert(#rows == 1 and rows[1].right.text:find("1 crafter"), "back to the recipe book")
 assert(not page:ShowRecipe(1))
-print("Crafting page: chat links, tabs, recipe filter, ordering with quantity and tip, live order progress, crafter recipes and back navigation passed.")
+-- Any guildmate sees every running order and may take it, with a note when they lack the recipe.
+local O, P = a.Crafting.CraftOrders, b.Crafting.CraftOrders
+local function choose(label)
+    for _, w in ipairs(widgets) do if w.kind == "DropdownButton" and w.menu then w.menu(nil, root) end end
+    assert(radios[label], label)()
+end
+local function press(label) assert(buttonText(label), label).scripts.OnClick(); deliver() end
+local function open(o)
+    tabs[3].scripts.OnClick()
+    for _, r in ipairs(visibleRows()) do
+        if r.value.id == o.id then r.scripts.OnClick(r) return end
+    end
+    error("not listed: " .. o.id)
+end
+local theirs = assert(P:Place(placed.item, { n = 2, mode = "own", note = "Thank you" }))
+deliver()
+tabs[3].scripts.OnClick()
+assert(#visibleRows() == 1, "my requests")
+choose("All guild orders")
+rows = visibleRows()
+assert(#rows == 1 and rows[1].value.id == theirs.id and rows[1].right.text:find("Second Lemon"))
+open(theirs)
+assert(shownText("do not know this recipe") and shownText("Open") and shownText("Thank you") and shownText("Any guildmate"))
+assert(not shownText("Change your order"), "the description gives way to the order")
+for _, label in ipairs({ "Decline", "Release", "Complete", "Modify", "Withdraw" }) do assert(not buttonText(label), label) end
+press("Accept")
+assert(P:Get(theirs.id).cr == a.name and shownText("Craft it, then trade or mail 2 to") and shownText("0 of 2"))
+assert(not buttonText("Accept") and not buttonText("Withdraw") and buttonText("Release") and buttonText("Complete"))
+O:OnTradeDone(b.name, { { id = theirs.item, n = 1 } }, {})
+deliver()
+assert(shownText("mail 1 more to") and shownText("1 of 2"))
+buttonText("Back").scripts.OnClick()
+assert(visibleRows()[1].right.text:find("1/2", 1, true) and visibleRows()[1].right.text:find("First Lemon"))
+open(theirs)
+press("Release")
+assert(P:Get(theirs.id).st == "open" and buttonText("Accept"))
+-- Its author changes it while I look at it: the page follows.
+assert(P:Modify(theirs.id, { n = 6, mode = "own" }))
+deliver()
+assert(shownText("x6") and buttonText("Accept") and not shownText("withdrew"))
+
+-- My order can be changed: the form opens with its terms, and saves only what changed.
+local mine = assert(O:Place(placed.item, { recipe = 2329, n = 2, mode = "mats", tip = 50, note = "Soon" }))
+deliver()
+choose("My requests")
+open(mine)
+assert(shownText("Waiting for a guildmate") and not buttonText("Accept") and not buttonText("Save changes"))
+press("Modify")
+assert(shownText("Change your order") and buttonText("Save changes") and buttonText("Keep as it is"))
+assert(not buttonText("Modify") and not shownText("Waiting for a guildmate"))
+local note = find(function(w) return w.kind == "EditBox" and w.text == "Soon" end)
+assert(qty.text == "2" and note)
+press("Back")
+assert(shownText("Waiting for a guildmate") and not buttonText("Save changes"), "back to the order")
+press("Modify")
+press("Save changes")
+assert(O:Get(mine.id).st == "open" and shownText("Waiting for a guildmate"), "nothing changed")
+press("Modify")
+qty:SetText("0")
+press("Save changes")
+assert(shownText("Enter a quantity") and O:Get(mine.id).st == "open")
+qty:SetText("4")
+note:SetText("Later")
+press("Save changes")
+local changed = O:Current(O:Get(mine.id))
+assert(changed.id ~= mine.id and changed.n == 4 and changed.note == "Later" and changed.mode == "mats" and changed.tip == 50)
+assert(shownText("x4") and shownText("Later") and not buttonText("Save changes"))
+assert(P:Get(mine.id).st == "cancelled" and P:Get(changed.id).n == 4)
+buttonText("Back").scripts.OnClick()
+assert(#visibleRows() == 2, "the changed order is listed once")
+
+-- Accepted while I change it: saving asks that crafter again. Not once the materials went.
+open(changed)
+press("Modify")
+assert(P:Act(changed.id, "accept"))
+deliver()
+assert(shownText("has accepted this order") and buttonText("Save changes"))
+qty:SetText("5")
+press("Save changes")
+changed = O:Current(O:Get(changed.id))
+assert(changed.n == 5 and changed.to == b.name and changed.st == "open" and shownText("to accept"))
+assert(P:Act(changed.id, "accept"))
+deliver()
+press("Modify")
+assert(P:Act(changed.id, "mats"))
+deliver()
+assert(not buttonText("Save changes") and not buttonText("Modify") and shownText("is crafting it"))
+
+-- Withdrawing asks first.
+press("Withdraw")
+assert(shownText("has your materials") and not buttonText("Complete") and O:Get(changed.id).st == "mats")
+press("Keep order")
+assert(buttonText("Withdraw") and not shownText("has your materials"))
+press("Withdraw")
+press("Yes, withdraw")
+assert(P:Get(changed.id).st == "cancelled" and shownText("Withdrawn") and not buttonText("Withdraw"))
+-- A recipe opened next is the plain order form again.
+assert(page:ShowRecipe(2329) and buttonText("Place order") and not buttonText("Keep as it is") and not shownText("Withdrawn"))
+assert(not shownText("withdrew this order") and shownText("Reagents"))
+print("Crafting page: chat links, tabs, recipe filter, ordering, live order progress, taking, changing and withdrawing orders and back navigation passed.")
