@@ -1,5 +1,6 @@
 # EVIL Rises
 [CurseForge](https://www.curseforge.com/wow/addons/evil-rises/preview)
+- `/evil` or `/evilrises` opens or closes the guild window. Your guild keybind and guild menu button work too.'
 
 EVIL Rises adds a guild Bounty Board to the standard Guild & Communities window in WoW Forever. Select the skull icon below the built-in tabs on the right, or type `/evil`.
 
