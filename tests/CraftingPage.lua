@@ -68,7 +68,8 @@ local function client(first, surname, ui)
         end,
         securecallfunction = function(fn, ...) return fn(...) end,
         GetTime = function() return now end, date = os.date,
-        GetCoinTextureString = function(c) return c .. "c" end,
+        -- As on the client: no global GetCoinTextureString.
+        C_CurrencyInfo = { GetCoinTextureString = function(c) return c .. " copper" end },
         C_Item = { GetItemIconByID = function() return 1 end, GetItemCount = function() return 2 end },
         C_Timer = { NewTicker = noop, After = function(delay, fn) pending[#pending + 1] = { at = now + delay, fn = fn } end },
         CreateFrame = ui and function(kind, _, parent, template) return widget(kind, template, parent) end
@@ -167,6 +168,11 @@ buttonText("Place order").scripts.OnClick()
 assert(page.Tabs and shownText("Placed"), "the new order opens on the Orders tab")
 local placed = a.Crafting.CraftOrders:Rows("mine")[1]
 assert(placed and placed.n == 3 and placed.tip == 50)
+assert(shownText("50 copper") and buttonText("Withdraw") and buttonText("Modify"), "an order with a tip")
+local coins, native = a.Crafting.Compat.Coins, a.env.C_CurrencyInfo
+a.env.C_CurrencyInfo = nil
+assert(coins(10205) == "1g 2s 5c" and coins(300) == "3s")
+a.env.C_CurrencyInfo = native
 deliver()
 
 -- The crafter accepts and completes it; the requester's open detail follows along.

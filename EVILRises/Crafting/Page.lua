@@ -886,7 +886,7 @@ function craft.Build(page)
                 or (o.to and (memberName(o.to, roster) .. color(GRAY, " (asked)")) or color(GRAY, "Any guildmate")) },
             { "Quantity", tostring(o.n) },
             { "Materials", o.mode == "own" and "From the crafter" or "From the requester" },
-            { "Tip", (o.tip or 0) > 0 and (GetCoinTextureString(o.tip)
+            { "Tip", (o.tip or 0) > 0 and (craft.Compat.Coins(o.tip)
                 .. (o.who == me and o.paid and color(GREEN, "  paid") or "")) or color(GRAY, "None") },
         }
         if o.cr and o.n > 1 then

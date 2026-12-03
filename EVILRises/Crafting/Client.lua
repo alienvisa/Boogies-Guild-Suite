@@ -35,6 +35,19 @@ function Compat.ClickSendMailItemButton(i)
     if ClickSendMailItemButton then ClickSendMailItemButton(i) end
 end
 
+-- An amount of money with the game's coin icons. This client has no global GetCoinTextureString.
+function Compat.Coins(copper)
+    local get = C_CurrencyInfo and C_CurrencyInfo.GetCoinTextureString or GetCoinTextureString
+    local ok, s
+    if get then ok, s = pcall(get, copper) end
+    if ok and type(s) == "string" then return s end
+    local out = {}
+    for _, v in ipairs({ { math.floor(copper / 10000), "g" }, { math.floor(copper / 100) % 100, "s" }, { copper % 100, "c" } }) do
+        if v[1] > 0 then out[#out + 1] = v[1] .. v[2] end
+    end
+    return #out > 0 and table.concat(out, " ") or "0c"
+end
+
 function Compat.CursorHasItem()
     if CursorHasItem and CursorHasItem() then return true end
     return (GetCursorInfo and GetCursorInfo() ~= nil) and true or false
