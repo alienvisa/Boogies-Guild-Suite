@@ -68,12 +68,13 @@ jobs:
           if-no-files-found: ignore
 
   sync-toc:
-    name: Open TOC version bump PR
+    name: Sync the TOC version
     needs: deploy
     if: needs.deploy.outputs.tag != ''
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 20
     permissions:
+      actions: write
       contents: write
       pull-requests: write
     steps:
@@ -97,6 +98,7 @@ jobs:
           echo 'current=true' >> "$GITHUB_OUTPUT"
 
       - name: Open or update the version bump PR
+        id: pr
         if: steps.toc.outputs.current == 'true'
         uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1 # v8.1.1
         with:
@@ -106,3 +108,56 @@ jobs:
           title: "chore(release): sync TOC to ${{ needs.deploy.outputs.tag }}"
           commit-message: "chore(release): sync TOC to ${{ needs.deploy.outputs.tag }}"
           body: Update the source TOC to match the published Boogie's Guild Suite release.
+
+      - name: Run CI on the version bump PR
+        if: steps.pr.outputs.pull-request-number != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ steps.pr.outputs.pull-request-head-sha }}
+        run: |
+          newest() {
+            gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?event=workflow_dispatch&head_sha=$HEAD_SHA"               --jq '[.workflow_runs[].id] | max // 0'
+          }
+          before=$(newest)
+          gh workflow run ci.yml --ref automation/sync-toc
+          run=$before
+          for _ in {1..30}; do
+            sleep 5
+            run=$(newest)
+            if (( run > before )); then break; fi
+          done
+          if (( run <= before )); then
+            echo "::error::CI did not start on $HEAD_SHA."
+            exit 1
+          fi
+          url="$GITHUB_SERVER_URL/$GH_REPO/actions/runs/$run"
+          echo "Waiting for $url"
+          for _ in {1..60}; do
+            result=$(gh api "repos/$GH_REPO/actions/runs/$run" --jq '.status + " " + (.conclusion // "")')
+            if [[ "$result" == completed* ]]; then break; fi
+            sleep 10
+          done
+          if [[ "$result" != "completed success" ]]; then
+            echo "::error::CI on the version bump PR: $result ($url)"
+            exit 1
+          fi
+
+      - name: Merge the version bump PR
+        if: steps.pr.outputs.pull-request-number != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ steps.pr.outputs.pull-request-number }}
+          HEAD_SHA: ${{ steps.pr.outputs.pull-request-head-sha }}
+          SUBJECT: "chore(release): sync TOC to ${{ needs.deploy.outputs.tag }}"
+        run: |
+          # GitHub may still be working out whether the PR can merge, or scanning it.
+          for _ in {1..12}; do
+            if gh pr merge "$PR" --squash --match-head-commit "$HEAD_SHA" --subject "$SUBJECT" --body ""; then
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::Could not merge PR $PR."
+          exit 1
