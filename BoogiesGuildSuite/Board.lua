@@ -144,7 +144,8 @@ function board.Build(page)
         for _, box in ipairs({name,reason,gold,silver,copper}) do box:SetText("") end
         kos:SetChecked(true)
         camp:SetChecked(false)
-        share:SetChecked(true)
+        share:SetChecked(board.MayShare())
+        share:SetEnabled(board.MayShare())
         resolved,class=nil,nil
         setFaction(UnitFactionGroup("player")=="Alliance" and "Horde" or "Alliance")
         status:SetText("")

@@ -54,6 +54,21 @@ local function prune(sheet, now)
     return removed, earliest
 end
 
+-- Whether this player's posts may reach other guilds. Switched off in the options, they must not
+-- carry the mark: guildmates pass on what is marked, whatever this copy does.
+function board.MayShare()
+    local network = board.Network
+    return not (network and network.Enabled) or network.Enabled()
+end
+-- Takes the mark off every post. The sheet keeps its own, so that the other guilds hear they are gone.
+local function unshare(sheet)
+    local changed = false
+    for _, post in ipairs(sheet.posts) do
+        if post.shared then post.shared, changed = nil, true end
+    end
+    return changed
+end
+
 local nextWake
 local function maintain(data, broadcastOwn)
     if not data then return end
@@ -64,6 +79,10 @@ local function maintain(data, broadcastOwn)
         if expires and (not earliest or expires < earliest) then earliest = expires end
         -- Peers expire cached posts independently. Only the author advances the revision.
         if key == ownKey then
+            if not board.MayShare() and unshare(sheet) then
+                removed = true
+                log("Bounty", "Own bounties are no longer shared with other guilds")
+            end
             if removed then sheet.rev = math.max(now, sheet.rev + 1) end
             if removed or broadcastOwn then board.SendSheet(sheet) end
         end
@@ -147,7 +166,8 @@ local function matchName(text)
     end
 end
 
--- A post reaches the other guilds of this faction too (Network.lua), unless `guildOnly`.
+-- A post reaches the other guilds of this faction too (Network.lua), unless `guildOnly` or the
+-- player switched that off.
 function board:Post(target, copper, reason, mode, faction, class, guildOnly)
     local data = records()
     if not data then return "Join a guild and reload to post a bounty." end
@@ -156,6 +176,7 @@ function board:Post(target, copper, reason, mode, faction, class, guildOnly)
     if not modes[mode] then return "Select Kill on sight, Camp, or both." end
     if not validCopper(copper) then return "Enter a reward of at least one copper." end
     if faction ~= "Alliance" and faction ~= "Horde" then return "Choose a faction." end
+    guildOnly = guildOnly or not board.MayShare()
     local key = owner()
     local sheet = data[key] or { rev = 0, posts = {} }
     prune(sheet, GetServerTime())

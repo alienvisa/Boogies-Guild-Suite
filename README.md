@@ -20,7 +20,7 @@ Bounties are shared with the other guilds of your faction on your realm that run
 
 The game gives addons no channel that reaches strangers, so guilds find each other by meeting: when members of two guilds come near each other or group up, they swap bounties by whisper and pass them on to their guildmates. From then on they keep in touch by whisper wherever they are. A bounty reaches a guild yours has not met yet once members of the two meet.
 
-Only shared bounties cross between guilds: the target, faction, class, reward, reason, kind and time, with the poster's name and guild. Nothing crosses between factions. Each guild speaks for itself, but the game cannot prove which guild a stranger belongs to, so agree on payment with the poster before relying on a listing. To leave the exchange, open **Options > AddOns > Boogie's Guild Suite** and untick **Exchange bounties with other guilds**.
+Only shared bounties cross between guilds: the target, faction, class, reward, reason, kind and time, with the poster's name and guild. Nothing crosses between factions. Each guild speaks for itself, but the game cannot prove which guild a stranger belongs to, so agree on payment with the poster before relying on a listing. To leave the exchange, open **Options > AddOns > Boogie's Guild Suite** and untick **Exchange bounties with other guilds**. Your new bounties then stay in your guild, and any you had shared are withdrawn from other guilds the next time they sync. Ticking it again does not share those again.
 
 ## Crafting Orders
 

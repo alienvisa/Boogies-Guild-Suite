@@ -143,9 +143,10 @@ function ProfDirectory.MemberRows(line)
     return rows
 end
 
--- The catalog recipes that create an item (a map built once per catalog).
+-- The catalog recipes that create an item (a map built once per catalog): the shown ones, or with
+-- `all` every one, which is the same list on every client.
 local byItem, byItemFor
-function ProfDirectory.ItemRecipes(itemID)
+function ProfDirectory.ItemRecipes(itemID, all)
     local cat = catalog()
     if byItemFor ~= cat then
         byItem, byItemFor = {}, cat
@@ -160,7 +161,7 @@ function ProfDirectory.ItemRecipes(itemID)
     end
     local out = {}
     for _, id in ipairs(byItem[itemID] or {}) do
-        if shown(id) then out[#out + 1] = id end
+        if all or shown(id) then out[#out + 1] = id end
     end
     return out
 end

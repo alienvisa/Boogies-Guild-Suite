@@ -83,7 +83,8 @@ local networkText = text("GameFontHighlight", "Exchange bounties with other guil
 networkText:SetPoint("LEFT", network, "RIGHT", 4, 0)
 network:SetScript("OnClick", function(self)
     Options.Set("network", self:GetChecked() and true or false)
-    if addon.Refresh then addon.Refresh() end
+    -- Own bounties stop being shared at once when this is switched off (Bounty.lua).
+    if addon.Update then addon.Update() end
 end)
 
 function Options.Refresh()
