@@ -131,8 +131,13 @@ function Compat.GuildMemberProfessions()
     return out
 end
 
+-- The money the game was last told to put in the mail being written.
+local mailMoney
 function Compat.HookSendMail(fn)
     if SendMail and hooksecurefunc then hooksecurefunc("SendMail", function(to, subject) fn(to, subject) end) end
+    if SetSendMailMoney and hooksecurefunc then
+        hooksecurefunc("SetSendMailMoney", function(copper) mailMoney = not Compat.IsSecret(copper) and tonumber(copper) or 0 end)
+    end
 end
 
 function Compat.IsPlayerSpell(spellID)
@@ -252,17 +257,19 @@ function Compat.TradeTargetItems() return tradeItems(GetTradeTargetItemLink, Get
 -- The money I put in the trade, in copper.
 function Compat.TradeMoney()
     local copper = GetPlayerTradeMoney and GetPlayerTradeMoney()
-    if Compat.IsSecret(copper) then return 0 end
-    return tonumber(copper) or 0
+    if Compat.IsSecret(copper) then return nil end
+    return tonumber(copper)
 end
 
 -- What the mail being written holds: { { id, n } }, and whether it asks for money on delivery.
 function Compat.SendMailItems()
-    local out = {}
+    local out, read = {}, GetSendMailItem ~= nil
     for i = 1, Compat.MailAttachMax() do
         local name, id, _, count
         if GetSendMailItem then name, id, _, count = GetSendMailItem(i) end
-        if not Compat.IsSecret(name, id, count) and name then
+        if Compat.IsSecret(name, id, count) then
+            read = false
+        elseif name then
             if type(id) ~= "number" then
                 local link = GetSendMailItemLink and GetSendMailItemLink(i)
                 id = type(link) == "string" and not Compat.IsSecret(link) and tonumber(link:match("item:(%d+)"))
@@ -271,8 +278,18 @@ function Compat.SendMailItems()
         end
     end
     local cod = GetSendMailCOD and GetSendMailCOD()
-    return out, not Compat.IsSecret(cod) and (tonumber(cod) or 0) > 0
+    return out, not Compat.IsSecret(cod) and (tonumber(cod) or 0) > 0, read
 end
+
+-- The copper in the mail being sent, or nil when this client cannot say.
+function Compat.SendMailMoney()
+    local copper = GetSendMailMoney and GetSendMailMoney()
+    if Compat.IsSecret(copper) then copper = nil end
+    copper = tonumber(copper)
+    if not copper and not mailMoney then return nil end
+    return math.max(copper or 0, mailMoney or 0)
+end
+function Compat.ForgetMailMoney() mailMoney = nil end
 
 function Compat.TradeSkillLearned()
     local T = C_TradeSkillUI

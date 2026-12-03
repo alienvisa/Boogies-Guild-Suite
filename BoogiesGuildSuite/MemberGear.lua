@@ -105,6 +105,10 @@ local function reloadProbe()
         loadProbe()
     end)
 end
+-- Carried gold is shared unless the player switched that off (Options.lua).
+local function sharesFunds()
+    return not (addon.Options and addon.Options.Get("funds")==false)
+end
 local function capture()
     local items={}
     for slot=1,19 do
@@ -118,7 +122,7 @@ local function capture()
     -- which the client may not report for a model drawn from a live unit.
     local _,_,race=UnitRace("player")
     local sex=UnitSex("player")
-    return {items=items,copper=GetMoney(),display=display,mog=ownOutfit,
+    return {items=items,copper=sharesFunds() and GetMoney() or nil,display=display,mog=ownOutfit,
         race=type(race)=="number" and race>0 and race or nil,
         sex=sex==2 and 0 or sex==3 and 1 or nil}
 end
@@ -177,6 +181,8 @@ function schedule(force,delay)
         update(send)
     end)
 end
+-- Sharing carried gold was switched on or off: guildmates get a snapshot with or without it.
+function profile.FundsChanged() schedule(false) end
 -- Crafting sync bound a guild: share this character's snapshot with it.
 function profile.GuildBound() schedule(false) end
 function profile.Get(key)
@@ -288,7 +294,7 @@ for _,event in ipairs({"PLAYER_ENTERING_WORLD","PLAYER_EQUIPMENT_CHANGED","PLAYE
 end
 events:SetScript("OnEvent",function(_,event,unit)
     if event=="PLAYER_MONEY" then
-        schedule(false,MONEY_DELAY)
+        if sharesFunds() then schedule(false,MONEY_DELAY) end
     elseif event=="PLAYER_ENTERING_WORLD" then
         loadProbe()
         schedule(true)

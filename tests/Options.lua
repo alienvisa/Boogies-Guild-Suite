@@ -93,8 +93,10 @@ a.Options.Set("banner", { x = 5, y = 5 })
 panel.OnDefault()
 assert(a.resets == 2 and a.Options.Get("banner") == nil)
 -- Exchanging bounties with other guilds: on unless switched off.
-local box
-for _, w in ipairs(widgets) do if w.kind == "CheckButton" then box = w end end
+local boxes = {}
+for _, w in ipairs(widgets) do if w.kind == "CheckButton" then boxes[#boxes + 1] = w end end
+local box, gold = boxes[1], boxes[2]
+assert(#boxes == 2)
 a.Update = function() a.updated = true end
 BoogiesGuildSuiteDB = nil
 panel.scripts.OnShow(panel)
@@ -107,4 +109,13 @@ assert(box.checked == false)
 box.checked = true
 box.scripts.OnClick(box)
 assert(a.Options.Get("network") == true)
+-- Carried gold: the same, and guildmates get an update at once.
+local told = 0
+assert(gold.checked == true)
+gold.checked = nil
+gold.scripts.OnClick(gold)                        -- before the profile is loaded
+a.Profile = { FundsChanged = function() told = told + 1 end }
+gold.scripts.OnClick(gold)
+panel.scripts.OnShow(panel)
+assert(told == 1 and a.Options.Get("funds") == false and gold.checked == false and a.Options.Get("network") == true)
 print("Options: registration, opening, account settings, moving and resetting the banner passed.")

@@ -178,7 +178,7 @@ local function render(ask)
         balance:SetFormattedText("Funds   %d |TInterface\\MoneyFrame\\UI-GoldIcon:12|t   %d |TInterface\\MoneyFrame\\UI-SilverIcon:12|t   %d |TInterface\\MoneyFrame\\UI-CopperIcon:12|t",
             math.floor(copper/10000),math.floor(copper/100)%100,copper%100)
     else
-        balance:SetText("Funds: not shared yet")
+        balance:SetText(p and "Funds: not shared" or "Funds: not shared yet")
     end
     heading:SetText(info.name)
     setModel(key,unit,info,look)

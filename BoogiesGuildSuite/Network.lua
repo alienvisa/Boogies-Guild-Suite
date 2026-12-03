@@ -18,6 +18,13 @@ local _, board = ...
 -- A member speaks for their own guild only. Sheets merge by revision per author, the author's own
 -- count, so they can arrive in any order and by any way; posts expire seven days after posting.
 --
+-- The client cannot tell which guild a stranger is in, so a stranger's word is limited instead:
+--   - Who spoke for a guild speaks for no other for BOUND_LIFE. A player in sight whose guild the
+--     client does show must be in the one they name.
+--   - What an author said directly (`own`) outranks any copy, even one with a higher revision. Any
+--     other change of a sheet takes its source (`src`) or a contact known for a day.
+--   - A full store drops the guild that the fewest players spoke for, never one with two or more.
+--
 --   outside (prefix BGSNet1)  { v, f = faction, g = guild ID, n = guild name, a, p }
 --     hello   { d = digest, r = true to be answered, c = { guildmates to whisper } }
 --     get     { [author] = revision held }         by whisper
@@ -26,7 +33,8 @@ local _, board = ...
 --     ask     { f }                                everyone answers with its sum
 --     sum     { f, d = { [guild ID] = digest }, c = { [contact] = guild ID } }
 --     get     { f, g, r = { [author] = revision held } }      to one
---     sheets  { f, g, n, s, w = contact }          to everyone, or to who asked
+--     sheets  { f, g, n, s, w = contact }          to everyone, or to who asked; a sheet's own
+--                                                  w (source) and o (when its author said it)
 ----------------------------------------------------------------------
 local comm = LibStub("AceComm-3.0")
 local codec = LibStub("EVRFeatures-LibSerialize")
@@ -40,6 +48,7 @@ local DAY = 24 * 60 * 60
 local POST_LIFE, SHEET_LIFE = 7 * DAY, 8 * DAY   -- an author's empty sheet says their posts are gone
 local MAX_GUILDS, MAX_AUTHORS, MAX_POSTS, MAX_CONTACTS, CONTACT_LIFE = 100, 100, 100, 200, 14 * DAY
 local NEAR_EVERY, REACH_EVERY, SUM_EVERY = 300, 600, 900
+local BOUND_LIFE, KNOWN_AFTER = 3 * DAY, DAY
 local RETRY, MAX_FAILS = 480, 5
 local FACTIONS = { Alliance = true, Horde = true }
 -- The channels a hello is read from; the rest goes by whisper only.
@@ -71,8 +80,8 @@ end
 local function validGuild(id)
     return type(id) == "string" and #id <= 24 and id:match("^%d+$") ~= nil
 end
--- { guilds = { [id] = { name, authors } }, contacts = { [whisper name] = { g, at, fails } } } of
--- this realm and faction.
+-- { guilds = { [id] = { name, authors, at } }, contacts = { [whisper name] = { g, at, fails, since,
+-- heard } } } of this realm and faction. `since`: known for that guild; `heard`: last spoke for it.
 local function store()
     local faction = myFaction()
     if not faction then return nil end
@@ -155,16 +164,18 @@ local function revisions(authors)
     for author, sheet in pairs(authors or {}) do out[author] = sheet.rev end
     return out
 end
--- The sheets of `authors` newer than the revisions in `held`.
-local function newer(authors, held)
+-- The sheets of `authors` newer than the revisions in `held`. For guildmates (`inside`), with where
+-- each came from, and an author's own word even against a higher revision.
+local function newer(authors, held, inside)
     local out
     for author, sheet in pairs(authors or {}) do
         local rev = held[author]
-        if type(rev) ~= "number" or rev < sheet.rev then
+        if type(rev) ~= "number" or rev < sheet.rev or (inside and sheet.own and rev > sheet.rev) then
             -- An empty sheet only matters to who holds an older one.
             if rev ~= nil or livePosts(sheet, GetServerTime()) > 0 then
                 out = out or {}
-                out[author] = { rev = sheet.rev, posts = sheet.posts }
+                out[author] = { rev = sheet.rev, posts = sheet.posts, w = inside and sheet.src or nil,
+                    o = inside and sheet.own or nil }
             end
         end
     end
@@ -175,32 +186,102 @@ local function count(t)
     for _ in pairs(t) do n = n + 1 end
     return n
 end
--- Merges sheets of another guild. Returns the ones that were news, or nil.
-local function merge(id, name, sheets)
+-- Whether `name` spoke for another guild too lately to speak for `id`.
+local function bound(name, id)
+    local c = store().contacts[name]
+    return c and c.heard and c.g ~= id and GetServerTime() - c.heard < BOUND_LIFE or false
+end
+local function established(name, id)
+    local c = name and store().contacts[name]
+    return c and c.g == id and GetServerTime() - (c.since or 0) >= KNOWN_AFTER or false
+end
+-- How many players spoke for a guild.
+local function voices(s, id)
+    local who = {}
+    for name, c in pairs(s.contacts) do
+        if c.g == id and c.heard then who[name] = true end
+    end
+    for _, sheet in pairs(s.guilds[id].authors) do
+        if sheet.src then who[sheet.src] = true end
+    end
+    return count(who)
+end
+-- Room for one more guild: the one the fewest spoke for goes, the longest unheard of those.
+local function makeRoom(s)
+    if count(s.guilds) < MAX_GUILDS then return true end
+    local worst, fewest
+    for id, guild in pairs(s.guilds) do
+        local n = voices(s, id)
+        if n <= 1 and (not worst or n < fewest
+            or (n == fewest and (guild.at or 0) < (s.guilds[worst].at or 0))) then
+            worst, fewest = id, n
+        end
+    end
+    if not worst then return false end
+    log("Network", "Dropped %s for room", s.guilds[worst].name)
+    s.guilds[worst] = nil
+    return true
+end
+-- A place for an author who speaks for themselves in a full guild: the oldest hearsay gives way.
+local function displace(guild)
+    local oldest
+    for author, sheet in pairs(guild.authors) do
+        if not sheet.own and (not oldest or sheet.rev < guild.authors[oldest].rev) then oldest = author end
+    end
+    if oldest then guild.authors[oldest] = nil end
+    return oldest ~= nil
+end
+-- Merges sheets of another guild. `from` is the contact who sent them here, or whom a guildmate had
+-- them from; `inside` when a guildmate passes them on. Returns the ones that were news, or nil.
+local function merge(id, name, sheets, from, inside)
     local s = store()
     if not s or id == board.GuildID() or type(sheets) ~= "table" then return nil end
     name = board.Clean(name, 48)
     local guild = s.guilds[id]
     if not guild then
-        if name == "" or count(s.guilds) >= MAX_GUILDS then return nil end
+        if name == "" then return nil end
         guild = { name = name, authors = {} }
     end
-    local now, news, held = GetServerTime(), nil, count(guild.authors)
+    local now, news, held, knows = GetServerTime(), nil, count(guild.authors), false
     for author, sheet in pairs(sheets) do
         if type(author) == "string" and author ~= "" and board.Clean(author, 72) == author
-            and type(sheet) == "table" and type(sheet.rev) == "number" and sheet.rev <= now + 300
-            and (guild.authors[author] or held < MAX_AUTHORS) then
-            local fresh = not guild.authors[author]
-            if board.Import(guild, author, sheet) then
-                if fresh then held = held + 1 end
-                news = news or {}
-                news[author] = guild.authors[author]
+            and type(sheet) == "table" and type(sheet.rev) == "number" and sheet.rev <= now + 300 then
+            local had, src, own = guild.authors[author], from, nil
+            if inside then
+                if type(sheet.w) == "string" and #sheet.w <= 72 then src = sheet.w end
+                if type(sheet.o) == "number" and sheet.o <= now + 300 then own = sheet.o end
+            elseif board.Owner(from) == author then
+                own = now
+            end
+            -- The author's word given after a copy that nobody but its sender stands for.
+            local outranks = had and own and not had.own and own >= (had.at or 0)
+            local allowed = not had or own or (src and src == had.src) or established(src, id)
+                -- An older copy of the addon does not say where it has a sheet from.
+                or (inside and not src and not had.own)
+            if allowed and not had and held >= MAX_AUTHORS then
+                allowed = own and displace(guild)
+                if allowed then held = held - 1 end
+            end
+            if allowed then
+                if outranks then guild.authors[author] = nil end
+                if board.Import(guild, author, sheet) then
+                    if not had then held = held + 1 end
+                    local kept = guild.authors[author]
+                    kept.src, kept.own, kept.at = src, own, now
+                    knows = knows or established(src, id)
+                    news = news or {}
+                    news[author] = kept
+                elseif outranks then
+                    guild.authors[author] = had
+                end
             end
         end
     end
     if news then
-        if name ~= "" then guild.name = name end
+        if s.guilds[id] ~= guild and not makeRoom(s) then return nil end
         s.guilds[id] = guild
+        guild.at = now
+        if name ~= "" and (knows or voices(s, id) <= 1) then guild.name = name end
         log("Network", "Stored %d sheets of %s", count(news), guild.name)
         board.Refresh()
     end
@@ -233,10 +314,30 @@ local function noteContact(name, id, at)
     local c = s.contacts[name]
     if at then
         -- Named by someone else: tried, not trusted.
-        if not c then s.contacts[name] = { g = id, at = at, fails = 0 } end
+        if not c then s.contacts[name] = { g = id, at = at, fails = 0, since = GetServerTime() } end
     else
-        s.contacts[name] = { g = id, at = GetServerTime(), fails = 0 }
+        local now = GetServerTime()
+        s.contacts[name] = { g = id, at = now, fails = 0, since = c and c.g == id and (c.since or 0) or now, heard = now }
     end
+end
+-- Whether the client shows `sender` in a guild of another name than they say.
+local UNITS = { "target", "mouseover", "focus" }
+for i = 1, 4 do UNITS[#UNITS + 1] = "party" .. i end
+for i = 1, 40 do
+    UNITS[#UNITS + 1] = "raid" .. i
+    UNITS[#UNITS + 1] = "nameplate" .. i
+end
+local function belied(sender, name)
+    local key, secret = board.Owner(sender), board.Comm.Secret
+    for _, unit in ipairs(UNITS) do
+        local first, realm = UnitFullName(unit)
+        if not secret(first) and not secret(realm) and type(first) == "string" and first ~= ""
+            and board.Owner(first .. (type(realm) == "string" and realm ~= "" and "-" .. realm or "")) == key then
+            local guild = GetGuildInfo(unit)
+            if type(guild) == "string" and not secret(guild) and guild ~= "" then return board.Clean(guild, 48) ~= name end
+        end
+    end
+    return false
 end
 -- Up to `n` contacts worth whispering now, two of a guild at most, in random order.
 local function pick(n, force)
@@ -343,7 +444,11 @@ local function onHello(p, id, sender, channel)
             asked[sender] = now
             C_Timer.After(math.random(1, 4), function()
                 if store() ~= s or not me() then return end
-                whisper(sender, "get", revisions(s.guilds[id] and s.guilds[id].authors))
+                local guild, author = s.guilds[id], board.Owner(sender)
+                local held = revisions(guild and guild.authors)
+                -- Only they can say whether a copy of their own sheet is true: asked for it whole.
+                if held[author] and not guild.authors[author].own then held[author] = 0 end
+                whisper(sender, "get", held)
             end)
         end
     end
@@ -376,10 +481,12 @@ local function onOutside(action, p, id, name, sender, channel)
             logSync("drop", "Network", "sheets from %s  ·  not asked for", sender)
             return
         end
-        local news = merge(id, name, p)
+        local news = merge(id, name, p, sender)
         if news then
             local _, _, faction = me()
-            board.Comm:Send(AREA, "sheets", { f = faction, g = id, n = name, s = news, w = sender }, { newOnly = true })
+            local pass = {}
+            for author, sheet in pairs(news) do pass[author] = { rev = sheet.rev, posts = sheet.posts, w = sheet.src, o = sheet.own } end
+            board.Comm:Send(AREA, "sheets", { f = faction, g = id, n = name, s = pass, w = sender }, { newOnly = true })
         end
     end
 end
@@ -406,6 +513,14 @@ comm.RegisterComm(Network, PREFIX, function(_, text, channel, sender)
     end
     if board.Comm:OnRoster(sender) then
         logSync("drop", "Network", "from %s  ·  a guildmate speaking for another guild", sender)
+        return
+    end
+    if bound(sender, m.g) then
+        logSync("drop", "Network", "from %s  ·  spoke for another guild", sender)
+        return
+    end
+    if belied(sender, board.Clean(m.n, 48)) then
+        logSync("drop", "Network", "from %s  ·  not in the guild they name", sender)
         return
     end
     logSync("in", "Network", "%s from %s <%s>  ·  %s  ·  %d bytes", tostring(m.a), sender, board.Clean(m.n, 48), channel, #text)
@@ -478,11 +593,21 @@ local function receive(action, p, sender, info)
         end
     elseif action == "get" and validGuild(p.g) and type(p.r) == "table" then
         local guild = s.guilds[p.g]
-        local sheets = guild and newer(guild.authors, p.r)
+        local sheets = guild and newer(guild.authors, p.r, true)
         if sheets then send("sheets", { g = p.g, n = guild.name, s = sheets }, sender) end
     elseif action == "sheets" and validGuild(p.g) then
-        if p.w then noteContact(p.w, p.g, GetServerTime() - DAY) end
-        merge(p.g, p.n, p.s)
+        local from = type(p.w) == "string" and p.w or nil
+        if from and bound(from, p.g) then
+            logSync("drop", "Network", "guild sheets of %s  ·  spoke for another guild", from)
+            return
+        end
+        if from then
+            noteContact(from, p.g, GetServerTime() - DAY)
+            -- They spoke to a guildmate, which binds them here as well.
+            local c = s.contacts[from]
+            if c and c.g == p.g then c.heard = GetServerTime() end
+        end
+        merge(p.g, p.n, p.s, from, true)
     end
 end
 board.Comm:Register(AREA, { label = "Network", priority = "BULK", maxBytes = MAX_BYTES, handle = receive })

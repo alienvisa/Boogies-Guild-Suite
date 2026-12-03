@@ -52,8 +52,13 @@ orders.uiTrade=function(open)
             local slots={}
             for i=1,6 do if not GetTradePlayerItemLink(i) then slots[#slots+1]=i end end
             orders.trade.pick=row.o.id
-            orders:PutItems(wants,slots,ClickTradeButton)
-            if tip>0 and GetMoney()>=tip then SetTradeMoney(tip);orders.trade.tipPut=true end
+            orders:SayMissing(row.o,orders:PutItems(wants,slots,ClickTradeButton))
+            if tip>0 and GetMoney()>=tip then
+                SetTradeMoney(tip)
+                orders.trade.tipPut=true
+            elseif tip>0 then
+                orders:Say("warn",row.o,craft.L["You do not carry enough for the tip of %s."],craft.Compat.Coins(tip))
+            end
         end,function() return "Fill trade" end)
     end
     if trade then trade(open) end

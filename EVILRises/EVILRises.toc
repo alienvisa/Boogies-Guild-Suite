@@ -5,5 +5,5 @@
 ## Version: 1.0.0
 ## IconTexture: Interface\AddOns\BoogiesGuildSuite\Logo
 ## LoadOnDemand: 1
-## SavedVariables: EVILRisesDB, EVRFeaturesDB, EVILRisesBounties, EVILRisesCrafting
+## SavedVariables: EVILRisesDB, EVILRisesBounties, EVILRisesCrafting
 ## AllowLoadGameType: camelot
