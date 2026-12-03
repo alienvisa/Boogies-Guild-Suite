@@ -95,13 +95,13 @@ assert(a.resets == 2 and a.Options.Get("banner") == nil)
 -- Exchanging bounties with other guilds: on unless switched off.
 local box
 for _, w in ipairs(widgets) do if w.kind == "CheckButton" then box = w end end
-a.Refresh = function() a.refreshed = true end
+a.Update = function() a.updated = true end
 BoogiesGuildSuiteDB = nil
 panel.scripts.OnShow(panel)
 assert(box.checked == true)
 box.checked = nil
 box.scripts.OnClick(box)
-assert(a.Options.Get("network") == false and a.refreshed)
+assert(a.Options.Get("network") == false and a.updated)
 panel.scripts.OnShow(panel)
 assert(box.checked == false)
 box.checked = true

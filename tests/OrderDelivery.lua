@@ -185,6 +185,44 @@ local asked = place(1, "own", { to = b.name })
 assert(b.O:CanAccept(b.O:Get(asked.id)) and not c.O:CanAccept(c.O:Get(asked.id)))
 clear()
 
+-- The author's trade and mail are filled from the order's materials, so a crafter cannot name any:
+-- only those of a recipe that makes the item, with its yield, live or by repair.
+local function accept(who, order, rg, y)
+    who.Crafting.SyncService:Publish("craftorder", "acc", { id = order.id, at = now, rg = rg, y = y })
+    deliver()
+    local kept = a.O:Get(order.id)
+    assert(kept.cr == who.name)
+    return kept
+end
+local function wants(order)
+    local out = {}
+    for _, w in ipairs((a.O:ToHand(order, "author"))) do out[#out + 1] = w.itemID .. "x" .. w.need end
+    return table.concat(out, " ")
+end
+for _, forged in ipairs({ { { 19019, 1 } }, { { 2449, 1000, 765, 1, 3371, 1 } }, { { 2449, 1, 765, 1, 3371, 1, 19019, 1 }, 1 },
+    { { 2449, 1, 765, 1, 3371, 1 }, 7 }, { nil, 7 }, { "2449,1", "x" } }) do
+    local order = accept(c, place(2, "mats"), forged[1], forged[2])
+    assert(wants(order) == "2449x2 765x2 3371x2" and order.y == 1, wants(order))
+    clear()
+end
+-- As many as one craft makes: five, whatever the crafter says.
+local many = 21560
+o = assert(a.O:Place(many, { n = 20, mode = "mats", recipe = 1319154 }))
+deliver()
+assert(a.O:Get(o.id).y == 5 and wants(accept(c, o, { 4364, 1, 2319, 1 }, 1)) == "4364x4 2319x4")
+clear()
+-- Another real recipe for the item is the crafter's to choose, and a copy without a yield gets its own.
+o = assert(a.O:Place(3577, { n = 2, mode = "mats", recipe = 3308 }))
+deliver()
+assert(wants(accept(c, o, { 3575, 1 })) == "3575x2")
+clear()
+o = place(1, "mats")
+local told = { id = o.id, who = a.name, item = item, n = 1, mode = "mats", st = "accepted", cr = c.name, ts = now, at = now,
+    acc = now, rg = { 19019, 1 }, y = 1 }
+a.O:Repair({ told }, c.name)
+assert(a.O:Get(o.id).cr == c.name and wants(a.O:Get(o.id)) == "2449x1 765x1 3371x1")
+clear()
+
 -- Deliveries add up over trades and mails, whoever wrote the mail; the last item completes the order.
 o = taken(5)
 trade(b, a, { { item, 2 } }, {})

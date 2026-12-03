@@ -466,6 +466,40 @@ other.guild = 24
 pass(20)
 for i = mark + 1, #sent do assert(sent[i].from ~= other or sent[i].prefix ~= NET) end
 
+-- Switched off by one member: guildmates who keep it on pass on nothing of theirs, and what had been
+-- shared is withdrawn from the other guilds. The guild keeps it all.
+now = now + 60
+assert(not anna:Post("Seen", 5, "", "camp", "Alliance", ""))
+anna.near, dan.near = true, true
+anna.Network.CallNearby()
+pass(200)
+anna.near, dan.near = false, false
+assert(sees(dan, 7):find("Anna Lemon: Seen", 1, true), sees(dan, 7))
+anna.options.network = false
+anna.Update()
+assert(not anna:Post("Hushed", 5, "", "camp", "Alliance", ""))
+pass(60)
+local titles = {}
+for _, p in ipairs(bob.Records()[anna.name].posts) do
+    titles[p.target] = true
+    assert(not p.shared, p.target)
+end
+assert(titles.Seen and titles.Hushed)
+-- One who never shared is not named to other guilds for posting with it off.
+bob.options.network = false
+assert(not bob:Post("Low", 5, "", "camp", "Alliance", "") and not bob.Records()[bob.name].shared)
+bob.options.network = nil
+bob.near, dan.near = true, true
+bob.Network.CallNearby()
+pass(400)
+bob.near, dan.near = false, false
+assert(not sees(dan, 7):find("Anna", 1, true), sees(dan, 7))
+-- Once only: a sheet with nothing left to take off is not sent again.
+local rev = anna.Records()[anna.name].rev
+anna.Update()
+pass(130)
+assert(anna.Records()[anna.name].rev == rev)
+anna.options.network = nil
 -- Switched off: nothing goes out, nothing is read, nothing is shown.
 now = now + 60
 anna.options.network = false

@@ -230,8 +230,9 @@ function CraftOrders:Apply(act, data, by)
             return nil
         end
         o.got = nil
-        o.rg = cleanRg(data.rg) or o.rg
-        o.y = int(data.y, 1, 1000) or o.y   -- the crafter knows how many one craft makes
+        -- The crafter knows which recipe they use, and so what it takes and how many it makes.
+        local rg, y = self:RecipeTerms(o.item, data.rg, data.y)
+        if rg then o.rg, o.y = rg, y end
     elseif act == "dec" then
         if st ~= "open" or o.to ~= by then return nil end
         o.to, o.decBy = nil, by
@@ -366,6 +367,21 @@ end
 function CraftOrders:Yield(item, o, recipeId, key)
     if o and o.y then return o.y end
     return self:KnownYield(item, recipeId, (o and (o.cr or o.to)) or key) or 1
+end
+
+-- The reagents and yield a crafter named for `item`, when a catalog recipe has exactly those; nil
+-- otherwise. The author's trade and mail are filled from this list, so it is never taken on trust:
+-- a crafter could ask for anything in the author's bags, or for many times what the craft takes.
+function CraftOrders:RecipeTerms(item, rg, y)
+    rg = cleanRg(rg)
+    if not rg then return nil end
+    for _, id in ipairs(craft.ProfDirectory.ItemRecipes(item, true)) do
+        local flat, yield = cleanRg(self:ReagentsFlat(item, nil, id)), self:KnownYield(item, id)
+        if flat and yield and table.concat(flat, ",") == table.concat(rg, ",") and (y == nil or y == yield) then
+            return flat, yield
+        end
+    end
+    return nil
 end
 
 -- How many crafts make the order's items.

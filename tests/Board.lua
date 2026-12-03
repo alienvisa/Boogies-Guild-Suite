@@ -12,6 +12,7 @@ function methods:SetScript(k, fn) self.scripts[k] = fn end
 function methods:SetText(t) self.text = t end
 function methods:GetText() return self.text end
 function methods:GetNumber() return tonumber(self.text) or 0 end
+function methods:SetEnabled(v) self.enabled = v end
 function methods:SetChecked(v) self.checked = v end
 function methods:GetChecked() return self.checked end
 function methods:Show() self.shown = true end
@@ -23,9 +24,9 @@ CreateFrame = function(kind, _, parent) local w = widget(kind); w.parent = paren
 GameTooltip = setmetatable({ SetText = function(self, t) self.title = t end }, { __index = function() return noop end })
 UnitFactionGroup = function() return "Horde" end
 GetGuildInfo = function() return "Lemons" end
-local records, others, posted, withdrawn = {}, {}, nil, nil
+local records, others, posted, withdrawn, mayShare = {}, {}, nil, nil, true
 local board = { modes = { kos = "Kill on sight" }, Owner = function() return "Anna Lemon" end, Records = function() return records end,
-    MatchName = noop, ReadUnit = noop, Network = { Bounties = function() return others end } }
+    MatchName = noop, ReadUnit = noop, MayShare = function() return mayShare end, Network = { Bounties = function() return others end } }
 function board:Post(...) posted = { ... } end
 function board:Withdraw(p) withdrawn = p end
 assert(loadfile("BoogiesGuildSuite/Board.lua"))("BoogiesGuildSuite", board)
@@ -91,5 +92,14 @@ share.checked = false
 go.scripts.OnClick()
 assert(posted[7] == true)
 page:Compose()
-assert(share.checked == true)
+assert(share.checked == true and share.enabled == true)
+-- With the exchange switched off it can only stay in the guild.
+mayShare = false
+page:Compose()
+assert(share.checked == false and share.enabled == false)
+go.scripts.OnClick()
+assert(posted[7] == true)
+mayShare = true
+page:Compose()
+assert(share.checked == true and share.enabled == true)
 print("Board: rows, guild names, the guild filter, withdrawing and sharing passed.")
