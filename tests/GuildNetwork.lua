@@ -16,7 +16,7 @@ local function fire(c, event, ...)
     end
 end
 local function client(first, surname, guild, faction)
-    local c = { faction = faction or "Horde", near = true, filters = {}, options = {}, guild = guild, name = first .. " " .. surname, full = first .. "-" .. surname, frames = {}, got = {},
+    local c = { first = first, surname = surname, faction = faction or "Horde", near = true, filters = {}, options = {}, guild = guild, name = first .. " " .. surname, full = first .. "-" .. surname, frames = {}, got = {},
         asks = 0, gear = { [16] = "|cff00ff00|Hitem:123:0|h[Sword]|h|r" } }
     local env
     local function frame()
@@ -55,11 +55,20 @@ local function client(first, surname, guild, faction)
                 return true
             end },
         GetServerTime = function() return math.floor(now) end, GetTime = function() return now end,
-        UnitFullName = function() return first, surname end,
+        UnitFullName = function(unit)
+            if unit ~= "player" then
+                local p = c.units and c.units[unit]
+                return p and p.first, p and p.surname
+            end
+            return first, surname
+        end,
         UnitFactionGroup = function() return c.faction end, IsInInstance = function() return c.instance == true end,
         IsInGroup = function() return c.group ~= nil end, IsInRaid = function() return c.raid == true end,
         ChatFrame_AddMessageEventFilter = function(_, fn) c.filters[#c.filters + 1] = fn end,
-        IsInGuild = function() return c.guild ~= nil end, GetGuildInfo = function() return c.guild and "Guild " .. c.guild end,
+        IsInGuild = function() return c.guild ~= nil end, GetGuildInfo = function(unit)
+            local p = unit == "player" and c or c.units and c.units[unit]
+            return p and p.guild and "Guild " .. p.guild
+        end,
         GetRealmName = function() return "Forever" end, C_Club = { GetGuildClubId = function() return c.guild end },
         C_AddOns = { GetAddOnMetadata = function() return "0.14.0" end },
         C_GuildInfo = { GuildRoster = function() c.asks = c.asks + 1 end },
@@ -430,6 +439,103 @@ n = 0
 for _ in pairs(bucket(anna).guilds) do n = n + 1 end
 assert(n == 100)
 bucket(anna).guilds = {}
+
+-- Nobody can prove their guild, so nobody speaks for a second one, here or through a guildmate.
+local function post(target, age)
+    local t = math.floor(now) - (age or 10)
+    return { rev = t, posts = { { target = target, faction = "Alliance", reward = "1g", mode = "kos", time = t } } }
+end
+local function tell(from, guild, list, to)
+    to = to or anna
+    forge(from, to, "WHISPER", msg(from, guild, "Horde", "hello", { d = "AB" .. math.random(1e6) }), NET)
+    pass(6)
+    forge(from, to, "WHISPER", msg(from, guild, "Horde", "sheets", list), NET)
+    pass(3)
+end
+local ivan, jo, kim = client("Ivan", "Elm", 50), client("Jo", "Elm", 50), client("Kim", "Fig", 51)
+for _, c in ipairs({ ivan, jo, kim }) do c.near, c.offline = false, true end
+tell(kim, 51, { ["Kim Fig"] = post("Mine") })
+assert(sees(anna, 51) == "Kim Fig: Mine" and sees(bob, 51) == "Kim Fig: Mine")
+for g = 60, 63 do tell(kim, g, { ["Kim Fig"] = post("Mine") }) end
+assert(sees(anna, 60) == "" and logged(anna, "Kim%-Fig  ·  spoke for another guild") > 0)
+tell(kim, 64, { ["Kim Fig"] = post("Mine") }, bob)
+assert(sees(bob, 64) == "")
+forge(bob, anna, "GUILD", { v = 2, g = "7", d = "network", a = "sheets", p = { f = "Horde", g = "65", n = "Guild 65", s = { ["Kim Fig"] = post("Mine") }, w = kim.full } })
+assert(sees(anna, 65) == "")
+-- One who changes guild is heard again in a few days.
+bucket(anna).contacts[kim.full].heard = math.floor(now) - 4 * 86400
+tell(kim, 66, { ["Kim Fig"] = post("Moved") })
+assert(sees(anna, 66) == "Kim Fig: Moved")
+-- A player in sight is in the guild the client shows.
+local lou = client("Lou", "Yew", 52)
+lou.near, lou.offline = false, true
+anna.units = { target = lou }
+tell(lou, 50, { ["Ivan Elm"] = post("Lie") })
+assert(sees(anna, 50) == "" and logged(anna, "Lou%-Yew  ·  not in the guild they name") > 0)
+tell(lou, 52, { ["Lou Yew"] = post("Truth") })
+assert(sees(anna, 52) == "Lou Yew: Truth")
+anna.units = nil
+-- A copy that came first, with a higher revision, gives way to its author; what the author said does
+-- not give way to a stranger, and their word counts for guildmates who never met them.
+bucket(bob).contacts[jo.full], bucket(anna).contacts[jo.full] = nil, nil
+tell(jo, 50, { ["Ivan Elm"] = post("Forged", 1), ["Lena Elm"] = post("Other", 100) })
+assert(sees(anna, 50) == "Ivan Elm: Forged, Lena Elm: Other" and sees(bob, 50) == sees(anna, 50))
+ivan.net = {}
+tell(ivan, 50, { ["Ivan Elm"] = post("Real", 500) })
+assert(sees(anna, 50) == "Ivan Elm: Real, Lena Elm: Other", sees(anna, 50))
+assert(sees(bob, 50) == sees(anna, 50), sees(bob, 50))
+assert(bucket(anna).guilds["50"].authors["Ivan Elm"].own)
+pass(40)
+tell(jo, 50, { ["Ivan Elm"] = post("Forged", 1) })
+assert(sees(anna, 50) == "Ivan Elm: Real, Lena Elm: Other" and sees(bob, 50) == sees(anna, 50))
+-- Nor does one stranger's copy give way to another's, or the guild's name; a contact known for a day
+-- brings news, and so does the one it came from.
+local max = client("Max", "Elm", 50)
+max.near, max.offline = false, true
+forge(max, anna, "WHISPER", msg(max, 50, "Horde", "hello", { d = "ABBA" }), NET)
+pass(6)
+local lie = msg(max, 50, "Horde", "sheets", { ["Lena Elm"] = post("Wrong"), ["Max Elm"] = post("Own") })
+lie.n = "Renamed"
+forge(max, anna, "WHISPER", lie, NET)
+assert(sees(anna, 50) == "Ivan Elm: Real, Lena Elm: Other, Max Elm: Own", sees(anna, 50))
+bucket(anna).contacts[max.full].since = math.floor(now) - 2 * 86400
+tell(max, 50, { ["Lena Elm"] = post("News") })
+assert(sees(anna, 50):find("Lena Elm: News", 1, true))
+tell(max, 50, { ["Lena Elm"] = post("Newer", 1) })
+assert(sees(anna, 50):find("Lena Elm: Newer", 1, true))
+-- The author of a copy is asked for their sheet whole.
+pass(70)
+mark = #sent
+forge(jo, anna, "WHISPER", msg(jo, 50, "Horde", "hello", { d = "CAFE" }), NET)
+bucket(anna).guilds["50"].authors["Jo Elm"] = { rev = math.floor(now) - 1, posts = {}, src = max.full }
+jo.offline, jo.net = nil, {}
+pass(6)
+local whole
+for _, p in ipairs(jo.net) do if p.m.a == "get" then whole = p.m.p["Jo Elm"] end end
+assert(whole == 0)
+jo.offline = true
+-- A full store makes room by what the fewest stand for; a guild two speak for stays.
+for i = 1, 110 do
+    forge(bob, anna, "GUILD", { v = 2, g = "7", d = "network", a = "sheets", p = { f = "Horde", g = tostring(2000 + i), n = "G", s = { ["Pia Elm"] = fresh } } })
+end
+local olga = client("Olga", "Ash", 53)
+olga.near, olga.offline = false, true
+tell(olga, 53, { ["Olga Ash"] = post("Late") })
+assert(sees(anna, 53) == "Olga Ash: Late" and sees(anna, 50) ~= "")
+n = 0
+for _ in pairs(bucket(anna).guilds) do n = n + 1 end
+assert(n == 100)
+for _, guild in pairs(bucket(anna).guilds) do
+    guild.authors = { ["Pia Elm"] = { rev = fresh.rev, posts = fresh.posts, src = "Pia-Elm" },
+        ["Rue Elm"] = { rev = fresh.rev, posts = fresh.posts, src = "Rue-Elm" } }
+end
+local tess = client("Tess", "Ash", 54)
+tess.near, tess.offline = false, true
+tell(tess, 54, { ["Tess Ash"] = post("Full") })
+assert(sees(anna, 54) == "")
+for _, c in ipairs({ anna, bob }) do bucket(c).guilds = {} end
+for _, c in ipairs({ ivan, jo, kim, lou, max, olga, tess }) do bucket(anna).contacts[c.full], bucket(bob).contacts[c.full] = nil, nil end
+fresh = post("Inside")
 -- A guildmate logging in asks, and is answered; without that, the round of summaries would do.
 bucket(bob).guilds["40"] = { name = "Guild 40", authors = { ["Pia Elm"] = fresh } }
 local kate = client("Kate", "Lemon", 7)

@@ -36,6 +36,19 @@ local function button(caption, width, fn)
     b:SetScript("OnClick", fn)
     return b
 end
+-- A setting that is on unless switched off, below `above`.
+local function checkbox(key, caption, above, changed)
+    local box = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+    box:SetSize(26, 26)
+    box:SetPoint("TOPLEFT", above, "BOTTOMLEFT", -4, -10)
+    local label = text("GameFontHighlight", caption)
+    label:SetPoint("LEFT", box, "RIGHT", 4, 0)
+    box:SetScript("OnClick", function(self)
+        Options.Set(key, self:GetChecked() and true or false)
+        changed()
+    end)
+    return box
+end
 -- A gold heading over a thin rule, `y` below the top of the page, and what it is about.
 local function section(caption, about, y)
     local heading = text("GameFontNormalLarge", caption)
@@ -76,15 +89,17 @@ status:SetPoint("TOPLEFT", move, "BOTTOMLEFT", 0, -10)
 -- Bounties of other guilds
 ----------------------------------------------------------------------
 local aboutNetwork = section("Bounty Board", "Bounties shared with other guilds of your faction, and theirs on your board.", -190)
-local network = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
-network:SetSize(26, 26)
-network:SetPoint("TOPLEFT", aboutNetwork, "BOTTOMLEFT", -4, -10)
-local networkText = text("GameFontHighlight", "Exchange bounties with other guilds")
-networkText:SetPoint("LEFT", network, "RIGHT", 4, 0)
-network:SetScript("OnClick", function(self)
-    Options.Set("network", self:GetChecked() and true or false)
+local network = checkbox("network", "Exchange bounties with other guilds", aboutNetwork, function()
     -- Own bounties stop being shared at once when this is switched off (Bounty.lua).
     if addon.Update then addon.Update() end
+end)
+
+----------------------------------------------------------------------
+-- Member profiles
+----------------------------------------------------------------------
+local aboutProfile = section("Member Profiles", "What guildmates see of your characters beside the member list.", -300)
+local funds = checkbox("funds", "Share carried gold with guildmates", aboutProfile, function()
+    if addon.Profile then addon.Profile.FundsChanged() end
 end)
 
 function Options.Refresh()
@@ -92,6 +107,7 @@ function Options.Refresh()
     version:SetText(addon.Version and addon.Version() or "")
     move:SetText(moving and "Done moving" or "Move banner")
     network:SetChecked(Options.Get("network") ~= false)
+    funds:SetChecked(Options.Get("funds") ~= false)
     reset:SetEnabled(Options.Get("banner") ~= nil)
     status:SetText(moving and "Drag the banner where you want it, then right-click it." or "")
 end

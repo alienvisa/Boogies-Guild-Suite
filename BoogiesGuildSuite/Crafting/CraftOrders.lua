@@ -587,7 +587,7 @@ function CraftOrders:Modify(id, opts)
     publish("can", data)
     local placed, err = self:Place(o.item, { id = fresh, prev = id, n = opts.n, mode = opts.mode, tip = opts.tip,
         note = opts.note, to = opts.to, rg = o.rg, y = o.y })
-    if placed then placed.paid = o.paid end
+    if placed then placed.paid, placed.sent, placed.sentTo = o.paid, o.sent, o.sentTo end
     return placed, err
 end
 
@@ -968,15 +968,23 @@ function CraftOrders:OrdersWith(partner)
     return out
 end
 
+-- The materials of my order that its crafter already has, as totals. They went to one crafter: the
+-- next one gets all of them anew.
+function CraftOrders:SentSoFar(o)
+    return o.sent and o.sentTo == o.cr and o.sent or {}
+end
+
 -- What I should hand over in an order: the materials (author, when they bring them and have not
 -- yet) or the crafted item (crafter). { { itemID, need } }, and the tip in copper.
 function CraftOrders:ToHand(o, role)
     if role == "author" then
         local tip = (o.tip or 0) > 0 and not o.paid and o.tip or 0
         if o.mode == "mats" and o.st == "accepted" then
-            local out = {}
-            local crafts = self:Crafts(o)
-            for _, r in ipairs(self:Reagents(o.item, o)) do out[#out + 1] = { itemID = r.itemID, need = r.count * crafts } end
+            local out, crafts, sent = {}, self:Crafts(o), self:SentSoFar(o)
+            for _, r in ipairs(self:Reagents(o.item, o)) do
+                local need = r.count * crafts - (sent[r.itemID] or 0)
+                if need > 0 then out[#out + 1] = { itemID = r.itemID, need = need } end
+            end
             return out, tip
         end
         return {}, tip
@@ -989,6 +997,34 @@ local function totals(items)
     local out = {}
     for _, v in ipairs(items or {}) do out[v.id] = (out[v.id] or 0) + v.n end
     return out
+end
+
+-- I handed `items` to the crafter of my order: they count toward its materials, over as many trades
+-- and mails as it takes. The order moves on with the last of them. Returns whether any counted.
+function CraftOrders:SentMaterials(o, items)
+    local left, sent, counted, missing = totals(items), self:SentSoFar(o), false, false
+    for _, w in ipairs((self:ToHand(o, "author"))) do
+        local n = math.min(left[w.itemID] or 0, w.need)
+        if n > 0 then sent[w.itemID], counted = (sent[w.itemID] or 0) + n, true end
+        if n < w.need then missing = true end
+    end
+    if not counted then return false end
+    o.sent, o.sentTo = sent, o.cr
+    if not missing then
+        self:Act(o.id, "mats")
+    else
+        log("Orders", "Part of the materials for order %s handed over", o.id)
+        self:Say("info", o, L["Part of the materials for %s went to %s. The order still needs the rest."],
+            itemText(o.item), CraftOrders.NameText(o.cr))
+    end
+    return true
+end
+
+-- Says what a trade or mail bar could not put in: `missing` and `full` from PutItems.
+function CraftOrders:SayMissing(o, missing, full)
+    if not (missing and next(missing)) then return end
+    self:Say("warn", o, full and L["Not all of it fits for %s. Send this, then use the button again for the rest."]
+        or L["Your bags do not hold all of it for %s. The rest can follow later."], itemText(o.item))
 end
 
 -- Rows of OrdersWith, the picked order first.
@@ -1113,11 +1149,13 @@ function CraftOrders:OnTradeShow()
     if self.uiTrade then craft:SafeCall(self.uiTrade, true) end
 end
 
-function CraftOrders:SnapshotTrade()
+function CraftOrders:SnapshotTrade(accepting)
     local t = self.trade
     -- The slots empty as the window closes: what they held until then is what changed hands.
     if not t or t.closed then return end
-    t.mine, t.theirs, t.money = Compat.TradeItems(), Compat.TradeTargetItems(), Compat.TradeMoney()
+    t.mine, t.theirs = Compat.TradeItems(), Compat.TradeTargetItems()
+    -- Changing the money takes both sides' agreement back, so what both agreed to is what goes.
+    if accepting or not t.agreed then t.money = Compat.TradeMoney() end
 end
 
 function CraftOrders:OnTradeClosed()
@@ -1126,7 +1164,8 @@ function CraftOrders:OnTradeClosed()
 end
 
 -- A trade went through: what it means for the order with that partner. `money`: the copper I put
--- in, which pays the tip whether the bar's button put it there (`tipPut`) or I did.
+-- in, which pays the tip when it covers it. `tipPut` (the bar's button put it there) only decides on
+-- a client that cannot say how much money went.
 function CraftOrders:OnTradeDone(partner, mine, theirs, tipPut, pick, money)
     local list, tips, me = self:OrdersWith(partner), {}, self:MyKey()
     -- My orders this trade may pay the tip of: the running ones, and one whose completion the
@@ -1143,14 +1182,14 @@ function CraftOrders:OnTradeDone(partner, mine, theirs, tipPut, pick, money)
     -- picked on the bar when they fit it, else the oldest they fit.
     local delivered = self:Delivered(partner, mine, pick)
     local received = self:Received(partner, theirs, pick)
-    local chosen
+    local chosen, chosenRole
     if not (delivered or received) then
         local gave, got = totals(mine), totals(theirs)
         for _, x in ipairs(pickedFirst(list, pick)) do
             local side = x.role == "author" and gave or got
             if not chosen and x.o.st == "accepted" and x.o.mode == "mats" then
-                for _, r in ipairs(self:Reagents(x.o.item, x.o)) do
-                    if side[r.itemID] then chosen = x.o end
+                for _, r in ipairs(x.role == "author" and self:ToHand(x.o, "author") or self:Reagents(x.o.item, x.o)) do
+                    if side[r.itemID] then chosen, chosenRole = x.o, x.role end
                 end
             end
         end
@@ -1159,11 +1198,21 @@ function CraftOrders:OnTradeDone(partner, mine, theirs, tipPut, pick, money)
     local tipFor = pick or (#tips == 1 and tips[1].id) or (received and received.id) or (chosen and chosen.id)
     for _, o in ipairs(tips) do
         local tip = o.tip or 0
-        if o.id == tipFor and (tipPut or (tip > 0 and (money or 0) >= tip)) then o.paid = true end
+        local covered = tip > 0 and ((money and money >= tip) or (money == nil and tipPut))
+        if o.id == tipFor and covered then o.paid = true end
     end
     log("Orders", "Trade with %s finished: %s", partner, (delivered or received) and "items delivered"
         or chosen and ("materials for order " .. chosen.id) or "no order moved")
-    if chosen then self:Act(chosen.id, "mats") end
+    if chosen and chosenRole == "author" then
+        self:SentMaterials(chosen, mine)
+    elseif chosen then
+        -- Only the author counts parts: mine moves on when this one trade brought all of it.
+        local got, all = totals(theirs), true
+        for _, r in ipairs(self:Reagents(chosen.item, chosen)) do
+            if (got[r.itemID] or 0) < r.count * self:Crafts(chosen) then all = false end
+        end
+        if all then self:Act(chosen.id, "mats") end
+    end
     self:Refresh()
 end
 
@@ -1189,6 +1238,11 @@ end
 -- moves on once the game says the mail went (MAIL_SEND_SUCCESS).
 function CraftOrders:FillMail(row)
     local o = row.o
+    local short = row.role == "author" and (select(2, self:ToHand(o, "author"))) > Compat.PlayerMoney()
+    if short then
+        self:Say("warn", o, L["You do not carry enough for the tip of %s."], Compat.Coins(o.tip))
+        if row.act == "tip" then return {}, false end
+    end
     Compat.ShowSendMail()
     local to = CraftOrders.NameOf(row.role == "author" and o.cr or o.who)
     local subject = string.format(L["Craft order: %s"], (Compat.GetItemInfo(o.item)) or ("item:" .. o.item))
@@ -1200,14 +1254,18 @@ function CraftOrders:FillMail(row)
     else
         wants = self:ToHand(o, "crafter")
     end
+    if short then tip = 0 end
     Compat.FillSendMail(to, subject, tip)
     local missing, full = self:PutItems(wants, Compat.MailFreeSlots(), Compat.ClickSendMailItemButton)
     self.mailPending = { id = o.id, act = row.act, tip = tip > 0, to = to, subject = subject }
-    if row.act == "done" then
-        -- What was attached, for a client whose mail slots cannot be read.
-        local n = wants[1].need - (missing[o.item] or 0)
-        self.mailPending.items = n > 0 and { { id = o.item, n = n } } or nil
+    -- What was attached, for a client whose mail slots cannot be read.
+    local items = {}
+    for _, w in ipairs(wants) do
+        local n = w.need - (missing[w.itemID] or 0)
+        if n > 0 then items[#items + 1] = { id = w.itemID, n = n } end
     end
+    self.mailPending.items = items
+    self:SayMissing(o, missing, full)
     self.lastSend = nil
     return missing, full
 end
@@ -1215,15 +1273,21 @@ end
 -- What the mail being written holds, kept as it changes: the slots may already be empty once the
 -- game has the mail.
 function CraftOrders:SnapshotMail()
-    self.mailItems, self.mailCOD = Compat.SendMailItems()
+    local items, cod, read = Compat.SendMailItems()
+    self.mailItems, self.mailCOD = read and items or nil, cod
 end
 
--- The game is sending a mail (hooked SendMail): to whom, under what subject and with what.
+-- The game is sending a mail (hooked SendMail): to whom, under what subject and with what. `items`
+-- stays nil when the client cannot say.
 function CraftOrders:OnSendMail(to, subject)
-    local items, cod = Compat.SendMailItems()
-    if #items == 0 and self.mailItems then items, cod = self.mailItems, cod or self.mailCOD end
+    local items, cod, read = Compat.SendMailItems()
+    if #items == 0 and self.mailItems then
+        items, cod = self.mailItems, cod or self.mailCOD
+    elseif #items == 0 and not read then
+        items = nil
+    end
     self.lastSend = { to = type(to) == "string" and to or "", subject = type(subject) == "string" and subject or "",
-        items = items, cod = cod }
+        items = items, cod = cod, money = Compat.SendMailMoney() }
 end
 
 -- The author of an order I took whom a mail to `name` reaches, in any letter case.
@@ -1237,11 +1301,12 @@ function CraftOrders:AuthorNamed(name)
 end
 
 -- A mail went. Items of an order I took, sent to its author, count as delivered whoever wrote the
--- mail; materials and tips only in the mail the bar wrote (same recipient and subject). Money on
--- delivery is not a delivery yet: the author may refuse it.
+-- mail; materials and tips only in the mail the bar wrote (same recipient and subject), and only
+-- what it still held when it went. Money on delivery is not a delivery yet: the author may refuse it.
 function CraftOrders:OnMailSent()
     local p, sent = self.mailPending, self.lastSend
     self.lastSend, self.mailItems = nil, nil
+    Compat.ForgetMailMoney()
     if not sent then return end
     local subj = sent.subject
     local prepared = p and sent.to:lower() == p.to:lower() and subj ~= ""
@@ -1250,8 +1315,20 @@ function CraftOrders:OnMailSent()
         log("Orders", "Mail for order %s sent to %s", p.id, p.to)
         self.mailPending = nil
         local o = self:Get(p.id)
-        if o and p.tip then o.paid = true end
-        if o and p.act == "mats" then self:Act(p.id, "mats") end
+        if o and p.tip and not sent.cod then
+            if sent.money == nil or sent.money >= (o.tip or 0) then
+                o.paid = true
+            else
+                log("Orders", "The tip of order %s was not all in that mail", o.id)
+            end
+        end
+        if o and p.act == "mats" and not sent.cod then
+            if #self:Reagents(o.item, o) == 0 then
+                self:Act(p.id, "mats")   -- nobody knows what it takes: the author's word
+            else
+                self:SentMaterials(o, sent.items or p.items)
+            end
+        end
     elseif p then
         log("Orders", "Mail sent, but not the one prepared for order %s", p.id)
     end
@@ -1259,9 +1336,7 @@ function CraftOrders:OnMailSent()
     if author and sent.cod then
         log("Orders", "Mail to %s asks for money on delivery: no order moved", author)
     elseif author then
-        local items = sent.items
-        if #items == 0 and prepared then items = p.items end
-        self:Delivered(author, items, prepared and p.id or nil)
+        self:Delivered(author, sent.items or (prepared and p.items) or {}, prepared and p.id or nil)
     end
     self:Refresh()
 end
@@ -1289,7 +1364,9 @@ function CraftOrders:Initialize()
             CraftOrders:OnTradeClosed()
         elseif event == "TRADE_PLAYER_ITEM_CHANGED" or event == "TRADE_TARGET_ITEM_CHANGED" or event == "TRADE_ACCEPT_UPDATE"
             or event == "TRADE_MONEY_CHANGED" or event == "PLAYER_TRADE_MONEY" then
-            CraftOrders:SnapshotTrade()
+            local t, accepting = CraftOrders.trade, event == "TRADE_ACCEPT_UPDATE"
+            if t and accepting then t.agreed = a == 1 and b == 1 end
+            CraftOrders:SnapshotTrade(accepting)
         elseif event == "UI_INFO_MESSAGE" then
             if Compat.IsTradeComplete(a, b) then
                 local t = CraftOrders.trade
@@ -1302,6 +1379,7 @@ function CraftOrders:Initialize()
             if CraftOrders.uiMail then craft:SafeCall(CraftOrders.uiMail, true) end
         elseif event == "MAIL_CLOSED" then
             CraftOrders.mailPending, CraftOrders.mailItems = nil, nil
+            Compat.ForgetMailMoney()
             if CraftOrders.uiMail then craft:SafeCall(CraftOrders.uiMail, false) end
         elseif event == "MAIL_SEND_INFO_UPDATE" then
             CraftOrders:SnapshotMail()
@@ -1310,6 +1388,7 @@ function CraftOrders:Initialize()
             if CraftOrders.uiMail then craft:SafeCall(CraftOrders.uiMail, true) end
         elseif event == "MAIL_FAILED" then
             CraftOrders.mailPending, CraftOrders.lastSend = nil, nil
+            Compat.ForgetMailMoney()
         end
     end)
     Compat.HookSendMail(function(to, subject) CraftOrders:OnSendMail(to, subject) end)

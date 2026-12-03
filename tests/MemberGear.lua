@@ -63,6 +63,22 @@ wallet=50709
 onEvent(nil,"PLAYER_MONEY")
 handlers.memberGear({act="gear",data=sent[#sent][3]},"Peer Lemon")
 assert(p.Get("Peer Lemon").copper==50709)
+-- Switched off: the next snapshot goes out at once without funds, and spending sends nothing more.
+local funds
+addon.Options={Get=function(key) return key=="funds" and funds end}
+funds=false
+p.FundsChanged()
+assert(sent[#sent][2]=="gear" and sent[#sent][3].copper==nil and p.Get("Self Lemon").copper==nil)
+handlers.memberGear({act="gear",data=sent[#sent][3]},"Peer Lemon")
+assert(p.Get("Peer Lemon").copper==nil)
+local quiet=#sent
+wallet=60000
+onEvent(nil,"PLAYER_MONEY")
+p.Request("Self Lemon")
+assert(#sent==quiet)
+funds=nil
+p.FundsChanged()
+assert(#sent==quiet+1 and sent[#sent][3].copper==60000)
 -- The probe's model reports the outfit as worn; a change goes out once, and a reload
 -- that shows the same outfit sends nothing.
 local outfit={{appearanceID=0},{appearanceID=0},{appearanceID=0},{appearanceID=0},{appearanceID=700,secondaryAppearanceID=0,illusionID=0}}

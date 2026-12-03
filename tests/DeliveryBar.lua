@@ -18,8 +18,10 @@ function methods:SetupMenu(fn) self.menu = fn end
 CreateFrame = function(kind, _, parent) return widget(kind, parent) end
 local rows, filled = {}, nil
 local O = { trade = {}, MailRows = function() return rows end, OrdersWith = function() return rows end,
-    FillMail = function(_, row) filled = row end, ToHand = function() return {}, 0 end, PutItems = noop }
-local addon = { Crafting = { CraftOrders = O, Compat = { GetItemInfo = function(id) return "Item " .. id end } } }
+    FillMail = function(_, row) filled = row end, ToHand = function() return {}, 0 end, PutItems = noop,
+    SayMissing = noop, Say = function(_, tone) told = tone end }
+local addon = { Crafting = { CraftOrders = O, L = setmetatable({}, { __index = function(_, k) return k end }),
+    Compat = { Coins = tostring, GetItemInfo = function(id) return "Item " .. id end } } }
 GetTradePlayerItemLink, ClickTradeButton, GetMoney = noop, noop, function() return 0 end
 assert(loadfile("BoogiesGuildSuite/Crafting/Delivery.lua"))("BoogiesGuildSuite", addon)
 local function under(parent)
@@ -70,6 +72,14 @@ local trade = under(TradeFrame)
 assert(trade.bar.shown and trade.send.text == "Fill trade" and trade.bar.point[2] == TradeFrame)
 trade.send.scripts.OnClick()
 assert(O.trade.pick == "m")
+-- A tip the player cannot afford is said, not put in.
+O.ToHand = function() return {}, 50 end
+SetTradeMoney = function(n) put = n end
+trade.send.scripts.OnClick()
+assert(told == "warn" and not put and not O.trade.tipPut)
+GetMoney = function() return 50 end
+trade.send.scripts.OnClick()
+assert(put == 50 and O.trade.tipPut)
 O.uiTrade(false)
 assert(not trade.bar.shown)
 print("Delivery bars: placement, button text for each kind of mail, picking an order and filling passed.")

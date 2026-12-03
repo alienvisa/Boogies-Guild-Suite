@@ -323,9 +323,50 @@ b.mine = { { item, 1 } }
 b.fire("TRADE_ACCEPT_UPDATE", 1, 1)
 b.fire("TRADE_CLOSED")
 b.mine = {}
+local function all(list, less)
+    local out = {}
+    for i, w in ipairs(list) do out[i] = { w.itemID, w.need - (less and i == 1 and less or 0) } end
+    return out
+end
+assert(#needs > 1)
+-- Part of them is not all of them: the order waits for the rest, and can still be changed.
 trade(a, b, { { needs[1].itemID, needs[1].need } }, {})
 deliver()
+assert(st(a, o) == "accepted" and st(b, o) == "accepted" and a.O:CanModify(a.O:Get(o.id)))
+assert(heard(a, "still needs the rest") and #a.O:ToHand(a.O:Get(o.id), "author") == #needs - 1)
+trade(a, b, all(a.O:ToHand(a.O:Get(o.id), "author")), {})
+deliver()
 assert(st(a, o) == "mats" and st(b, o) == "mats")
+clear()
+-- All of them in one trade, as either client alone saw it.
+for _, only in ipairs({ a, b }) do
+    o = taken(1, "mats")
+    trade(a, b, all(needs), {}, only)
+    deliver()
+    assert(st(a, o) == "mats" and st(b, o) == "mats")
+    clear()
+end
+o = taken(1, "mats")
+trade(a, b, { { needs[1].itemID, needs[1].need } }, {}, b)
+deliver()
+assert(st(a, o) == "accepted")
+clear()
+-- What was handed over goes with a change of the order, as long as the same crafter takes it.
+o = taken(2, "mats")
+trade(a, b, all(needs), {})
+deliver()
+local changed = assert(a.O:Modify(o.id, { n = 2, mode = "mats" }))
+deliver()
+assert(changed.sentTo == b.name)
+assert(b.O:Act(changed.id, "accept"))
+deliver()
+for i, w in ipairs((a.O:ToHand(a.O:Get(changed.id), "author"))) do assert(w.need == needs[i].need) end
+assert(b.O:Act(changed.id, "release"))
+deliver()
+assert(c.O:Apply("acc", { id = changed.id, at = now }, c.name) and a.O:Apply("acc", { id = changed.id, at = now }, c.name))
+for i, w in ipairs((a.O:ToHand(a.O:Get(changed.id), "author"))) do assert(w.need == 2 * needs[i].need) end
+assert(a.O:Act(changed.id, "cancel"))
+deliver()
 -- Not when the items were an order of their own: they were not handed over as materials.
 clear()
 o = taken(1, "mats")
@@ -342,12 +383,32 @@ o = taken(1, "own", { tip = 100 })
 a.npc = b.name
 a.fire("TRADE_SHOW")
 a.O.trade.tipPut = true
+a.money = 100
 a.theirs = { { item, 1 } }
 a.fire("TRADE_ACCEPT_UPDATE", 1, 1)
 a.fire("UI_INFO_MESSAGE", 1, "Trade complete.")
-a.theirs = {}
+a.theirs, a.money = {}, nil
 deliver()
 assert(st(b, o) == "done" and a.O:Get(o.id).paid)
+-- Money put in by the button and taken out again pays nothing; a client that cannot say how much
+-- went goes by the button. What both agreed to counts, not what the closing window shows.
+local read = a.env.GetPlayerTradeMoney
+for _, case in ipairs({ { 0, false }, { nil, true }, { 100, true, 0 } }) do
+    clear()
+    o = taken(1, "own", { tip = 100 })
+    a.money = case[1]
+    if not case[1] then a.env.GetPlayerTradeMoney = nil end
+    a.npc = b.name
+    a.fire("TRADE_SHOW")
+    a.O.trade.tipPut = true
+    a.theirs = { { item, 1 } }
+    a.fire("TRADE_ACCEPT_UPDATE", 1, 1)
+    if case[3] then a.money = case[3]; a.fire("PLAYER_TRADE_MONEY") end
+    a.fire("UI_INFO_MESSAGE", 1, "Trade complete.")
+    a.theirs, a.money, a.env.GetPlayerTradeMoney = {}, nil, read
+    deliver()
+    assert(st(b, o) == "done" and (a.O:Get(o.id).paid == true) == case[2])
+end
 clear()
 o = taken(1, "own", { tip = 100 })
 trade(b, a, { { item, 1 } }, {})
@@ -371,7 +432,7 @@ assert(st(a, o) == "accepted" and got(a, o) == 2)
 b.bags = { { item, 5 } }
 b.O:FillMail(b.O:MailRows()[1])
 assert(b.mail[1][2] == 1)
-local read = b.env.GetSendMailItem
+read = b.env.GetSendMailItem
 b.env.GetSendMailItem = nil
 b.env.SendMail(b.O.mailPending.to, b.O.mailPending.subject, "")
 b.mail = {}
@@ -379,6 +440,62 @@ b.fire("MAIL_SEND_SUCCESS")
 b.env.GetSendMailItem = read
 deliver()
 assert(st(a, o) == "done")
+
+-- Emptied before it went, a prepared mail delivers nothing.
+clear()
+o = taken(1)
+b.bags = { { item, 1 } }
+b.O:FillMail(b.O:MailRows()[1])
+b.fire("MAIL_SEND_INFO_UPDATE")
+b.mail = {}
+b.fire("MAIL_SEND_INFO_UPDATE")
+b.env.SendMail(b.O.mailPending.to, b.O.mailPending.subject, "")
+b.fire("MAIL_SEND_SUCCESS")
+deliver()
+assert(st(a, o) == "accepted" and not got(a, o))
+
+-- Materials by mail: what the bags lack follows later, and the tip counts once its money went.
+clear()
+a.env.GetMoney = function() return 500 end
+a.env.GetSendMailMoney = function() return a.copper or 0 end
+local function rowOf(o)
+    for _, row in ipairs(a.O:MailRows()) do if row.o.id == o.id then return row end end
+end
+local function post(o, money)
+    a.O:FillMail(rowOf(o))
+    a.copper = money
+    a.env.SendMail(a.O.mailPending.to, a.O.mailPending.subject, "")
+    a.mail, a.copper = {}, nil
+    a.fire("MAIL_SEND_SUCCESS")
+    deliver()
+end
+o = taken(1, "mats", { tip = 100 })
+a.bags = all(needs)
+a.bags[1] = nil
+for i = 2, #needs do a.bags[i - 1] = { needs[i].itemID, needs[i].need } end
+a.bags[#needs] = nil
+post(o, 0)                                       -- the money was taken out again
+assert(st(a, o) == "accepted" and not a.O:Get(o.id).paid and heard(a, "bags do not hold all of it"))
+assert(#a.O:ToHand(a.O:Get(o.id), "author") == 1)
+a.bags = { { needs[1].itemID, needs[1].need } }
+post(o, 100)
+assert(st(a, o) == "mats" and st(b, o) == "mats" and a.O:Get(o.id).paid)
+-- Nothing in it: nothing moved. The bar does not write a tip the purse does not hold.
+clear()
+o = taken(1, "mats", { tip = 900 })
+a.bags = all(needs)
+a.O:FillMail(rowOf(o))
+assert(heard(a, "do not carry enough") and not a.O.mailPending.tip)
+a.mail = {}
+a.env.SendMail(a.O.mailPending.to, a.O.mailPending.subject, "")
+a.fire("MAIL_SEND_SUCCESS")
+deliver()
+assert(st(a, o) == "accepted")
+post(o, 0)
+assert(st(a, o) == "mats" and not a.O:Get(o.id).paid)
+a.bags, a.env.GetSendMailMoney = {}, nil
+assert(a.O:Act(o.id, "cancel"))
+deliver()
 
 -- A lost report comes with the next; a report by anyone else, or of fewer, changes nothing; a crafter
 -- who gives the order back takes their count with them.

@@ -20,7 +20,7 @@ Bounties are shared with the other guilds of your faction on your realm that run
 
 The game gives addons no channel that reaches strangers, so guilds find each other by meeting: when members of two guilds come near each other or group up, they swap bounties by whisper and pass them on to their guildmates. From then on they keep in touch by whisper wherever they are. A bounty reaches a guild yours has not met yet once members of the two meet.
 
-Only shared bounties cross between guilds: the target, faction, class, reward, reason, kind and time, with the poster's name and guild. Nothing crosses between factions. Each guild speaks for itself, but the game cannot prove which guild a stranger belongs to, so agree on payment with the poster before relying on a listing. To leave the exchange, open **Options > AddOns > Boogie's Guild Suite** and untick **Exchange bounties with other guilds**. Your new bounties then stay in your guild, and any you had shared are withdrawn from other guilds the next time they sync. Ticking it again does not share those again.
+Only shared bounties cross between guilds: the target, faction, class, reward, reason, kind and time, with the poster's name and guild. Nothing crosses between factions. Each guild speaks for itself, but the game cannot prove which guild a stranger belongs to. The addon limits what that allows: a character speaks for one guild at a time, a character in sight must be in the guild they name, what a poster said themselves outranks any copy, and made-up guilds cannot push out those that several players speak for. A forged listing is still possible, so agree on payment with the poster before relying on a listing. To leave the exchange, open **Options > AddOns > Boogie's Guild Suite** and untick **Exchange bounties with other guilds**. Your new bounties then stay in your guild, and any you had shared are withdrawn from other guilds the next time they sync. Ticking it again does not share those again.
 
 ## Crafting Orders
 
@@ -32,7 +32,7 @@ A banner at the top of the screen tells you when a guildmate asks you to craft s
 
 ## Member profiles
 
-Left-click a guildmate in the member list to open their native details card and attached gear flyout. Hover over an equipped slot for its item tooltip or drag the model to rotate it. A visible character uses their live appearance. Profession ranks appear when available. Each character's carried gold, silver, and copper is shared with guildmates running the addon, and the flyout shows the last shared balance while they are offline. Use **Hide gear & professions** beneath the card to collapse the flyout.
+Left-click a guildmate in the member list to open their native details card and attached gear flyout. Hover over an equipped slot for its item tooltip or drag the model to rotate it. A visible character uses their live appearance. Profession ranks appear when available. Each character's carried gold, silver, and copper is shared with guildmates running the addon, and the flyout shows the last shared balance while they are offline. To keep yours private, open **Options > AddOns > Boogie's Guild Suite** and untick **Share carried gold with guildmates**; guildmates who are online drop the old balance at once, others the next time they sync. Use **Hide gear & professions** beneath the card to collapse the flyout.
 
 ## Sync
 
@@ -109,3 +109,7 @@ upload history, including pending files, and the run's **release-files** artifac
   `curseforge-upload.json`. Rerun the job.
 - If you confirm CurseForge accepted no file, remove `curseforge-attempt.json`
   from the draft and rerun the job.
+
+## License
+
+Copyright (c) 2026 Boogie and contributors, all rights reserved: see [LICENSE.txt](LICENSE.txt). Third-party work in the addon stays under its own licenses, listed in [THIRD-PARTY.txt](BoogiesGuildSuite/THIRD-PARTY.txt).
