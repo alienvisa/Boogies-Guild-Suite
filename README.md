@@ -1,3 +1,5 @@
+<img src="art/logo-512.png" alt="Boogie's Guild Suite logo" width="160">
+
 # Boogie's Guild Suite
 
 A guild addon for WoW Forever, for any guild. It adds a Bounty Board, Crafting Orders and member profiles to the standard Guild & Communities window.

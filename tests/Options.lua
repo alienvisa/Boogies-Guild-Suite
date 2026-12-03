@@ -12,6 +12,7 @@ function methods:SetText(t) self.text = t end
 function methods:SetEnabled(v) self.enabled = v end
 function methods:SetChecked(v) self.checked = v end
 function methods:GetChecked() return self.checked end
+function methods:SetTexture(t) self.texture = t end
 function methods:Hide() self.shown = false end
 function methods:CreateFontString() return widget("FontString") end
 function methods:CreateTexture() return widget("Texture") end
@@ -54,6 +55,9 @@ Settings = {
 }
 a = addon()
 local panel = load(a)
+local logo
+for _, w in ipairs(widgets) do logo = logo or w.texture end
+assert(logo == "Interface\\AddOns\\BoogiesGuildSuite\\Logo")
 assert(registered.frame == panel and registered.name == "Boogie's Guild Suite" and registered.listed and not panel.shown)
 combat = true
 a.Options.Open()

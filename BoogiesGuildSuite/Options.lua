@@ -53,7 +53,11 @@ local function section(caption, about, y)
 end
 
 local title = text("GameFontHighlightHuge", "Boogie's Guild Suite")
-title:SetPoint("TOPLEFT", 14, -16)
+title:SetPoint("TOPLEFT", 54, -20)
+local logo = panel:CreateTexture(nil, "ARTWORK")
+logo:SetTexture("Interface\\AddOns\\BoogiesGuildSuite\\Logo")
+logo:SetSize(34, 34)
+logo:SetPoint("TOPLEFT", 14, -11)
 local version = text("GameFontDisableSmall")
 version:SetPoint("LEFT", title, "RIGHT", 10, -2)
 

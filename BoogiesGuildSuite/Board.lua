@@ -28,7 +28,7 @@ local function field(parent, caption, x, y, width, max, numeric)
 end
 function board.Build(page)
     board.page = page
-    label(page, "Bounty Board", 10, -10, "GameFontNormalLarge")
+    label(page, "|TInterface\\AddOns\\BoogiesGuildSuite\\Logo:18|t Bounty Board", 10, -10, "GameFontNormalLarge")
     local list = CreateFrame("Frame", nil, page)
     list:SetAllPoints()
     local form = CreateFrame("Frame", nil, page)

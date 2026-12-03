@@ -3,6 +3,7 @@
 ## Notes: Now Boogie's Guild Suite. Holds your old bounties and orders until they are taken over.
 ## Author: Boogie
 ## Version: 1.0.0
+## IconTexture: Interface\AddOns\BoogiesGuildSuite\Logo
 ## LoadOnDemand: 1
 ## SavedVariables: EVILRisesDB, EVRFeaturesDB, EVILRisesBounties, EVILRisesCrafting
 ## AllowLoadGameType: camelot

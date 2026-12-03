@@ -5,7 +5,7 @@
 ## Version: 0.13.0
 ## SavedVariables: BoogiesGuildSuiteDB, BoogiesGuildSuiteBounties, BoogiesGuildSuiteCrafting, BoogiesGuildSuiteNetwork
 ## OptionalDeps: EVILRises, ZugAndTheZugs
-## IconTexture: Interface\Icons\INV_Misc_Food_22
+## IconTexture: Interface\AddOns\BoogiesGuildSuite\Logo
 ## AllowLoadGameType: camelot
 
 Libs\LibStub.lua

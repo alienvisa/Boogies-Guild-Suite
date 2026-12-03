@@ -182,7 +182,7 @@ local function buildListing(parent)
 end
 
 function craft.Build(page)
-    local title = text(page, "Crafting Orders", "GameFontNormalLarge")
+    local title = text(page, "|TInterface\\AddOns\\BoogiesGuildSuite\\Logo:18|t Crafting Orders", "GameFontNormalLarge")
     title:SetPoint("TOPLEFT", 12, -10)
 
     local inset = make("Frame", page, "InsetFrameTemplate")

@@ -153,7 +153,7 @@ local function build()
 
     local title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     title:SetPoint("TOPLEFT", 14, -12)
-    title:SetText("Boogie's Guild Suite debug log")
+    title:SetText("|TInterface\\AddOns\\BoogiesGuildSuite\\Logo:16|t Boogie's Guild Suite debug log")
     local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", -2, -2)
     status = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
