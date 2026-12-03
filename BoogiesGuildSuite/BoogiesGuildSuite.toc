@@ -2,7 +2,7 @@
 ## Title: Boogie's Guild Suite
 ## Notes: Bounties, crafting orders and member profiles inside Guild & Communities, for any guild.
 ## Author: Boogie
-## Version: 0.13.0
+## Version: 0.14.0
 ## SavedVariables: BoogiesGuildSuiteDB, BoogiesGuildSuiteBounties, BoogiesGuildSuiteCrafting, BoogiesGuildSuiteNetwork
 ## OptionalDeps: EVILRises, ZugAndTheZugs
 ## IconTexture: Interface\AddOns\BoogiesGuildSuite\Logo
