@@ -41,6 +41,11 @@ local function client(first, surname, guild)
         CreateFrame = frame, Enum = {}, geterrorhandler = function() return function(e) error(e, 0) end end,
         hooksecurefunc = noop, GetFramerate = function() return 60 end, Ambiguate = function(n) return n end,
         securecallfunction = function(fn, ...) return fn(...) end,
+        -- As in the client, and unlike Lua 5.1's own, this hands its arguments on.
+        xpcall = function(fn, handler, ...)
+            local args, n = { ... }, select("#", ...)
+            return xpcall(function() return fn(unpack(args, 1, n)) end, handler)
+        end,
         C_ChatInfo = { RegisterAddonMessagePrefix = noop, SendChatMessage = noop,
             SendAddonMessage = function(prefix, text, channel, target)
                 local packet = { from = c, guild = c.guild, prefix = prefix, text = text, channel = channel, to = target }
