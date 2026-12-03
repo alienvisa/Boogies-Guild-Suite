@@ -70,7 +70,12 @@ function craft.SyncService:On(domain, fn)
 end
 function craft.SyncService:Publish(domain, action, data, options)
     local guild = addon.GuildID()
-    if guild and guild ~= craft.guild then craft.BindGuild() end
+    if guild and guild ~= craft.guild then
+        -- What another guild's records said is not for this one.
+        local old = craft.guild
+        craft.BindGuild()
+        if old then return end
+    end
     if not guild or guild ~= craft.guild then return end
     local target = options and options.target
     local bytes = addon.Comm:Send(domain,action,data,{target=target,newOnly=options and options.newOnly})

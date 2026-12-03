@@ -30,6 +30,8 @@ Extract the release ZIP into `World of Warcraft/_forever_/Interface/AddOns/` and
 
 Guildmates running EVIL Rises sync automatically at login, every 60 seconds, and when they open the guild window. If you missed a bounty or its withdrawal while offline, your board can catch up when the author is back online.
 
+Sync data stays in your guild. Messages go out on guild chat's addon channel or by whisper to a guildmate on the current roster, and anything from outside the guild or meant for another guild is ignored. Each guild's records are kept apart: someone who leaves gets nothing more, and when you change guilds only your own character's data is shared with the new one.
+
 If a guildmate runs a newer version of EVIL Rises than you, a reminder to update appears in your chat window, then again every 30 minutes until you update. Only you see it.
 
 ## Commands and options

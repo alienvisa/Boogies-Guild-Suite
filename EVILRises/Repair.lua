@@ -17,11 +17,18 @@ local _, addon = ...
 --       Requests gathered for `seconds`, then one answer per group: flush(items, target, group),
 --       where target is the one member who asked, or nil when several did and the answer goes
 --       to the whole guild.
+--
+-- Both belong to the guild they were used in: in another one nothing was asked yet, and requests
+-- still waiting are not answered.
 ----------------------------------------------------------------------
 local Repair = { REST = 1800 }
 addon.Repair = Repair
 
 local function owner(name) return addon.Owner and addon.Owner(name) or name end
+local function guildID() return addon.GuildID and addon.GuildID() or nil end
+local function tagOf(from, entry)
+    return tostring(guildID()) .. ":" .. tostring(owner(from)) .. ":" .. tostring(entry)
+end
 
 local Asker = {}
 Asker.__index = Asker
@@ -32,7 +39,7 @@ end
 
 -- Whether to ask `from` for `entry` at version `stamp` now. Records the ask when it is due.
 function Asker:Want(from, entry, stamp)
-    local tag = tostring(owner(from)) .. ":" .. tostring(entry)
+    local tag = tagOf(from, entry)
     local now = GetServerTime()
     local e = self.entries[tag]
     if e and e.stamp ~= stamp then e = nil end
@@ -44,7 +51,7 @@ end
 
 -- The version last asked of `from` for `entry`, or nil.
 function Asker:Asked(from, entry)
-    local e = self.entries[tostring(owner(from)) .. ":" .. tostring(entry)]
+    local e = self.entries[tagOf(from, entry)]
     return e and e.stamp
 end
 
@@ -61,12 +68,14 @@ end
 function Gather:Add(sender, item, group)
     group = group == nil and "" or group
     local g = self.groups[group]
-    if not g then
-        g = { items = {}, to = {} }
+    local guild = guildID()
+    if not g or g.guild ~= guild then
+        g = { items = {}, to = {}, guild = guild }
         self.groups[group] = g
         C_Timer.After(self.seconds, function()
             if self.groups[group] ~= g then return end
             self.groups[group] = nil
+            if guildID() ~= g.guild then return end
             local only, n = nil, 0
             for key in pairs(g.to) do only, n = key, n + 1 end
             self.flush(g.items, n == 1 and only or nil, group)

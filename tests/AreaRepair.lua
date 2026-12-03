@@ -218,13 +218,13 @@ assert(logged(a,"bounced, sent on the guild channel")==1)
 local stranger=wire:EncodeForWoWAddonChannel(codec:Serialize({v=2,g="7",d="bounty",a="hello",p=false}))
 a.roster={"Second-Lemon"}
 a.receive("EVRSync2",stranger,"WHISPER","Stranger Lemon")
-assert(logged(a,"whisper from Stranger Lemon  ·  not heard in the guild")==1)
+assert(logged(a,"whisper from Stranger Lemon  ·  not in the guild")==1)
 -- At login a guildmate may whisper an answer before this copy hears them on the guild channel:
 -- one on the guild roster is read.
 a.roster={"Second-Lemon","Stranger-Lemon"}
 a.receive("EVRSync2",stranger,"WHISPER","Stranger Lemon")
 assert(logged(a,"%[Bounty In%]  hello %(asks for revisions%) from Stranger Lemon")==1)
-assert(logged(a,"whisper from Stranger Lemon  ·  not heard in the guild")==1)
+assert(logged(a,"whisper from Stranger Lemon  ·  not in the guild")==1)
 a.roster={}
 -- The ask limit: twice in a row at most, then a rest, then asking starts over; a new version of
 -- the entry is asked for at once.
