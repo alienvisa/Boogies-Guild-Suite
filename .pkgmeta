@@ -1,12 +1,14 @@
-package-as: EVILRises
+package-as: BoogiesGuildSuite
 
 move-folders:
-  EVILRises/EVILRises: EVILRises
+  BoogiesGuildSuite/BoogiesGuildSuite: BoogiesGuildSuite
+  BoogiesGuildSuite/EVILRises: EVILRises
 
 ignore:
   - .github
   - .gitignore
   - AGENTS.md
+  - art
   - README.md
   - THEME.md
   - scripts

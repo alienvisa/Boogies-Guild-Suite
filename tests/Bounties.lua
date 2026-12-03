@@ -2,9 +2,9 @@
 strmatch = string.match
 local function noop() end
 CreateFrame = function() return {SetScript=noop, RegisterEvent=noop} end
-dofile("EVILRises/Libs/LibStub.lua")
-dofile("EVILRises/Libs/LibSerialize.lua")
-dofile("EVILRises/Libs/LibDeflate.lua")
+dofile("BoogiesGuildSuite/Libs/LibStub.lua")
+dofile("BoogiesGuildSuite/Libs/LibSerialize.lua")
+dofile("BoogiesGuildSuite/Libs/LibDeflate.lua")
 local now, packets, pending = 2000000, {}, {}
 local function client(first, surname)
     local c = {guild=7, name=first.." "..surname}
@@ -24,8 +24,8 @@ local function client(first, surname)
     },{__index=_G})
     c.env=env
     for _,file in ipairs({"Comm","Repair","Bounty","Sync"}) do
-        local chunk=assert(loadfile("EVILRises/"..file..".lua"))
-        setfenv(chunk,env)("EVILRises",c)
+        local chunk=assert(loadfile("BoogiesGuildSuite/"..file..".lua"))
+        setfenv(chunk,env)("BoogiesGuildSuite",c)
     end
     return c
 end
@@ -39,9 +39,9 @@ local function deliver()
         end
     end
 end
-a.env.EVRFeaturesDB={["EVIL-Forever"]={bounties={["First Lemon-Forever"]={rev=now-1,posts={
+assert(a.Import({authors=a.Records()},a.name,{rev=now-1,posts={
     {target="Old target",faction="Horde",reward="1g",reason="Bridge",mode="kos",time=now-86400}
-}}}}}
+}}))
 assert(#a.Records()[a.name].posts==1)
 b.Request()
 deliver()
@@ -67,5 +67,5 @@ a.Update()
 deliver()
 assert(#a.Records()[a.name].posts==0 and #b.Records()[a.name].posts==0)
 assert(a:Post("Test",0,"","both","Horde",""))
-print("Passed migration, catch-up, posting, authorization, withdrawal, replay, guild isolation and expiry.")
+print("Passed catch-up, posting, authorization, withdrawal, replay, guild isolation and expiry.")
 

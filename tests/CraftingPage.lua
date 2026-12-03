@@ -41,9 +41,9 @@ function methods:CreateTexture() return widget("Texture") end
 function methods:SetupMenu(fn) self.menu = fn end
 
 local now, packets, pending = 2000000, {}, {}
-dofile("EVILRises/Libs/LibStub.lua")
-dofile("EVILRises/Libs/LibSerialize.lua")
-dofile("EVILRises/Libs/LibDeflate.lua")
+dofile("BoogiesGuildSuite/Libs/LibStub.lua")
+dofile("BoogiesGuildSuite/Libs/LibSerialize.lua")
+dofile("BoogiesGuildSuite/Libs/LibDeflate.lua")
 local function client(first, surname, ui)
     local c = { guild = 7, name = first .. " " .. surname }
     local comm = {}
@@ -80,8 +80,8 @@ local function client(first, surname, ui)
     c.env = env
     for _, file in ipairs({ "Debug", "Comm","Repair", "Bounty", "Crafting/Client", "Crafting/ProfCatalogForever", "Crafting/Professions",
         "Crafting/ProfDirectory", "Crafting/ProfSync", "Crafting/CraftOrders", "Crafting/Sync", "Crafting/Page" }) do
-        local chunk = assert(loadfile("EVILRises/" .. file .. ".lua"))
-        setfenv(chunk, env)("EVILRises", c)
+        local chunk = assert(loadfile("BoogiesGuildSuite/" .. file .. ".lua"))
+        setfenv(chunk, env)("BoogiesGuildSuite", c)
     end
     c.Crafting.BindGuild()
     return c
@@ -314,6 +314,26 @@ assert(buttonText("Withdraw") and not shownText("has your materials"))
 press("Withdraw")
 press("Yes, withdraw")
 assert(P:Get(changed.id).st == "cancelled" and shownText("Withdrawn") and not buttonText("Withdraw"))
+-- A banner or a chat link opens one order; Back goes to the list it belongs in.
+assert(page:ShowRecipe(2329) and page:ShowOrder(theirs.id) and shownText("x6") and buttonText("Accept"))
+assert(not buttonText("Place order") and not page:ShowOrder("none"))
+press("Back")
+assert(#visibleRows() == 1 and visibleRows()[1].value.who == b.name, "running guild orders")
+local asked = assert(P:Place(placed.item, { n = 1, mode = "own", to = a.name }))
+deliver()
+assert(page:ShowOrder(asked.id) and buttonText("Decline"))
+press("Back")
+assert(visibleRows()[1].value.id == asked.id and #visibleRows() == 1, "for me to craft")
+assert(page:ShowOrder(mine.id) and shownText("Withdrawn"), "a changed order shows as it is now")
+press("Back")
+assert(#visibleRows() == 2, "my requests")
+tabs[2].scripts.OnClick()
+rows = visibleRows()
+rows[1].scripts.OnClick(rows[1])                 -- one crafter's recipes
+assert(page:ShowOrder(asked.id))
+press("Back")
+assert(visibleRows()[1].value.id == asked.id, "the orders, not the crafter's recipes")
+assert(page:ShowOrder(changed.id))
 -- A recipe opened next is the plain order form again.
 assert(page:ShowRecipe(2329) and buttonText("Place order") and not buttonText("Keep as it is") and not shownText("Withdrawn"))
 assert(not shownText("withdrew this order") and shownText("Reagents"))

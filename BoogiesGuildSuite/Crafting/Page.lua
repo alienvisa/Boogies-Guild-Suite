@@ -2,7 +2,7 @@ local _, addon = ...
 local craft = addon.Crafting
 local D, O = craft.ProfDirectory, craft.CraftOrders
 ----------------------------------------------------------------------
--- EVIL Rises - Crafting Orders page
+-- Boogie's Guild Suite - Crafting Orders page
 --
 -- Three tabs over one inset: Recipes (the guild's recipe book), Crafters (who has which
 -- profession) and Orders (mine, assigned to me, open to me). A row opens its detail in the
@@ -182,7 +182,7 @@ local function buildListing(parent)
 end
 
 function craft.Build(page)
-    local title = text(page, "Crafting Orders", "GameFontNormalLarge")
+    local title = text(page, "|TInterface\\AddOns\\BoogiesGuildSuite\\Logo:18|t Crafting Orders", "GameFontNormalLarge")
     title:SetPoint("TOPLEFT", 12, -10)
 
     local inset = make("Frame", page, "InsetFrameTemplate")
@@ -349,7 +349,7 @@ function craft.Build(page)
             tooltip = function(r)
                 GameTooltip:SetText(r.name)
                 GameTooltip:AddLine(D.DisplayName(r.line) .. (r.native and "" or ("  " .. (r.rank or "?") .. "/" .. (r.max or "?"))), 1, 1, 1)
-                GameTooltip:AddLine(r.native and "This member does not run EVIL Rises, so their recipes are not shared."
+                GameTooltip:AddLine(r.native and "This member does not run Boogie's Guild Suite, so their recipes are not shared."
                     or "Click to see their recipes.", 0.5, 0.8, 1, true)
             end
             emptyText = q ~= "" and "Nobody matches your search." or "Nobody has shared this profession yet."
@@ -522,7 +522,7 @@ function craft.Build(page)
     materials:SetPoint("TOPLEFT", 252, -12)
     caption("Tip", 0, -44)
     -- Named, because the template names its gold, silver and copper boxes after the frame.
-    local tipFrame, nativeMoney = make("Frame", form, "MoneyInputFrameTemplate", nil, "EVILRisesCraftTip")
+    local tipFrame, nativeMoney = make("Frame", form, "MoneyInputFrameTemplate", nil, "BoogiesGuildSuiteCraftTip")
     local tipBox
     if nativeMoney then
         tipFrame:SetPoint("TOPLEFT", 4, -60)
@@ -847,7 +847,7 @@ function craft.Build(page)
             return crafter .. " is crafting it. The order completes when it is delivered."
         elseif state == "done" then
             if o.who == me and (o.tip or 0) > 0 and not o.paid then
-                return "Completed. If you have not paid the tip yet, the bar on the mail window fills it in.", true
+                return "Completed. If you have not paid the tip yet, Pay Crafting Tip on the mail window fills it in.", true
             end
             return "Completed."
         elseif state == "expired" then
@@ -997,6 +997,18 @@ function craft.Build(page)
         mode, forCrafter = 1, nil
         highlightTab(1)
         showRecipe(r)
+        return true
+    end
+    -- Opens one order on the Orders tab (from a banner, or an order link clicked in chat).
+    function page:ShowOrder(id)
+        local o = O:Get(id)
+        if not o then return false end
+        local me = O:MyKey()
+        mode, forCrafter, confirming = 3, nil, nil
+        queue = o.who == me and "mine" or (o.cr == me or o.to == me) and "forme" or "guild"
+        highlightTab(3)
+        search:SetText("")
+        showOrder(o)
         return true
     end
     craft.ResetPage = function() if page:IsVisible() then page:List() end end

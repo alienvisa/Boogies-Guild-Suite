@@ -3,9 +3,9 @@
 -- gear sync still start at login, before the Crafting Orders tab is ever opened.
 strmatch = string.match
 local function noop() end
-dofile("EVILRises/Libs/LibStub.lua")
-dofile("EVILRises/Libs/LibSerialize.lua")
-dofile("EVILRises/Libs/LibDeflate.lua")
+dofile("BoogiesGuildSuite/Libs/LibStub.lua")
+dofile("BoogiesGuildSuite/Libs/LibSerialize.lua")
+dofile("BoogiesGuildSuite/Libs/LibDeflate.lua")
 local UNKNOWN = { CLUBS_LOADED = true }
 local now, pending, frames = 2000000, {}, {}
 local function frame()
@@ -47,11 +47,11 @@ local env = setmetatable({
 for _, file in ipairs({ "Debug", "Version", "Comm", "Repair", "Bounty", "Sync", "Crafting/Client",
     "Crafting/ProfCatalogForever", "Crafting/Professions", "Crafting/ProfDirectory", "Crafting/ProfSync",
     "Crafting/CraftOrders", "Crafting/Sync", "Crafting/Page", "MemberGear" }) do
-    local path = "EVILRises/" .. file .. ".lua"
+    local path = "BoogiesGuildSuite/" .. file .. ".lua"
     local exists = io.open(path)
     if exists then
         exists:close()
-        setfenv(assert(loadfile(path)), env)("EVILRises", c)
+        setfenv(assert(loadfile(path)), env)("BoogiesGuildSuite", c)
     end
 end
 assert(not c.Crafting.guild, "nothing binds before login")

@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: evil-rises-release
+  group: boogies-guild-suite-release
   queue: max
 
 jobs:
@@ -102,7 +102,7 @@ jobs:
         with:
           branch: automation/sync-toc
           base: main
-          add-paths: EVILRises/EVILRises.toc
+          add-paths: BoogiesGuildSuite/BoogiesGuildSuite.toc
           title: "chore(release): sync TOC to ${{ needs.deploy.outputs.tag }}"
           commit-message: "chore(release): sync TOC to ${{ needs.deploy.outputs.tag }}"
-          body: Update the source TOC to match the published EVIL Rises release.
+          body: Update the source TOC to match the published Boogie's Guild Suite release.

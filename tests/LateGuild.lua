@@ -4,9 +4,9 @@
 -- arrives first, which is read, not dropped as from another guild.
 strmatch = string.match
 local function noop() end
-dofile("EVILRises/Libs/LibStub.lua")
-dofile("EVILRises/Libs/LibSerialize.lua")
-dofile("EVILRises/Libs/LibDeflate.lua")
+dofile("BoogiesGuildSuite/Libs/LibStub.lua")
+dofile("BoogiesGuildSuite/Libs/LibSerialize.lua")
+dofile("BoogiesGuildSuite/Libs/LibDeflate.lua")
 local codec, wire = LibStub("EVRFeatures-LibSerialize"), LibStub("LibDeflate")
 
 local function boot()
@@ -49,7 +49,7 @@ local function boot()
     for _, file in ipairs({ "Debug", "Version", "Comm", "Repair", "Bounty", "Sync", "Crafting/Client",
         "Crafting/ProfCatalogForever", "Crafting/Professions", "Crafting/ProfDirectory", "Crafting/ProfSync",
         "Crafting/CraftOrders", "Crafting/Sync", "Crafting/Page", "MemberGear" }) do
-        setfenv(assert(loadfile("EVILRises/" .. file .. ".lua")), env)("EVILRises", s.c)
+        setfenv(assert(loadfile("BoogiesGuildSuite/" .. file .. ".lua")), env)("BoogiesGuildSuite", s.c)
     end
     for _, event in ipairs({ "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD" }) do
         for _, f in ipairs(s.frames) do

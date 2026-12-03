@@ -1,6 +1,6 @@
 local _, addon = ...
 ----------------------------------------------------------------------
--- EVIL Rises guild messages
+-- Boogie's Guild Suite guild messages
 --
 -- Every sync message is one table with named fields, sent on the guild channel under PREFIX:
 --
@@ -20,8 +20,16 @@ local _, addon = ...
 -- A message for one member goes by whisper when that member has sent this format on the guild
 -- channel (every such copy reads whispers), and on the guild channel with `to` set otherwise.
 -- A whisper that bounces ("no player named ...", as across some realms) is sent again on the
--- guild channel, and that member gets guild messages for LEGACY_FOR seconds. A whisper is read
--- only from a member heard on the guild channel in this guild.
+-- guild channel, and that member gets guild messages for LEGACY_FOR seconds.
+--
+-- Only the guild gets the guild's data (Network.lua sends the bounties shared with other guilds):
+--   - A message goes out only under the guild the player is in, and is dropped under any other.
+--   - A whisper goes only to, and is read only from, a current member: one on the guild roster,
+--     or, until the roster has loaded, one heard on this guild's channel. A member who leaves or
+--     is removed stops counting at once.
+--   - What was heard from or sent to members of one guild is forgotten in the next one.
+--   - A message still queued when the player leaves the guild, or its target does, is not sent.
+--     Nor is a new one for a member who left.
 --
 -- Copies from before this format (0.9.0 and older) listen only on the old prefixes. Every
 -- message also goes out in the old format for STARTUP_LEGACY seconds after login, long enough
@@ -37,6 +45,7 @@ local logSync = addon.LogSync or noop
 local version, noteVersion = addon.Version or noop, addon.NoteVersion or noop
 
 local PROTOCOL = 2
+-- The prefixes kept their names when EVIL Rises became this addon: copies of it still sync.
 local PREFIX = "EVRSync2"
 local MAX_BYTES = 96000
 -- The old prefixes, the area names their messages map to, and their old size limits.
@@ -46,17 +55,68 @@ local LEGACY = {
 }
 
 local Comm = { PROTOCOL = PROTOCOL, PREFIX = PREFIX, STARTUP_LEGACY = 900, LEGACY_FOR = 3600, CAPS_EVERY = 600,
-    BOUNCE_WITHIN = 15 }
+    BOUNCE_WITHIN = 15, ROSTER_EVERY = 15 }
 addon.Comm = Comm
 
 local areas = {}   -- [area] = { label, priority, maxBytes, legacy, version, handle }
 local peers = {}   -- [member key] = { caps = { [area] = version }, at = time heard, guild = heard on its channel }
 local whispered = {} -- [member key] = { { area, action, payload, options, at } } sent by whisper lately
 local noWhisper = {} -- [member key] = time until which that member gets guild messages instead
-local legacyUntil, capsSentAt, capsDue
+local gone = {}      -- [member key] = true for who left this guild lately, until heard in it again
+local legacyUntil, capsSentAt, capsDue, boundTo, rosterAskedAt
 
 local function owner(name) return addon.Owner and addon.Owner(name) end
-local function guildID() return addon.GuildID and addon.GuildID() end
+-- The guild the player is in. In another guild than the last, everything heard there is dropped.
+local function guildID()
+    local id = addon.GuildID and addon.GuildID()
+    if id and id ~= boundTo then
+        boundTo = id
+        peers, whispered, noWhisper, gone = {}, {}, {}, {}
+        legacyUntil, capsSentAt, capsDue = nil, nil, nil
+    end
+    return id
+end
+local function secret(...)
+    local compat = addon.Crafting and addon.Crafting.Compat
+    return compat and compat.IsSecret and compat.IsSecret(...) or false
+end
+
+-- Whether `key` is on the guild roster, or nil while the roster has not loaded: one that has
+-- names the player too.
+local function onRoster(key)
+    if not (GetNumGuildMembers and GetGuildRosterInfo) then return nil end
+    local me, loaded = owner(), nil
+    for i = 1, GetNumGuildMembers() or 0 do
+        local full = GetGuildRosterInfo(i)
+        if type(full) == "string" and not secret(full) then
+            local name = owner(full)
+            if name == key then return true end
+            if name == me then loaded = true end
+        end
+    end
+    if loaded then return false end
+    return nil
+end
+-- Asks the server for the roster, as when someone new is heard.
+local function askRoster()
+    local ask = C_GuildInfo and C_GuildInfo.GuildRoster or GuildRoster
+    local now = GetServerTime()
+    if not ask or (rosterAskedAt and now - rosterAskedAt < Comm.ROSTER_EVERY) then return end
+    rosterAskedAt = now
+    ask()
+end
+-- Whether `key` is in the player's guild now (see the top of this file).
+local function isMember(key)
+    local guild = guildID()
+    if not (guild and key) or gone[key] then return false end
+    local listed = onRoster(key)
+    if listed == nil then
+        local peer = peers[key]
+        return peer ~= nil and peer.guild == guild
+    end
+    if not listed then askRoster() end
+    return listed
+end
 
 -- spec = { label = debug log category, priority = "BULK"|"NORMAL"|"ALERT", maxBytes = largest
 -- message accepted, legacy = "bounty"|"crafts" for areas that existed before this format,
@@ -78,9 +138,24 @@ end
 
 -- What a guildmate said it understands, or nil when it has not said yet.
 function Comm:PeerCaps(sender)
+    if not guildID() then return nil end
     local peer = peers[owner(sender) or ""]
     return peer and peer.caps
 end
+
+-- The guildmates heard within `seconds` who read `area`.
+function Comm:Members(area, seconds)
+    local out, now = {}, GetServerTime()
+    if not guildID() then return out end
+    for key, peer in pairs(peers) do
+        if peer.guild and peer.caps and peer.caps[area] and now - peer.at <= seconds and not gone[key] then out[#out + 1] = key end
+    end
+    table.sort(out)
+    return out
+end
+
+-- Whether the guild roster names `who`.
+function Comm:OnRoster(who) return onRoster(owner(who)) == true end
 
 -- Whether a guildmate said it reads `area` at version `atLeast` (1 by default) or newer.
 function Comm:Supports(sender, area, atLeast)
@@ -92,8 +167,7 @@ end
 -- The name to whisper `target` by, or nil when a message for it goes on the guild channel.
 function Comm:WhisperName(target)
     local key = type(target) == "string" and owner(target)
-    local peer = key and peers[key]
-    if not (peer and peer.caps and peer.guild == guildID()) then return nil end
+    if not (isMember(key) and peers[key] and peers[key].caps and peers[key].guild == guildID()) then return nil end
     if (noWhisper[key] or 0) > GetServerTime() then return nil end
     -- A member key is "Name Realm" or "Name"; a realm has no spaces in it.
     return (key:gsub(" ", "-", 1))
@@ -106,6 +180,33 @@ function Comm:SendsLegacy()
     return now < legacyUntil
 end
 
+-- A long message waits in the send queue. What still waits there of one sent in `guild` (to the
+-- member `key`, when whispered) is checked again as each part goes out, and skipped once the
+-- player is not in that guild, or the member is not.
+local function guardQueued(prefix, priority, guild, key)
+    local queue = ChatThrottleLib
+    local prio = type(queue) == "table" and type(queue.Prio) == "table" and queue.Prio[priority]
+    local pipe = type(prio) == "table" and type(prio.ByName) == "table" and prio.ByName[prefix]
+    if type(pipe) ~= "table" then return end
+    local skipped
+    for i = #pipe, 1, -1 do
+        local part = pipe[i]
+        local send = part.f
+        -- The queue reuses its tables and sets f anew each time.
+        if type(send) ~= "function" or part.bgsGuard == send then return end
+        part.f = function(...)
+            if not skipped and guildID() == guild and not (key and not isMember(key)) then return send(...) end
+            if not skipped then
+                skipped = true
+                logSync("drop", "Sync", "queued message  ·  %s", key and guildID() == guild
+                    and key .. " is not in the guild now" or "not in that guild now")
+            end
+            return true
+        end
+        part.bgsGuard = part.f
+    end
+end
+
 -- Sends one message to the guild. options = { target = the member it is for, newOnly = true for
 -- an action older copies do not know, so no old-format copy is sent }. Returns the new-format
 -- message's size in bytes, or nil when nothing was sent (no guild, or an unknown area).
@@ -113,13 +214,15 @@ function Comm:Send(area, action, payload, options)
     local spec, guild = areas[area], guildID()
     if not (spec and guild) then return nil end
     local target = options and options.target
+    if target and gone[owner(target) or ""] then return nil end
     local now = GetServerTime()
     local message = { v = PROTOCOL, g = guild, d = area, a = action, p = payload, ver = version(), to = target }
     local whisper = target and self:WhisperName(target)
     if whisper then
         local encoded = wire:EncodeForWoWAddonChannel(codec:Serialize(message))
-        comm:SendCommMessage(PREFIX, encoded, "WHISPER", whisper, spec.priority)
         local key = owner(target)
+        comm:SendCommMessage(PREFIX, encoded, "WHISPER", whisper, spec.priority)
+        guardQueued(PREFIX, spec.priority, guild, key)
         local list = whispered[key] or {}
         whispered[key] = list
         while list[1] and now - list[1].at > self.BOUNCE_WITHIN do table.remove(list, 1) end
@@ -132,6 +235,7 @@ function Comm:Send(area, action, payload, options)
     end
     local encoded = wire:EncodeForWoWAddonChannel(codec:Serialize(message))
     comm:SendCommMessage(PREFIX, encoded, "GUILD", nil, spec.priority)
+    guardQueued(PREFIX, spec.priority, guild)
     local legacy = spec.legacy and LEGACY[spec.legacy]
     if legacy and not (options and options.newOnly) and self:SendsLegacy() then
         -- The old fields in their old order, then PROTOCOL: older copies ignore the extra value,
@@ -143,14 +247,15 @@ function Comm:Send(area, action, payload, options)
             old = codec:Serialize(guild, area, action, payload, target, version(), PROTOCOL)
         end
         comm:SendCommMessage(legacy.prefix, wire:EncodeForWoWAddonChannel(old), "GUILD", nil, spec.priority)
+        guardQueued(legacy.prefix, spec.priority, guild)
     end
     return #encoded
 end
 
 -- A whisper to `name` bounced: what went to it lately goes again on the guild channel.
 function Comm:Bounced(name)
-    local key = type(name) == "string" and owner(name)
-    local list = key and whispered[key]
+    local guild, key = guildID(), type(name) == "string" and owner(name)
+    local list = guild and key and whispered[key]
     if not list then return end
     whispered[key] = nil
     local now = GetServerTime()
@@ -175,7 +280,12 @@ local function hear(sender, caps, onGuild)
         capsDue = true
     end
     peer.at = GetServerTime()
-    if onGuild then peer.guild = guildID() end
+    if onGuild then
+        peer.guild = guildID()
+        gone[key] = nil
+        -- Someone who just joined: the roster may not name them yet.
+        if onRoster(key) == false then askRoster() end
+    end
     if type(caps) == "table" then
         local clean = {}
         for area, n in pairs(caps) do
@@ -187,7 +297,7 @@ end
 
 -- Checks shared by both formats, then the area's handler.
 local function dispatch(label, area, action, payload, sender, target, bytes, guild, theirs, caps, channel)
-    if guild ~= guildID() then
+    if not guild or guild ~= guildID() then
         logSync("drop", label, "from %s  ·  another guild", sender)
         return
     end
@@ -203,17 +313,6 @@ local function dispatch(label, area, action, payload, sender, target, bytes, gui
         return
     end
     spec.handle(action, payload, sender, { target = target, bytes = bytes, channel = channel })
-end
-
--- Whether `key` is on the guild roster. At login guildmates may whisper an answer before this
--- copy hears them on the guild channel.
-local function onRoster(key)
-    if not (GetNumGuildMembers and GetGuildRosterInfo) then return false end
-    for i = 1, GetNumGuildMembers() or 0 do
-        local full = GetGuildRosterInfo(i)
-        if type(full) == "string" and owner(full) == key then return true end
-    end
-    return false
 end
 
 -- Own messages come back on the guild channel, and a sender must be a named player.
@@ -238,18 +337,9 @@ end
 
 comm.RegisterComm(Comm, PREFIX, function(_, message, channel, sender)
     if not fromGuildmate(sender) then return end
-    if channel == "WHISPER" then
-        local key = owner(sender)
-        local peer = peers[key]
-        if not (peer and peer.guild and peer.guild == guildID()) then
-            if not (guildID() and onRoster(key)) then
-                logSync("drop", "Sync", "whisper from %s  ·  not heard in the guild", sender)
-                return
-            end
-            peer = peer or {}
-            peers[key] = peer
-            peer.guild = guildID()
-        end
+    if channel == "WHISPER" and not isMember(owner(sender)) then
+        logSync("drop", "Sync", "whisper from %s  ·  not in the guild", sender)
+        return
     end
     local raw = decode("Sync", message, channel, sender, MAX_BYTES, true)
     if not raw then return end
@@ -301,17 +391,43 @@ for kind, legacy in pairs(LEGACY) do
     comm.RegisterComm(Comm, legacy.prefix, legacyHandler(kind))
 end
 
--- "No player named '%s' is currently playing.": the whisper to that name bounced.
-local function bouncePattern()
-    local text = ERR_CHAT_PLAYER_NOT_FOUND_S
-    if type(text) ~= "string" then return nil end
-    local escaped = text:gsub("([%(%)%.%%%+%-%*%?%[%]%^%$])", "%%%1")
-    return "^" .. escaped:gsub("%%%%s", "(.+)") .. "$"
+-- `who` left the guild or was removed: nothing more goes to them.
+function Comm:Left(who)
+    local key = type(who) == "string" and owner(who)
+    if not (key and guildID()) then return end
+    gone[key], peers[key], whispered[key] = true, nil, nil
+    logSync("drop", "Sync", "%s left the guild  ·  nothing more is sent to them", key)
+    askRoster()
 end
+
+-- The player named in `text`, a message the client builds from `format` ("%s has left the
+-- guild."), or nil when it is another message. Localized formats may number their names ("%1$s").
+local function named(text, format)
+    if type(format) ~= "string" then return nil end
+    local order = {}
+    local pattern = format:gsub("([%(%)%.%%%+%-%*%?%[%]%^%$])", "%%%1")
+    pattern = pattern:gsub("%%%%(%d?)(%%?%$?)s", function(n)
+        order[#order + 1] = tonumber(n) or #order + 1
+        return "(.-)"
+    end)
+    local found = { text:match("^" .. pattern .. "$") }
+    for i, n in ipairs(order) do
+        if n == 1 then return found[i] end
+    end
+end
+Comm.GuardQueued, Comm.Named, Comm.Secret = guardQueued, named, secret
 local events = CreateFrame("Frame")
 events:RegisterEvent("CHAT_MSG_SYSTEM")
 events:SetScript("OnEvent", function(_, _, text)
-    local pattern = bouncePattern()
-    local name = pattern and type(text) == "string" and text:match(pattern)
-    if name then Comm:Bounced(name) end
+    if type(text) ~= "string" or secret(text) then return end
+    -- "No player named '%s' is currently playing.": the whisper to that name bounced.
+    local name = named(text, ERR_CHAT_PLAYER_NOT_FOUND_S)
+    if name then return Comm:Bounced(name) end
+    name = named(text, ERR_GUILD_LEAVE_S) or named(text, ERR_GUILD_REMOVE_SS)
+    if name then return Comm:Left(name) end
+    name = named(text, ERR_GUILD_JOIN_S)
+    if name then
+        gone[owner(name)] = nil
+        askRoster()
+    end
 end)

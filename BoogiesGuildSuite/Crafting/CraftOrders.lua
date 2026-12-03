@@ -1,7 +1,7 @@
 local _, addon = ...
 local craft = addon.Crafting
 ----------------------------------------------------------------------
--- EVIL Rises - Craft orders (issue #389)
+-- Boogie's Guild Suite - Craft orders (issue #389)
 --
 -- A member asks the guild's crafters to make an item. The order is open to every guildmate until
 -- one accepts, or sent to one crafter (who may decline it back to everyone). The author brings the
@@ -457,9 +457,45 @@ local function newId()
     return string.format("%X%03X%02X", now(), math.random(0, 0xFFF), counter % 256)
 end
 
+-- An item's name: the client's, else its recipe's until the client has loaded the item.
+function CraftOrders.ItemName(item)
+    local name = Compat.GetItemInfo(item)
+    if name then return name end
+    local id = CraftOrders:RecipeFor(item)
+    local recipe = id and craft.ProfDirectory.RecipeName(id)
+    return recipe and not recipe:find("^#") and recipe or ("item:" .. tostring(item))
+end
+
 local function itemText(item)
     local _, link = Compat.GetItemInfo(item)
-    return link or ("item:" .. tostring(item))
+    return link or ("|cffffffff[" .. CraftOrders.ItemName(item) .. "]|r")
+end
+
+-- A member's name in their class color.
+function CraftOrders.NameText(key)
+    local w = craft.ProfDirectory.Roster()[key]
+    local c = w and w.class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[w.class]
+    return "|c" .. (c and c.colorStr or "ffffffff") .. CraftOrders.NameOf(key) .. "|r"
+end
+
+-- Chat messages about an order: the words in the tone's color, names and items in their own, and a
+-- link that opens the order. Each piece is colored by itself, so a name's end never drops the tone.
+local TONES = { ask = "ffffd100", good = "ff5fe05f", warn = "ffff8040", info = "ff8fd3ff" }
+function CraftOrders:Say(tone, o, fmt, ...)
+    local hex, args, out, i = TONES[tone], { ... }, {}, 0
+    for words, slot in fmt:gmatch("([^%%]*)(%%?[sd]?)") do
+        if words ~= "" then out[#out + 1] = "|c" .. hex .. words .. "|r" end
+        if slot ~= "" then
+            i = i + 1
+            out[#out + 1] = slot == "%d" and ("|c" .. hex .. args[i] .. "|r") or tostring(args[i])
+        end
+    end
+    craft:Print(table.concat(out) .. " " .. Compat.OrderLink(o.id, "|cffe8f25a[View order]|r"))
+end
+
+local function banner(kind, o)
+    local show = CraftOrders.uiBanner
+    if show then craft:SafeCall(function() show(kind, o) end) end
 end
 
 -- Redraw the open page once on the next frame. A sync burst (a login's answers, a roster read)
@@ -573,33 +609,40 @@ end
 function CraftOrders:Notify(act, o, by)
     local me = self:MyKey()
     if by == me then return end
-    local who, what = CraftOrders.NameOf(by), itemText(o.item) .. (o.n > 1 and (" x" .. o.n) or "")
-    local msg
+    local who, what = CraftOrders.NameText(by), itemText(o.item) .. (o.n > 1 and (" x" .. o.n) or "")
+    local msg, tone
     if act == "new" then
         if o.to == me and o.prev then
-            msg = string.format(L["%s changed an order and asks you to craft %s. See the Orders tab."], who, what)
+            msg, tone = L["%s changed an order and asks you to craft %s."], "ask"
         elseif o.to == me then
-            msg = string.format(L["%s asks you to craft %s. See the Orders tab."], who, what)
+            msg, tone = L["%s asks you to craft %s."], "ask"
         elseif not o.to and self:CanCraft(o.item) then
-            msg = string.format(L["%s asks the guild's crafters for %s. See the Orders tab."], who, what)
+            msg, tone = L["%s asks the guild's crafters for %s."], "ask"
         end
     elseif o.who == me then
-        if act == "acc" and o.cr == by then msg = string.format(L["%s accepted your order for %s."], who, what)
-        elseif act == "dec" then msg = string.format(L["%s declined your order for %s: it is open to every crafter now."], who, what)
-        elseif act == "rel" then msg = string.format(L["%s gave your order for %s back: it is open again."], who, what)
-        elseif act == "done" then msg = string.format(L["%s finished your order for %s."], who, what)
-        elseif act == "mats" then msg = string.format(L["%s got your materials for %s."], who, what)
-        elseif act == "dlv" then msg = string.format(L["%s delivered %d of %d: %s."], who, o.got, o.n, itemText(o.item)) end
+        if act == "acc" and o.cr == by then msg, tone = L["%s accepted your order for %s."], "good"
+        elseif act == "dec" then msg, tone = L["%s declined your order for %s: it is open to every crafter now."], "warn"
+        elseif act == "rel" then msg, tone = L["%s gave your order for %s back: it is open again."], "warn"
+        elseif act == "done" then msg, tone = L["%s finished your order for %s."], "good"
+        elseif act == "mats" then msg, tone = L["%s got your materials for %s."], "info"
+        elseif act == "dlv" then
+            self:Say("info", o, L["%s delivered %d of %d: %s."], who, o.got, o.n, itemText(o.item))
+        end
     elseif o.cr == me then
-        if act == "mats" then msg = string.format(L["%s's materials for %s arrived."], who, what)
+        if act == "mats" then msg, tone = L["%s's materials for %s arrived."], "info"
         elseif act == "can" and o.next then
-            msg = string.format(L["%s is changing the order for %s: it is no longer yours."], who, what)
-        elseif act == "can" then msg = string.format(L["%s withdrew the order for %s."], who, what)
-        elseif act == "done" then msg = string.format(L["%s got the %s you crafted."], who, what) end
+            msg, tone = L["%s is changing the order for %s: it is no longer yours."], "warn"
+        elseif act == "can" then msg, tone = L["%s withdrew the order for %s."], "warn"
+        elseif act == "done" then msg, tone = L["%s got the %s you crafted."], "good" end
     end
     if msg then
-        craft:Print(msg)
+        self:Say(tone, o, msg, who, what)
         if act == "new" then sound() end
+    end
+    if act == "new" and o.to == me then banner("request", o) end
+    if act == "done" and o.who == me then
+        sound()
+        banner("done", o)
     end
 end
 
@@ -625,8 +668,8 @@ function CraftOrders:OnEnvelope(env, sender)
         if o then
             if env.act == "done" then self.heardDone[o.id] = { by = by, at = now() } end
             if env.act == "acc" and before == self:MyKey() and o.cr ~= before then
-                craft:Print(string.format(L["%s accepted the order for %s at the same moment, and keeps it."],
-                    CraftOrders.NameOf(by), itemText(o.item)))
+                self:Say("warn", o, L["%s accepted the order for %s at the same moment, and keeps it."],
+                    CraftOrders.NameText(by), itemText(o.item))
             end
             self:Notify(env.act, o, by)
             self:Refresh()
@@ -667,6 +710,8 @@ function CraftOrders:Merge(list, by)
                     and openCount(o.who) < self.OPEN_PER then
                     orders[o.id] = o
                     changed = true
+                    -- Asked of me while I was away: say so, once.
+                    if o.to == me and o.st == "open" then self:Notify("new", o, by) end
                 end
             elseif mine.who == o.who and mine.who ~= me and mine.cr ~= me and o.to == mine.to
                 and (o.at or 0) > (mine.at or 0) then
@@ -827,8 +872,8 @@ function CraftOrders:Replay(mine, o, by)
         log("Orders", "Repaired acc from %s on order %s: %s accepted at the same moment as %s, and keeps it",
             by, o.id, o.cr, before)
         if before == self:MyKey() then
-            craft:Print(string.format(L["%s accepted the order for %s at the same moment, and keeps it."],
-                CraftOrders.NameOf(o.cr), itemText(mine.item)))
+            self:Say("warn", mine, L["%s accepted the order for %s at the same moment, and keeps it."],
+                CraftOrders.NameText(o.cr), itemText(mine.item))
         end
         return true
     end
@@ -968,18 +1013,18 @@ function CraftOrders:Delivered(partner, items, pick)
         if take > 0 then
             moved = true
             left[o.item] = left[o.item] - take
-            local got, who = (o.got or 0) + take, CraftOrders.NameOf(o.who)
+            local got, who = (o.got or 0) + take, CraftOrders.NameText(o.who)
             if got >= o.n then
                 if self:Act(o.id, "done") then
-                    craft:Print(string.format(L["Order completed: you delivered %s to %s."],
-                        itemText(o.item) .. (o.n > 1 and (" x" .. o.n) or ""), who))
+                    self:Say("good", o, L["Order completed: you delivered %s to %s."],
+                        itemText(o.item) .. (o.n > 1 and (" x" .. o.n) or ""), who)
                 end
             else
                 local data = { id = o.id, n = got, at = now() }
                 if self:Apply("dlv", data, self:MyKey()) then
                     log("Orders", "Delivered %d of %d on order %s", got, o.n, o.id)
                     publish("dlv", data, { newOnly = true })
-                    craft:Print(string.format(L["Delivered %d of %d to %s: %s."], got, o.n, who, itemText(o.item)))
+                    self:Say("info", o, L["Delivered %d of %d to %s: %s."], got, o.n, who, itemText(o.item))
                 end
             end
         end
@@ -998,7 +1043,12 @@ function CraftOrders:Received(partner, items, pick)
             first = first or o
             if left[o.item] >= o.n then
                 left[o.item] = left[o.item] - o.n
-                self:Act(o.id, "done")
+                if self:Act(o.id, "done") then
+                    self:Say("good", o, L["Order completed: you got %s from %s."],
+                        itemText(o.item) .. (o.n > 1 and (" x" .. o.n) or ""), CraftOrders.NameText(o.cr))
+                    sound()
+                    banner("done", o)
+                end
             end
         end
     end
@@ -1051,7 +1101,7 @@ function CraftOrders:SnapshotTrade()
     local t = self.trade
     -- The slots empty as the window closes: what they held until then is what changed hands.
     if not t or t.closed then return end
-    t.mine, t.theirs = Compat.TradeItems(), Compat.TradeTargetItems()
+    t.mine, t.theirs, t.money = Compat.TradeItems(), Compat.TradeTargetItems(), Compat.TradeMoney()
 end
 
 function CraftOrders:OnTradeClosed()
@@ -1059,10 +1109,20 @@ function CraftOrders:OnTradeClosed()
     if self.uiTrade then craft:SafeCall(self.uiTrade, false) end
 end
 
--- A trade went through: what it means for the order with that partner.
-function CraftOrders:OnTradeDone(partner, mine, theirs, tipPut, pick)
-    local list = self:OrdersWith(partner)
-    if #list == 0 then return end
+-- A trade went through: what it means for the order with that partner. `money`: the copper I put
+-- in, which pays the tip whether the bar's button put it there (`tipPut`) or I did.
+function CraftOrders:OnTradeDone(partner, mine, theirs, tipPut, pick, money)
+    local list, tips, me = self:OrdersWith(partner), {}, self:MyKey()
+    -- My orders this trade may pay the tip of: the running ones, and one whose completion the
+    -- partner told this client before the trade did.
+    for _, x in ipairs(list) do
+        if x.role == "author" then tips[#tips + 1] = x.o end
+    end
+    for id, h in pairs(self.heardDone) do
+        local o = self:Get(id)
+        if o and h.by == partner and o.who == me and now() - h.at <= self.HEARD then tips[#tips + 1] = o end
+    end
+    if #list == 0 and #tips == 0 then return end
     -- Crafted items first. A trade without any may have been the materials of one order: the one
     -- picked on the bar when they fit it, else the oldest they fit.
     local delivered = self:Delivered(partner, mine, pick)
@@ -1080,9 +1140,10 @@ function CraftOrders:OnTradeDone(partner, mine, theirs, tipPut, pick)
         end
     end
     -- The tip went with this trade: it belongs to the picked order, or the only one.
-    local tipFor = pick or (#list == 1 and list[1].o.id) or (received and received.id) or (chosen and chosen.id)
-    for _, x in ipairs(list) do
-        if x.role == "author" and tipPut and x.o.id == tipFor then x.o.paid = true end
+    local tipFor = pick or (#tips == 1 and tips[1].id) or (received and received.id) or (chosen and chosen.id)
+    for _, o in ipairs(tips) do
+        local tip = o.tip or 0
+        if o.id == tipFor and (tipPut or (tip > 0 and (money or 0) >= tip)) then o.paid = true end
     end
     log("Orders", "Trade with %s finished: %s", partner, (delivered or received) and "items delivered"
         or chosen and ("materials for order " .. chosen.id) or "no order moved")
@@ -1201,7 +1262,7 @@ function CraftOrders:Initialize()
     local f = CreateFrame("Frame")
     self.frame = f
     for _, ev in ipairs({ "TRADE_SHOW", "TRADE_CLOSED", "TRADE_PLAYER_ITEM_CHANGED", "TRADE_TARGET_ITEM_CHANGED",
-                          "TRADE_ACCEPT_UPDATE", "UI_INFO_MESSAGE", "MAIL_SHOW", "MAIL_CLOSED",
+                          "TRADE_ACCEPT_UPDATE", "TRADE_MONEY_CHANGED", "PLAYER_TRADE_MONEY", "UI_INFO_MESSAGE", "MAIL_SHOW", "MAIL_CLOSED",
                           "MAIL_SEND_INFO_UPDATE", "MAIL_SEND_SUCCESS", "MAIL_FAILED" }) do
         Compat.RegisterEvent(f, ev, true)
     end
@@ -1210,14 +1271,15 @@ function CraftOrders:Initialize()
             CraftOrders:OnTradeShow()
         elseif event == "TRADE_CLOSED" then
             CraftOrders:OnTradeClosed()
-        elseif event == "TRADE_PLAYER_ITEM_CHANGED" or event == "TRADE_TARGET_ITEM_CHANGED" or event == "TRADE_ACCEPT_UPDATE" then
+        elseif event == "TRADE_PLAYER_ITEM_CHANGED" or event == "TRADE_TARGET_ITEM_CHANGED" or event == "TRADE_ACCEPT_UPDATE"
+            or event == "TRADE_MONEY_CHANGED" or event == "PLAYER_TRADE_MONEY" then
             CraftOrders:SnapshotTrade()
         elseif event == "UI_INFO_MESSAGE" then
             if Compat.IsTradeComplete(a, b) then
                 local t = CraftOrders.trade
                 CraftOrders.trade = nil
                 if t and t.partner then
-                    craft:SafeCall(function() CraftOrders:OnTradeDone(t.partner, t.mine, t.theirs, t.tipPut, t.pick) end)
+                    craft:SafeCall(function() CraftOrders:OnTradeDone(t.partner, t.mine, t.theirs, t.tipPut, t.pick, t.money) end)
                 end
             end
         elseif event == "MAIL_SHOW" then

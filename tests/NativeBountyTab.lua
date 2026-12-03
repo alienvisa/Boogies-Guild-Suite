@@ -43,11 +43,15 @@ end
 b.Crafting={BindGuild=noop,Build=function(p)
     p.List=noop
     p.ShowRecipe=function(_,id) b.recipe=id; return true end
+    p.ShowOrder=function(_,id) b.order=id; return id~="gone" end
     b.crafts=p
-end,Compat={RecipeFromLink=function(l) return tonumber(l:match("^spell:(%d+)")) end},
+end,Print=function(_,msg) b.printed=msg end,PreviewBanners=function() b.previewed=true end,
+Compat={RecipeFromLink=function(l) return tonumber(l:match("^spell:(%d+)")) end,
+    OrderFromLink=function(l) return l:match("^addon:BoogiesGuildSuite:order:(.+)$") end},
 ProfCatalog={recipes={[2329]={}}}}
 SetItemRef=noop
-InCombatLockdown=function() return false end
+local combat=false
+InCombatLockdown=function() return combat end
 IsInGuild=function() return true end
 local modifier=false
 IsModifierKeyDown=function() return modifier end
@@ -55,7 +59,7 @@ C_Club={GetGuildClubId=function() return 5 end}
 SlashCmdList={}
 COMMUNITIES_FRAME_DISPLAY_MODES={GUILD_INFO="info",MINIMIZED="min"}
 RightSideTabMixin={OnClick=noop}
-assert(loadfile("EVILRises/GuildWindow.lua"))("EVILRises",b)
+assert(loadfile("BoogiesGuildSuite/GuildWindow.lua"))("BoogiesGuildSuite",b)
 local h=frame()
 CommunitiesFrame=h
 for _,key in ipairs({"GuildDetailsFrame","GuildLogButton","CommunitiesControlFrame","CommunitiesList","ChatTab","RosterTab","GuildBenefitsTab","GuildInfoTab","GuildPreferredPlaySettingsTab"}) do h[key]=frame(h) end
@@ -115,4 +119,23 @@ SetItemRef("spell:2329:0","[Elixir]","RightButton")
 SetItemRef("item:2329:0","[Elixir]","LeftButton")
 SetItemRef("spell:999:0","[Other]","LeftButton")
 assert(b.recipe==nil)
-print("Passed chat recipe links, native side-tab placement, guild-only visibility, selection and return navigation.")
+-- An order link, or a click on its banner, opens that order, but not in combat.
+tab:OnClick()
+SetItemRef("addon:BoogiesGuildSuite:order:6B10C0A8B5A01","[View order]","LeftButton")
+assert(b.order=="6B10C0A8B5A01" and b.crafts:IsShown() and craftTab.checked and b.recipe==nil and not b.printed)
+b.order=nil
+SetItemRef("addon:OtherAddon:order:1","[x]","LeftButton")
+SetItemRef("addon:BoogiesGuildSuite:order:1","[x]","RightButton")
+assert(b.order==nil)
+b.ShowOrder("gone")
+assert(b.order=="gone" and b.printed:find("no longer"))
+combat,b.order=true,nil
+b.ShowOrder("later")
+assert(b.order==nil and b.printed:find("combat"))
+combat=false
+SlashCmdList.BOOGIESGUILDSUITE("banner")
+assert(b.previewed)
+b.Options={Open=function() b.optionsOpened=true end}
+SlashCmdList.BOOGIESGUILDSUITE("options")
+assert(b.optionsOpened)
+print("Passed chat recipe and order links, native side-tab placement, guild-only visibility, selection and return navigation.")

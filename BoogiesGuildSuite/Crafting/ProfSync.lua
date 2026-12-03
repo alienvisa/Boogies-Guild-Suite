@@ -1,7 +1,7 @@
 local _, addon = ...
 local craft = addon.Crafting
 ----------------------------------------------------------------------
--- EVIL Rises - Profession sync (WoW: Forever, issue #31)
+-- Boogie's Guild Suite - Profession sync (WoW: Forever, issue #31)
 --
 -- The "prof" SyncService domain. A member announces a summary: rank, max, specialization
 -- and a hash of the recipe list, per profession. A guildmate whose stored hash differs asks
@@ -119,7 +119,9 @@ function ProfSync:OnSummary(key, sender, p)
     end
     if #ask == 0 then return end
     log("Professions", "%s's recipes changed on %d lines: asking for them", key, #ask)
+    local guild = craft.guild
     Compat.After(math.random(2, 6), function()
+        if craft.guild ~= guild then return end
         -- A guild-wide answer to someone else may have brought the list meanwhile.
         local still, current = {}, craft.Professions:Get(key)
         for _, line in ipairs(ask) do

@@ -9,9 +9,9 @@
 strmatch = string.match
 local function noop() end
 CreateFrame = function() return {SetScript=noop, RegisterEvent=noop} end
-dofile("EVILRises/Libs/LibStub.lua")
-dofile("EVILRises/Libs/LibSerialize.lua")
-dofile("EVILRises/Libs/LibDeflate.lua")
+dofile("BoogiesGuildSuite/Libs/LibStub.lua")
+dofile("BoogiesGuildSuite/Libs/LibSerialize.lua")
+dofile("BoogiesGuildSuite/Libs/LibDeflate.lua")
 local STORM, CALM, LOSS, SEEDS = 240, 900, 0.2, 12
 local CURRENT = {"Debug","Version","Comm","Repair","Bounty","Sync","Crafting/Client","Crafting/ProfCatalogForever",
     "Crafting/Professions","Crafting/ProfDirectory","Crafting/ProfSync","Crafting/CraftOrders","Crafting/Sync",
@@ -82,8 +82,8 @@ local function simulate(seed)
             local file=f
             if legacy and OLD[f]~=nil then file=OLD[f] end
             if file then
-                local chunk=assert(loadfile("EVILRises/"..file..".lua"))
-                setfenv(chunk,env)("EVILRises",c)
+                local chunk=assert(loadfile("BoogiesGuildSuite/"..file..".lua"))
+                setfenv(chunk,env)("BoogiesGuildSuite",c)
             end
         end
         c.Crafting.BindGuild()
