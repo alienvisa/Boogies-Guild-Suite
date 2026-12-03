@@ -9,6 +9,8 @@ local log = addon.Log or function() end
 -- when an order of mine is completed ("done", with a reminder of the promised tip). It stays HOLD
 -- seconds and fades; the pointer over it holds it. Left-click opens the order, right-click
 -- dismisses it. One at a time; none in combat, when the guild window cannot open: they wait.
+-- The options page moves it: a stand-in is dragged to its place, kept in the "banner" setting as
+-- the offset of its center from the screen's.
 --
 -- Colors and textures are the guild's approved theme (0.2.11): brass rim, bronze layer, charcoal
 -- rock, gold title on the dark strip.
@@ -25,7 +27,8 @@ local THEME = {
 }
 local GOLD, GRAY, GREEN = "ffffd100", "ff9d9d9d", "ff5fe05f"
 
-local frame, current, age, paused
+local frame, current, age, paused, moving, dragging
+local HINT = "Left-click to open the order  ·  Right-click to dismiss"
 local queue = {}
 local function color(hex, s) return "|c" .. hex .. s .. "|r" end
 local function fill(parent, layer, level, inset, c)
@@ -48,6 +51,7 @@ end
 local function paint()
     local o = current.o
     local done = current.kind == "done"
+    frame.hint:SetText(HINT)
     frame.title:SetText(done and "Crafting Order Completed" or "Crafting Request")
     local name, _, quality, _, _, _, _, _, _, icon = Compat.GetItemInfo(o.item)
     local c = quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
@@ -104,10 +108,38 @@ local function update(_, elapsed)
     end
 end
 
+local function changed()
+    if craft.bannerChanged then craft.bannerChanged() end
+end
+-- Where it was put, else the top of the screen.
+local function position()
+    local pos = addon.Options and addon.Options.Get("banner")
+    local x, y
+    if type(pos) == "table" then x, y = craft.Finite(pos.x), craft.Finite(pos.y) end
+    frame:ClearAllPoints()
+    if x and y then
+        frame:SetPoint("CENTER", UIParent, "CENTER", x, y)
+    else
+        frame:SetPoint("TOP", UIParent, "TOP", 0, -110)
+    end
+end
+local function drop()
+    if not dragging then return end
+    dragging = false
+    frame:StopMovingOrSizing()
+    local x, y = frame:GetCenter()
+    local midX, midY = UIParent:GetCenter()
+    if x and midX and not Compat.IsSecret(x, y, midX, midY) and addon.Options then
+        addon.Options.Set("banner", { x = math.floor(x - midX + 0.5), y = math.floor(y - midY + 0.5) })
+    end
+    position()
+    changed()
+end
+
 local function build()
-    frame = CreateFrame("Button", "EVILRisesOrderBanner", UIParent)
+    frame = CreateFrame("Button", nil, UIParent)
     frame:SetSize(WIDTH, HEIGHT)
-    frame:SetPoint("TOP", UIParent, "TOP", 0, -110)
+    position()
     frame:SetFrameStrata("DIALOG")
     frame:SetClampedToScreen(true)
     frame:Hide()
@@ -153,16 +185,26 @@ local function build()
     frame.item = label("GameFontHighlightLarge", 70, -33)
     frame.who = label("GameFontHighlight", 70, -51)
     frame.note = label("GameFontNormal", 70, -66)
-    local hint = label("GameFontDisableSmall", 14, -86)
-    hint:SetJustifyH("CENTER")
-    hint:SetText("Left-click to open the order  ·  Right-click to dismiss")
+    frame.hint = label("GameFontDisableSmall", 14, -86)
+    frame.hint:SetJustifyH("CENTER")
     local glow = frame:CreateTexture(nil, "HIGHLIGHT")
     glow:SetPoint("TOPLEFT", 3, -3)
     glow:SetPoint("BOTTOMRIGHT", -3, 3)
     glow:SetColorTexture(1, 0.83, 0.49, 0.10)
 
     frame:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    frame:SetMovable(true)
+    frame:SetScript("OnDragStart", function()
+        if not moving then return end
+        dragging = true
+        frame:StartMoving()
+    end)
+    frame:SetScript("OnDragStop", drop)
     frame:SetScript("OnClick", function(_, mouse)
+        if moving then
+            if mouse == "RightButton" then craft.MoveBanner(false) end
+            return
+        end
         local entry = current
         if not entry then return end
         finish()
@@ -182,7 +224,7 @@ end
 -- Shows the next banner waiting, unless one shows or I am in combat.
 pump = function()
     if not frame then build() end
-    if current or (InCombatLockdown and InCombatLockdown()) then return end
+    if current or moving or (InCombatLockdown and InCombatLockdown()) then return end
     local at = GetTime()
     for i, entry in ipairs(queue) do
         if entry.ready <= at then
@@ -214,6 +256,50 @@ end
 O.uiBanner = function(kind, o)
     if current and current.id == o.id and current.kind == kind then return end
     add({ kind = kind, id = o.id, o = o })
+end
+
+-- Moving it: a stand-in shows until the player is done; banners wait meanwhile.
+function craft.BannerMoving() return moving == true end
+function craft.MoveBanner(on)
+    on = on and true or false
+    if on == craft.BannerMoving() then return end
+    if not frame then build() end
+    moving = on
+    if on then
+        if current then
+            table.insert(queue, 1, current)
+            current = nil
+        end
+        frame.title:SetText("Crafting Banner")
+        frame.icon:SetTexture(132763)
+        frame.item:SetText("Drag me into place")
+        frame.who:SetText("Crafting banners will appear here.")
+        frame.note:SetText("")
+        frame.hint:SetText("Drag to move  ·  Right-click when done")
+        frame:SetFrameStrata("FULLSCREEN_DIALOG")   -- over the options window
+        frame:RegisterForDrag("LeftButton")
+        frame:SetAlpha(1)
+        frame:Show()
+    else
+        drop()
+        frame:RegisterForDrag()
+        frame:SetFrameStrata("DIALOG")
+        frame:Hide()
+        C_Timer.After(GAP, function() pump() end)
+    end
+    log("Orders", on and "Moving the banner" or "Banner moved")
+    changed()
+end
+function craft.ResetBanner()
+    if addon.Options then addon.Options.Set("banner", nil) end
+    if frame then
+        if dragging then
+            dragging = false
+            frame:StopMovingOrSizing()
+        end
+        position()
+    end
+    changed()
 end
 
 -- Both banners as they look (/evil banner), from the newest order this client knows.

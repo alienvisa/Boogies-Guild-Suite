@@ -13,6 +13,13 @@ end
 function methods:SetScript(k, fn) self.scripts[k] = fn end
 function methods:RegisterEvent(e) self.events[e] = true end
 function methods:RegisterForClicks(...) self.clicks = table.concat({ ... }, " ") end
+function methods:ClearAllPoints() self.points = 0 end
+function methods:SetPoint(...) self.point, self.points = { ... }, (self.points or 0) + 1 end
+function methods:SetFrameStrata(s) self.strata = s end
+function methods:RegisterForDrag(b) self.drag = b end
+function methods:StartMoving() self.moving = true end
+function methods:StopMovingOrSizing() self.moving = false end
+function methods:GetCenter() return unpack(self.center or { 500, 400 }) end
 function methods:Show() self.shown = true end
 function methods:Hide()
     self.shown = false
@@ -24,6 +31,8 @@ function methods:GetFrameLevel() return 1 end
 function methods:CreateTexture() return widget("Texture") end
 function methods:CreateFontString() return widget("FontString") end
 CreateFrame = function(kind) return widget(kind) end
+UIParent = widget("Frame")
+UIParent.center = { 960, 540 }
 GetTime = function() return now end
 InCombatLockdown = function() return combat end
 C_Timer = { After = function(d, fn) timers[#timers + 1] = { at = now + d, fn = fn } end }
@@ -34,7 +43,7 @@ local O = {
     Rows = function() return {} end,
 }
 local addon = {
-    Crafting = { CraftOrders = O, Compat = { Coins = function(c) return c .. "c" end, GetItemInfo = function(id) return known[id] end } },
+    Crafting = { CraftOrders = O, Finite = function(v) return tonumber(v) end, Compat = { IsSecret = function() return false end, Coins = function(c) return c .. "c" end, GetItemInfo = function(id) return known[id] end } },
     ShowOrder = function(id) opened[#opened + 1] = id end,
 }
 assert(loadfile("EVILRises/Crafting/Banner.lua"))("EVILRises", addon)
@@ -204,4 +213,64 @@ click("RightButton")
 pass(1)
 assert(shown() and f.title.text:find("Completed"))
 click("RightButton")
-print("Order banner: request and completion text, timing, hover, clicks, queueing, combat and preview passed.")
+pass(1)
+
+-- Moving it: a stand-in shows, banners wait, and its place is kept once dropped.
+local setting, changes = nil, 0
+addon.Options = { Get = function(key) return key == "banner" and setting or nil end, Set = function(key, v) assert(key == "banner"); setting = v end }
+addon.Crafting.bannerChanged = function() changes = changes + 1 end
+local craft = addon.Crafting
+local function at(point, x, y) return f.points == 1 and f.point[1] == point and f.point[2] == UIParent and f.point[4] == x and f.point[5] == y end
+assert(at("TOP", 0, -110) and not craft.BannerMoving())
+f.scripts.OnDragStart(f)
+assert(not f.moving, "only while it is being moved")
+request("v1")
+pass(1.5)
+assert(shown() and f.item.text:find("Winter Boots"))
+craft.MoveBanner(true)                           -- with a banner up: it waits for its turn again
+assert(craft.BannerMoving() and shown() and f.title.text == "Crafting Banner" and f.alpha == 1 and changes == 1)
+assert(f.strata == "FULLSCREEN_DIALOG" and f.drag == "LeftButton" and f.hint.text:find("Drag"))
+request("v2")
+pass(10)
+assert(shown() and f.title.text == "Crafting Banner")
+local before_click = #opened
+click("LeftButton")
+assert(craft.BannerMoving() and #opened == before_click, "a click does not open anything")
+f.scripts.OnDragStart(f)
+assert(f.moving)
+f.center = { 1200.4, 699.6 }
+f.scripts.OnDragStop(f)
+assert(not f.moving and setting.x == 240 and setting.y == 160 and at("CENTER", 240, 160))
+click("RightButton")
+assert(not craft.BannerMoving() and not shown() and f.strata == "DIALOG" and f.drag == nil)
+pass(1)
+assert(shown() and f.title.text == "Crafting Request" and f.hint.text:find("Left%-click") and at("CENTER", 240, 160))
+click("LeftButton")
+assert(opened[#opened] == "v1")
+pass(1)
+click("LeftButton")
+assert(opened[#opened] == "v2")
+-- Finishing mid-drag keeps where it was let go; resetting puts it back, also mid-drag.
+craft.MoveBanner(true)
+f.scripts.OnDragStart(f)
+f.center = { 960, 100 }
+craft.MoveBanner(false)
+assert(not f.moving and setting.x == 0 and setting.y == -440)
+local before = changes
+craft.MoveBanner(false)
+assert(changes == before)
+craft.MoveBanner(true)
+f.scripts.OnDragStart(f)
+craft.ResetBanner()
+f.scripts.OnDragStop(f)
+assert(setting == nil and not f.moving and at("TOP", 0, -110) and craft.BannerMoving())
+craft.MoveBanner(false)
+-- A place that is not one is ignored.
+setting = { x = "left" }
+craft.MoveBanner(true)
+f.scripts.OnDragStart(f)
+addon.Crafting.Compat.IsSecret = function() return true end
+f.scripts.OnDragStop(f)
+assert(at("TOP", 0, -110) and setting.x == "left")
+craft.MoveBanner(false)
+print("Order banner: request and completion text, timing, hover, clicks, queueing, combat, preview and moving it passed.")

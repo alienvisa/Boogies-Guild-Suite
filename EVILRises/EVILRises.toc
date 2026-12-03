@@ -33,3 +33,4 @@ Crafting\Banner.lua
 GuildWindow.lua
 MemberGear.lua
 MemberFlyout.lua
+Options.lua

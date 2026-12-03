@@ -192,6 +192,8 @@ SlashCmdList.EVILRISES = function(command)
         board.DebugLog.Toggle()
     elseif word == "banner" then
         board.Crafting.PreviewBanners()
+    elseif word == "options" then
+        board.Options.Open()
     else
         showBoard()
     end

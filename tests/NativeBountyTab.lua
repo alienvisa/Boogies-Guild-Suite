@@ -135,4 +135,7 @@ assert(b.order==nil and b.printed:find("combat"))
 combat=false
 SlashCmdList.EVILRISES("banner")
 assert(b.previewed)
+b.Options={Open=function() b.optionsOpened=true end}
+SlashCmdList.EVILRISES("options")
+assert(b.optionsOpened)
 print("Passed chat recipe and order links, native side-tab placement, guild-only visibility, selection and return navigation.")

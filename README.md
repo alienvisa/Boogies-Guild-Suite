@@ -12,7 +12,7 @@ Select the crate beneath the Bounty Board. Search **Recipes** by name or profess
 
 Under **Orders**, switch between your requests, orders assigned to you, and open requests you can craft. Accept or decline a request, record materials, and mark delivery complete. Guildmates running version 0.5.4 share profession and order updates automatically.
 
-A banner at the top of the screen tells you when a guildmate asks you to craft something, and when an order of yours is completed, with a reminder of the tip you promised. Left-click it to open the order or right-click to dismiss it. Chat messages about orders carry a **[View order]** link. Type `/evil banner` to preview the banners.
+A banner at the top of the screen tells you when a guildmate asks you to craft something, and when an order of yours is completed, with a reminder of the tip you promised. Left-click it to open the order or right-click to dismiss it. Chat messages about orders carry a **[View order]** link. Type `/evil banner` to preview the banners. To move them, open **Options > AddOns > EVIL Rises** (or type `/evil options`) and choose **Move banner**.
 
 ## Member profiles
 
