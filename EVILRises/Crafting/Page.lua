@@ -16,7 +16,7 @@ local STATES = {
     accepted = { "Accepted", GOLD },
     mats = { "Materials sent", "ffff9933" },
     done = { "Completed", GREEN },
-    cancelled = { "Cancelled", GRAY },
+    cancelled = { "Withdrawn", GRAY },
     expired = { "Expired", GRAY },
 }
 local function color(hex, s) return "|c" .. hex .. tostring(s) .. "|r" end
@@ -197,7 +197,10 @@ function craft.Build(page)
     local TABS = { "Recipes", "Crafters", "Orders" }
     local mode, line, coverage, queue = 1, 0, "all", "mine"
     local selectedRecipe, selectedOrder, recipient, material, forCrafter
-    local render, showRecipe, showOrder, list
+    -- My order in the form to be changed, the crafter it asked when that began, and the id of the
+    -- one about to be withdrawn.
+    local editing, editFrom, confirming
+    local render, showRecipe, showOrder, showEdit, list
 
     -- Tabs: the native top tabs, chained on one baseline above the inset.
     local tabs = {}
@@ -245,7 +248,8 @@ function craft.Build(page)
         function(v) line = v; render(true) end)
     profMenu:SetPoint("LEFT", search, "RIGHT", 10, 0)
     local filters = { { "all", "All recipes" }, { "guild", "Known by the guild" }, { "gaps", "Nobody knows yet" } }
-    local views = { { "mine", "My requests" }, { "forme", "For me to craft" }, { "open", "Open to me" } }
+    local views = { { "mine", "My requests" }, { "forme", "For me to craft" }, { "open", "Open to me" },
+        { "guild", "All guild orders" } }
     local filter = menu(browse, 150, function() return mode == 3 and views or filters end,
         function() return mode == 3 and queue or coverage end,
         function(v) if mode == 3 then queue = v else coverage = v end; render(true) end)
@@ -284,7 +288,7 @@ function craft.Build(page)
     end
 
     list = function()
-        selectedRecipe, selectedOrder, forCrafter = nil, nil, nil
+        selectedRecipe, selectedOrder, forCrafter, editing, confirming = nil, nil, nil, nil, nil
         detail:Hide()
         browse:Show()
         render(true)
@@ -384,8 +388,11 @@ function craft.Build(page)
                         or color(GRAY, "any crafter")
                 else
                     other = color(GRAY, "from ") .. memberName(o.who, roster)
+                    if queue == "guild" and o.cr then other = other .. color(GRAY, " to ") .. memberName(o.cr, roster) end
                 end
-                return itemIcon(o.item), qualityName(o.item) .. color(GRAY, "  ×" .. o.n), stateText(o) .. color(GRAY, "  ·  ") .. other
+                local part = o.got and O.IsActive(o) and color(GOLD, "  " .. o.got .. "/" .. o.n) or ""
+                return itemIcon(o.item), qualityName(o.item) .. color(GRAY, "  x" .. o.n),
+                    stateText(o) .. part .. color(GRAY, "  ·  ") .. other
             end
             click = function(o) showOrder(o) end
             tooltip = function(o)
@@ -394,6 +401,7 @@ function craft.Build(page)
             end
             emptyText = queue == "mine" and "You have no requests. Open a recipe to place an order."
                 or queue == "forme" and "Nothing is waiting for you to craft."
+                or queue == "guild" and "The guild has no running orders."
                 or "No open orders for recipes you know."
         end
         count:SetText(#values == 0 and "" or (#values == 1 and "1 result" or (#values .. " results")))
@@ -405,6 +413,7 @@ function craft.Build(page)
     -- Detail: a header, a scrolling description, and a form or actions along the bottom.
     -------------------------------------------------------------------
     local back = button(detail, "Back", 70, function()
+        if editing then showOrder(editing) return end
         if forCrafter then
             -- Back to the crafter's recipes this one was opened from.
             selectedRecipe, selectedOrder = nil, nil
@@ -425,6 +434,10 @@ function craft.Build(page)
     local subline = text(detail, "", "GameFontHighlightSmall")
     subline:SetPoint("TOPLEFT", heading, "BOTTOMLEFT", 0, -4)
     subline:SetPoint("RIGHT", -12, 0)
+    -- An order's state, across from Back.
+    local badge = text(detail, "", "GameFontNormal")
+    badge:SetPoint("TOPRIGHT", -14, -13)
+    badge:SetJustifyH("RIGHT")
     local hover = CreateFrame("Frame", nil, detail)
     hover:SetAllPoints(icon)
     hover:SetScript("OnEnter", function(self)
@@ -458,6 +471,7 @@ function craft.Build(page)
         body:SetVerticalScroll(0)
     end
     local function section(name) return color(GOLD, name) end
+    local view = CreateFrame("Frame", nil, detail)   -- one order, in place of the description
 
     -- The order form for a recipe that makes an item.
     local form = CreateFrame("Frame", nil, detail)
@@ -481,7 +495,18 @@ function craft.Build(page)
     local who = menu(form, 180, function()
         local options = { { false, "Any guild crafter" } }
         local roster = D.Roster()
-        for _, key in ipairs(selectedRecipe and selectedRecipe.crafters or {}) do
+        local keys = selectedRecipe and selectedRecipe.crafters or {}
+        if editing then
+            -- Whoever it asks now stays a choice, recipe or not.
+            local asked = editing.cr or editing.to
+            keys = {}
+            for _, c in ipairs(O:CraftersOf(editing.item)) do
+                keys[#keys + 1] = c.playerKey
+                if c.playerKey == asked then asked = nil end
+            end
+            if asked then keys[#keys + 1] = asked end
+        end
+        for _, key in ipairs(keys) do
             if key ~= O:MyKey() then
                 local w = roster[key]
                 options[#options + 1] = { key, (w and w.name or key) .. (w and not w.online and " (offline)" or "") }
@@ -510,19 +535,36 @@ function craft.Build(page)
         if nativeMoney and MoneyInputFrame_GetCopper then return MoneyInputFrame_GetCopper(tipFrame) or 0 end
         return tipBox and tipBox:GetNumber() or 0
     end
-    local function resetTip()
-        if nativeMoney and MoneyInputFrame_ResetMoney then MoneyInputFrame_ResetMoney(tipFrame)
-        elseif tipBox then tipBox:SetText("") end
+    local function resetTip(copper)
+        copper = copper or 0
+        if nativeMoney then
+            if copper > 0 and MoneyInputFrame_SetCopper then MoneyInputFrame_SetCopper(tipFrame, copper)
+            elseif MoneyInputFrame_ResetMoney then MoneyInputFrame_ResetMoney(tipFrame) end
+        elseif tipBox then
+            tipBox:SetText(copper > 0 and tostring(copper) or "")
+        end
     end
     caption("Note", 200, -44)
     local note = input(form, 220, 80)
     note:SetPoint("TOPLEFT", 206, -58)
     local place
     local status = text(form, "", "GameFontHighlightSmall")
+    local function saveChanges(n)
+        local o, tip = editing, tipCopper()
+        local said = (note:GetText() or ""):match("^%s*(.-)%s*$")
+        if n == o.n and tip == (o.tip or 0) and said == (o.note or "") and material == o.mode
+            and (recipient or nil) == (o.cr or o.to) then
+            showOrder(o)   -- nothing changed: nobody is asked again
+            return
+        end
+        local placed, err = O:Modify(o.id, { n = n, tip = tip, note = said, to = recipient or nil, mode = material })
+        if placed then showOrder(placed) else status:SetText(color(RED, err)) end
+    end
     place = button(form, "Place order", 120, function()
-        if not selectedRecipe then return end
+        if not (selectedRecipe or editing) then return end
         local n = qty:GetNumber()
         if n < 1 or n > O.MAX_N then status:SetText(color(RED, "Enter a quantity from 1 to " .. O.MAX_N .. ".")); return end
+        if editing then saveChanges(n) return end
         local o, err = O:Place(selectedRecipe.out, { recipe = selectedRecipe.id, n = n, tip = tipCopper(),
             note = note:GetText(), to = recipient or nil, mode = material })
         if o then
@@ -536,8 +578,17 @@ function craft.Build(page)
         end
     end)
     place:SetPoint("BOTTOMLEFT", 0, 0)
-    status:SetPoint("LEFT", place, "RIGHT", 10, 0)
-    status:SetPoint("RIGHT", 0, 0)
+    local discard = button(form, "Keep as it is", 110, function() if editing then showOrder(editing) end end)
+    discard:SetPoint("LEFT", place, "RIGHT", 6, 0)
+    -- The form places an order, or changes the one in `editing`.
+    local function formMode()
+        place:SetText(editing and "Save changes" or "Place order")
+        discard:SetShown(editing ~= nil)
+        status:ClearAllPoints()
+        status:SetPoint("LEFT", editing and discard or place, "RIGHT", 10, 0)
+        status:SetPoint("RIGHT", 0, 0)
+    end
+    formMode()
 
     -- The order's buttons, along the bottom.
     local actions = {}
@@ -593,9 +644,11 @@ function craft.Build(page)
     qty:SetScript("OnTextChanged", function() if selectedRecipe then recipeDetail() end end)
 
     showRecipe = function(r, to)
-        selectedRecipe, selectedOrder, recipient, material = r, nil, to or false, "mats"
+        selectedRecipe, selectedOrder, recipient, material, editing = r, nil, to or false, "mats", nil
         if recipient == O:MyKey() then recipient = false end
-        browse:Hide(); detail:Show(); clearActions()
+        browse:Hide(); detail:Show(); view:Hide(); body:Show(); clearActions()
+        badge:SetText("")
+        formMode()
         icon:SetTexture(recipeIcon(r))
         hover.item = r.out and r.out > 0 and r.out or nil
         hover.recipe = r.id
@@ -613,63 +666,311 @@ function craft.Build(page)
         end
     end
 
+    -------------------------------------------------------------------
+    -- One order: the steps it goes through, what happens next, its facts and its materials.
+    -------------------------------------------------------------------
+    view:SetPoint("TOPLEFT", 14, -84)
+    view:SetPoint("BOTTOMRIGHT", -12, 40)
+    view:Hide()
     local STEPS = { { "open", "Placed" }, { "accepted", "Accepted" }, { "mats", "Materials sent" }, { "done", "Completed" } }
-    local RANK = { open = 1, accepted = 2, mats = 3, done = 4 }
-    local function progress(o)
-        local state, out = O.StateOf(o), {}
-        local at = RANK[state]
-        for i, s in ipairs(STEPS) do
-            if not (s[1] == "mats" and o.mode == "own") then
-                local hex = not at and GRAY or (i < at and GREEN) or (i == at and GOLD) or GRAY
-                out[#out + 1] = color(hex, s[2])
+    local STEP_COLORS = { past = { 0.25, 0.75, 0.25 }, now = { 1, 0.82, 0 }, ahead = { 0.35, 0.35, 0.35 } }
+    local steps = {}
+    for k = 1, #STEPS do
+        local bar = view:CreateTexture(nil, "ARTWORK")
+        bar:SetHeight(4)
+        steps[k] = { bar = bar, label = text(view, "", "GameFontHighlightSmall") }
+    end
+    local banner = view:CreateTexture(nil, "BACKGROUND")
+    banner:SetPoint("TOPLEFT", 0, -26)
+    banner:SetPoint("TOPRIGHT", 0, -26)
+    banner:SetHeight(32)
+    local nextText = text(view, "")
+    nextText:SetPoint("TOPLEFT", banner, "TOPLEFT", 8, 0)
+    nextText:SetPoint("BOTTOMRIGHT", banner, "BOTTOMRIGHT", -8, 0)
+    nextText:SetJustifyV("MIDDLE")
+
+    local LABEL, FACT, MAT = 92, 17, 20
+    local facts = CreateFrame("ScrollFrame", nil, view, "UIPanelScrollFrameTemplate")
+    facts:SetPoint("TOPLEFT", 0, -66)
+    facts:SetPoint("BOTTOMRIGHT", -22, 0)
+    local sheet = CreateFrame("Frame", nil, facts)
+    sheet:SetSize(1, 1)
+    facts:SetScrollChild(sheet)
+    local divider = sheet:CreateTexture(nil, "ARTWORK")
+    divider:SetColorTexture(1, 0.82, 0, 0.18)
+    divider:SetWidth(1)
+    local factRows, matRows = {}, {}
+    local noteLabel, noteText = text(sheet, "Note", "GameFontNormalSmall"), text(sheet, "")
+    local matTitle = text(sheet, "", "GameFontNormal")
+    local matNone = text(sheet, "", "GameFontDisableSmall")
+
+    -- values: { { label, text } }; mats: { { itemID, need, have or nil } }.
+    local shownOrder
+    local function layoutOrder()
+        if not shownOrder then return end
+        local width = math.max(1, view:GetWidth())
+        local each = width / #shownOrder.steps
+        for k, st in ipairs(steps) do
+            local entry = shownOrder.steps[k]
+            st.bar:SetShown(entry ~= nil)
+            st.label:SetShown(entry ~= nil)
+            if entry then
+                local c = STEP_COLORS[entry.state]
+                st.bar:ClearAllPoints()
+                st.bar:SetPoint("TOPLEFT", (k - 1) * each, 0)
+                st.bar:SetWidth(math.max(1, each - 4))
+                st.bar:SetColorTexture(c[1], c[2], c[3], 1)
+                st.label:ClearAllPoints()
+                st.label:SetPoint("TOPLEFT", (k - 1) * each, -7)
+                st.label:SetText(color(entry.state == "past" and GREEN or entry.state == "now" and GOLD or GRAY, entry.name))
             end
         end
-        local line = table.concat(out, color(GRAY, "  ›  "))
-        if not at then line = line .. "   " .. stateText(o) end
-        return line
+        local inner = math.max(1, facts:GetWidth())
+        local half = math.floor(inner / 2) - 10
+        for k = 1, math.max(#factRows, #shownOrder.values) do
+            local row, entry = factRows[k], shownOrder.values[k]
+            if not row then
+                row = { label = text(sheet, "", "GameFontNormalSmall"), value = text(sheet, "") }
+                row.value:SetWordWrap(false)
+                factRows[k] = row
+            end
+            row.label:SetText(entry and entry[1] or "")
+            row.value:SetText(entry and entry[2] or "")
+            row.label:ClearAllPoints()
+            row.label:SetPoint("TOPLEFT", 0, -(k - 1) * FACT - 2)
+            row.value:ClearAllPoints()
+            row.value:SetPoint("TOPLEFT", LABEL, -(k - 1) * FACT)
+            row.value:SetWidth(math.max(1, half - LABEL))
+        end
+        local left = #shownOrder.values * FACT
+        noteLabel:SetShown(shownOrder.note ~= nil)
+        noteText:SetText(shownOrder.note or "")
+        if shownOrder.note then
+            noteLabel:ClearAllPoints()
+            noteLabel:SetPoint("TOPLEFT", 0, -left - 8)
+            noteText:ClearAllPoints()
+            noteText:SetPoint("TOPLEFT", LABEL, -left - 6)
+            noteText:SetWidth(math.max(1, half - LABEL))
+            left = left + 12 + noteText:GetStringHeight()
+        end
+        local x = half + 20
+        matTitle:ClearAllPoints()
+        matTitle:SetPoint("TOPLEFT", x, 0)
+        matTitle:SetText(shownOrder.matTitle)
+        matNone:ClearAllPoints()
+        matNone:SetPoint("TOPLEFT", x, -MAT)
+        matNone:SetText(#shownOrder.mats == 0 and "None listed" or "")
+        for k = 1, math.max(#matRows, #shownOrder.mats) do
+            local row, m = matRows[k], shownOrder.mats[k]
+            if not row then
+                row = CreateFrame("Frame", nil, sheet)
+                row:SetHeight(MAT)
+                row:EnableMouse(true)
+                row.icon = row:CreateTexture(nil, "ARTWORK")
+                row.icon:SetSize(16, 16)
+                row.icon:SetPoint("LEFT")
+                row.count = text(row, "")
+                row.count:SetPoint("RIGHT")
+                row.name = text(row, "")
+                row.name:SetPoint("LEFT", row.icon, "RIGHT", 6, 0)
+                row.name:SetPoint("RIGHT", row.count, "LEFT", -6, 0)
+                row.name:SetWordWrap(false)
+                row:SetScript("OnEnter", function(self)
+                    if not self.item then return end
+                    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                    GameTooltip:SetItemByID(self.item)
+                    GameTooltip:Show()
+                end)
+                row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+                matRows[k] = row
+            end
+            row:SetShown(m ~= nil)
+            row.item = m and m.itemID
+            row.name:SetText(m and qualityName(m.itemID) or "")
+            row.count:SetText(not m and "" or m.have and color(m.have >= m.need and GREEN or RED, m.have .. " / " .. m.need)
+                or ("x" .. m.need))
+            if m then
+                row.icon:SetTexture(itemIcon(m.itemID))
+                row:ClearAllPoints()
+                row:SetPoint("TOPLEFT", x, -k * MAT)
+                row:SetWidth(math.max(1, inner - x))
+            end
+        end
+        local right = (math.max(1, #shownOrder.mats) + 1) * MAT
+        local height = math.max(1, left, right)
+        divider:ClearAllPoints()
+        divider:SetPoint("TOPLEFT", half + 10, 0)
+        divider:SetHeight(height)
+        sheet:SetSize(inner, height)
+    end
+    view:SetScript("OnSizeChanged", layoutOrder)
+
+    local RANK = { open = 1, accepted = 2, mats = 3, done = 4 }
+    local function orderSteps(o)
+        local at, out = RANK[O.StateOf(o)], {}
+        for k, st in ipairs(STEPS) do
+            if not (st[1] == "mats" and o.mode == "own") then
+                out[#out + 1] = { name = st[2], state = at and (k < at and "past" or k == at and "now") or "ahead" }
+            end
+        end
+        -- The last step is an end, not something under way.
+        if at == 4 then out[#out].state = "past" end
+        return out
+    end
+    local function span(seconds)
+        if seconds < 3600 then return math.max(1, math.floor(seconds / 60)) .. " min" end
+        if seconds < 86400 then return math.floor(seconds / 3600) .. " h" end
+        return math.floor(seconds / 86400) .. " d"
+    end
+    -- What happens next, and whether it is up to me.
+    local function nextStep(o, roster)
+        local me, state = O:MyKey(), O.StateOf(o)
+        local author = memberName(o.who, roster)
+        local crafter = o.cr and memberName(o.cr, roster)
+        local rest = o.n - (o.got or 0)
+        if state == "open" then
+            if O:CanAccept(o) then
+                return O:CanCraft(o.item) and "You can craft this. Accept it to assign yourself."
+                    or "You do not know this recipe. Accept only if you can get it made.", true
+            end
+            if o.to then return "Waiting for " .. memberName(o.to, roster) .. " to accept." end
+            return "Waiting for a guildmate to accept."
+        elseif state == "accepted" and o.mode == "mats" then
+            if o.who == me then return "Trade or mail the materials to " .. crafter .. ".", true end
+            if o.cr == me then return "Waiting for the materials from " .. author .. "." end
+            return crafter .. " is waiting for the materials."
+        elseif state == "accepted" or state == "mats" then
+            if o.cr == me then
+                return "Craft it, then trade or mail " .. rest .. (o.got and " more" or "") .. " to " .. author
+                    .. ". The order completes by itself.", true
+            end
+            return crafter .. " is crafting it. The order completes when it is delivered."
+        elseif state == "done" then
+            if o.who == me and (o.tip or 0) > 0 and not o.paid then
+                return "Completed. If you have not paid the tip yet, the bar on the mail window fills it in.", true
+            end
+            return "Completed."
+        elseif state == "expired" then
+            return "Nobody accepted it within " .. O.OPEN_DAYS .. " days."
+        end
+        return author .. " withdrew this order."
+    end
+
+    local function withdrawWarning(o, roster)
+        local crafter = o.cr and memberName(o.cr, roster)
+        if O.StateOf(o) == "mats" then
+            return "Withdraw this order? " .. crafter .. " has your materials: ask for them back."
+        elseif crafter then
+            return "Withdraw this order? " .. crafter .. " has accepted it."
+        end
+        return "Withdraw this order? Nobody will be able to accept it any more."
     end
 
     showOrder = function(o)
-        selectedRecipe, selectedOrder = nil, o
-        browse:Hide(); detail:Show(); form:Hide(); clearActions()
+        o = O:Current(o)
+        selectedRecipe, selectedOrder, editing = nil, o, nil
+        if confirming ~= o.id then confirming = nil end
+        browse:Hide(); detail:Show(); form:Hide(); body:Hide(); view:Show(); clearActions()
         icon:SetTexture(itemIcon(o.item))
         hover.item = o.item
         hover.recipe = nil
-        heading:SetText(qualityName(o.item) .. color(GRAY, "  ×" .. o.n))
-        subline:SetText(stateText(o))
-        local me = O:MyKey()
+        heading:SetText(qualityName(o.item) .. color(GRAY, "  x" .. o.n))
+        local me, t = O:MyKey(), GetServerTime()
         local roster = D.Roster()
-        local crafter = o.cr and memberName(o.cr, roster)
-            or (o.to and (memberName(o.to, roster) .. color(GRAY, " (asked)")) or color(GRAY, "Any guild crafter"))
-        local lines = {
-            progress(o),
-            "",
-            section("Requested by") .. "   " .. memberName(o.who, roster),
-            section("Crafter") .. "   " .. crafter,
-            section("Materials") .. "   " .. (o.mode == "own" and "The crafter uses their own" or "The requester brings them"),
-            section("Tip") .. "   " .. ((o.tip or 0) > 0 and GetCoinTextureString(o.tip) or color(GRAY, "None")),
-        }
-        if o.note then lines[#lines + 1] = section("Note") .. "   " .. o.note end
-        if o.mode ~= "own" then
-            lines[#lines + 1] = ""
-            lines[#lines + 1] = section("Reagents")
-            lines[#lines + 1] = reagentLines(O:Needs(o))
-        end
-        if o.cr or o.who ~= me then
-            lines[#lines + 1] = ""
-            lines[#lines + 1] = color(GRAY, "Trade or mail each other to deliver: the bar on the trade and mail windows fills them in.")
-        end
-        describeDetail(table.concat(lines, "\n"), 42)
         local state = O.StateOf(o)
+        badge:SetText(stateText(o))
+        subline:SetText(color(GRAY, "Requested by ") .. memberName(o.who, roster)
+            .. color(GRAY, "  ·  " .. span(t - (o.ts or t)) .. " ago"))
+        local values = {
+            { "Crafter", o.cr and memberName(o.cr, roster)
+                or (o.to and (memberName(o.to, roster) .. color(GRAY, " (asked)")) or color(GRAY, "Any guildmate")) },
+            { "Quantity", tostring(o.n) },
+            { "Materials", o.mode == "own" and "From the crafter" or "From the requester" },
+            { "Tip", (o.tip or 0) > 0 and (craft.Compat.Coins(o.tip)
+                .. (o.who == me and o.paid and color(GREEN, "  paid") or "")) or color(GRAY, "None") },
+        }
+        if o.cr and o.n > 1 then
+            local got = state == "done" and o.n or o.got or 0
+            values[#values + 1] = { "Delivered", color(got >= o.n and GREEN or got > 0 and GOLD or GRAY, got .. " of " .. o.n) }
+        end
+        if state == "open" then
+            values[#values + 1] = { "Expires in", span((o.ts or t) + O.OPEN_DAYS * 86400 - t) }
+        end
+        -- What I carry matters to whoever provides the materials, and to the crafter once they have them.
+        local mine = (o.mode == "mats" and (o.who == me or (o.cr == me and state == "mats")))
+            or (o.mode == "own" and (o.cr == me or O:CanAccept(o)))
+        local active, mats = O.IsActive(o), O:Needs(o)
+        if not (mine and active) then for _, m in ipairs(mats) do m.have = nil end end
+        local crafts = O:Crafts(o)
+        shownOrder = { steps = orderSteps(o), values = values, note = o.note, mats = mats,
+            matTitle = "Materials needed" .. (crafts ~= o.n and color(GRAY, "  " .. crafts .. " crafts") or "") }
+        local line, myTurn
+        if confirming then
+            line, myTurn = color(RED, withdrawWarning(o, roster)), true
+        else
+            line, myTurn = nextStep(o, roster)
+        end
+        nextText:SetText(line)
+        if myTurn then banner:SetColorTexture(1, 0.82, 0, 0.14) else banner:SetColorTexture(1, 1, 1, 0.05) end
+        layoutOrder()
+        facts:SetVerticalScroll(0)
+
         local function act(label, verb) action(label, function() O:Act(o.id, verb); showOrder(o) end) end
-        if state == "open" and o.who ~= me and (o.to == me or not o.to) and O:CanCraft(o.item) then act("Accept", "accept") end
-        if state == "open" and o.to == me then act("Decline", "decline") end
+        if confirming then
+            action("Yes, withdraw", function() confirming = nil; O:Act(o.id, "cancel"); showOrder(o) end)
+            action("Keep order", function() confirming = nil; showOrder(o) end)
+            return
+        end
+        if O:CanAccept(o) then
+            act("Accept", "accept")
+            if o.to == me then act("Decline", "decline") end
+        end
         if (state == "accepted" or state == "mats") and (o.who == me or o.cr == me) then
             if state == "accepted" and o.mode == "mats" then act("Materials sent", "mats") end
             act("Complete", "done")
             if o.cr == me then act("Release", "release") end
         end
-        if o.who == me and O.IsActive(o) then act("Cancel order", "cancel") end
+        if o.who == me and active then
+            if O:CanModify(o) then action("Modify", function() showEdit(o) end) end
+            action("Withdraw", function() confirming = o.id; showOrder(o) end)
+        end
+    end
+
+    -- My order's terms in the order form.
+    local function editText(o)
+        local roster = D.Roster()
+        return table.concat({
+            section("Change your order"),
+            "",
+            o.cr and (memberName(o.cr, roster) .. " has accepted this order. Saving a change asks the crafter you choose below to accept it again.")
+                or "Crafters see the changed order as soon as you save.",
+        }, "\n")
+    end
+    showEdit = function(o)
+        selectedRecipe, selectedOrder, editing, confirming = nil, o, o, nil
+        recipient, material = o.cr or o.to or false, o.mode
+        editFrom = recipient
+        browse:Hide(); detail:Show(); view:Hide(); body:Show(); form:Show(); clearActions()
+        badge:SetText(stateText(o))
+        subline:SetText("")
+        formMode()
+        qty:SetText(tostring(o.n)); note:SetText(o.note or ""); status:SetText(""); resetTip(o.tip)
+        who:GenerateMenu(); materials:GenerateMenu()
+        describeDetail(editText(o), 136)
+    end
+    -- The order under change moved on meanwhile: show it when it can no longer be changed, and ask
+    -- the crafter who took it unless I had chosen another.
+    local function refreshEdit()
+        local o = editing
+        if not O:Get(o.id) then list() return end
+        if not O:CanModify(o) then showOrder(o) return end
+        local asked = o.cr or o.to or false
+        if recipient == editFrom and asked ~= editFrom then
+            recipient, editFrom = asked, asked
+            who:GenerateMenu()
+        end
+        badge:SetText(stateText(o))
+        describeDetail(editText(o), 136)
     end
 
     -- Item names and qualities arrive after the first draw: redraw what is on screen, once.
@@ -682,6 +983,7 @@ function craft.Build(page)
         C_Timer.After(0.2, function()
             pendingNames = false
             if browse:IsShown() then listing.Redraw()
+            elseif editing then return
             elseif selectedOrder then showOrder(selectedOrder)
             elseif selectedRecipe then recipeDetail() end
         end)
@@ -700,7 +1002,8 @@ function craft.Build(page)
     craft.ResetPage = function() if page:IsVisible() then page:List() end end
     O.uiRefresh = function()
         if not page:IsVisible() then return end
-        if selectedOrder then showOrder(selectedOrder)
+        if editing then refreshEdit()
+        elseif selectedOrder then showOrder(selectedOrder)
         elseif selectedRecipe then recipeDetail()
         elseif browse:IsShown() then render(false)
         else updateBadge() end

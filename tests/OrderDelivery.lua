@@ -1,0 +1,459 @@
+-- Run with Lua 5.1 from the repository root. Only the WoW client and transport are mocked.
+-- Taking orders, what a trade or a mail delivers, and changing or withdrawing an order.
+strmatch = string.match
+local function noop() end
+dofile("EVILRises/Libs/LibStub.lua")
+dofile("EVILRises/Libs/LibSerialize.lua")
+dofile("EVILRises/Libs/LibDeflate.lua")
+local codec, wire = LibStub("EVRFeatures-LibSerialize"), LibStub("LibDeflate")
+local now, packets, pending = 2000000, {}, {}
+local FILES = { "Debug", "Version", "Comm", "Repair", "Bounty", "Sync", "Crafting/Client", "Crafting/ProfCatalogForever",
+    "Crafting/Professions", "Crafting/ProfDirectory", "Crafting/ProfSync", "Crafting/CraftOrders", "Crafting/Sync", "Crafting/Page" }
+local function link(id) return "|cffffffff|Hitem:" .. id .. ":0|h[Item]|h|r" end
+local function client(first, surname)
+    local c = { name = first .. " " .. surname, frames = {}, said = {}, mine = {}, theirs = {}, mail = {}, bags = {} }
+    local comm, handlers = {}, {}
+    function comm.RegisterComm(_, prefix, callback) handlers[prefix] = callback end
+    c.receive = function(prefix, ...) if handlers[prefix] then handlers[prefix](prefix, ...) end end
+    function comm:SendCommMessage(prefix, message, channel, target)
+        packets[#packets + 1] = { prefix, message, channel, c.name, to = target }
+    end
+    local cursor
+    local env
+    env = setmetatable({
+        LibStub = function(name) if name == "AceComm-3.0" then return comm end return LibStub(name) end,
+        CreateFrame = function()
+            local f = { scripts = {}, events = {} }
+            function f.RegisterEvent(self, e) self.events[e] = true end
+            function f.SetScript(self, k, fn) self.scripts[k] = fn end
+            c.frames[#c.frames + 1] = f
+            return f
+        end,
+        print = function(s) c.said[#c.said + 1] = s end,
+        GetServerTime = function() return now end,
+        UnitFullName = function(unit)
+            if unit == "NPC" then return (c.npc or ""):match("^(%S+) (%S+)$") end
+            return first, surname
+        end,
+        IsInGuild = function() return true end, GetGuildInfo = function() return "EVIL" end,
+        GetRealmName = function() return "Forever" end, C_Club = { GetGuildClubId = function() return 7 end },
+        C_AddOns = { GetAddOnMetadata = function() return "0.13.0" end },
+        GetProfessions = function() if first == "Second" then return 1 end end,
+        GetProfessionInfo = function() return "Alchemy", nil, 150, 150, nil, nil, 171 end,
+        IsPlayerSpell = function(id) return id == 2329 end,
+        GetNumGuildMembers = function() return 0 end,
+        securecallfunction = function(fn, ...) return fn(...) end,
+        GetTime = function() return now end, date = os.date,
+        C_Timer = { NewTicker = noop, After = function(delay, fn) pending[#pending + 1] = { at = now + delay, fn = fn } end },
+        -- The trade window.
+        ERR_TRADE_COMPLETE = "Trade complete.",
+        GetTradePlayerItemLink = function(i) return c.mine[i] and link(c.mine[i][1]) end,
+        GetTradePlayerItemInfo = function(i) if c.mine[i] then return "Item", 1, c.mine[i][2] end end,
+        GetTradeTargetItemLink = function(i) return c.theirs[i] and link(c.theirs[i][1]) end,
+        GetTradeTargetItemInfo = function(i) if c.theirs[i] then return "Item", 1, c.theirs[i][2] end end,
+        -- The mail.
+        GetSendMailItem = function(i) if c.mail[i] then return "Item", c.mail[i][1], 1, c.mail[i][2], 1 end end,
+        GetSendMailCOD = function() return c.cod or 0 end,
+        SendMail = noop,
+        hooksecurefunc = function(name, fn)
+            local real = env[name]
+            env[name] = function(...) real(...); fn(...) end
+        end,
+        -- One bag.
+        NUM_BAG_SLOTS = 0,
+        CursorHasItem = function() return cursor ~= nil end,
+        ClearCursor = function() cursor = nil end,
+        ClickSendMailItemButton = function(i) c.mail[i], cursor = cursor, nil end,
+        C_Container = {
+            GetContainerNumSlots = function() return 4 end,
+            GetContainerItemInfo = function(_, slot)
+                local it = c.bags[slot]
+                return it and { itemID = it[1], stackCount = it[2], isLocked = false }
+            end,
+            PickupContainerItem = function(_, slot) cursor = { c.bags[slot][1], c.bags[slot][2] } end,
+            SplitContainerItem = function(_, slot, n) cursor = { c.bags[slot][1], n } end,
+        },
+    }, { __index = _G })
+    c.env = env
+    for _, file in ipairs(FILES) do
+        setfenv(assert(loadfile("EVILRises/" .. file .. ".lua")), env)("EVILRises", c)
+    end
+    c.Crafting.BindGuild()
+    c.O = c.Crafting.CraftOrders
+    function c.fire(event, ...) c.O.frame.scripts.OnEvent(c.O.frame, event, ...) end
+    return c
+end
+local a, b, c = client("First", "Lemon"), client("Second", "Lemon"), client("Third", "Lemon")
+local everyone = { a, b, c }
+local function acted(packet)
+    if packet[1] ~= "EVRSync2" then return nil end
+    local ok, m = codec:Deserialize(wire:DecodeForWoWAddonChannel(packet[2]))
+    return ok and m.d == "craftorder" and m.a or nil
+end
+-- Delivers every message but the actions in `lost`, running the timers due in five minutes.
+local function deliver(lost)
+    while true do
+        while #packets > 0 do
+            local packet = table.remove(packets, 1)
+            for _, p in ipairs(everyone) do
+                if not (lost and lost[acted(packet)]) and (not packet.to or packet.to:gsub("-", " ") == p.name) then
+                    p.receive(unpack(packet))
+                end
+            end
+        end
+        table.sort(pending, function(x, y) return x.at < y.at end)
+        if #pending == 0 or pending[1].at > now + 300 then break end
+        local timer = table.remove(pending, 1)
+        now = math.max(now, math.ceil(timer.at))
+        timer.fn()
+    end
+end
+local function heard(who, pattern)
+    for _, s in ipairs(who.said) do if s:find(pattern) then return true end end
+    return false
+end
+deliver()
+local recipe = 2329
+local item = a.Crafting.ProfCatalog.recipes[recipe][a.Crafting.ProfCatalog.F.out]
+local function place(n, mode, opts)
+    opts = opts or {}
+    opts.recipe, opts.n, opts.mode = recipe, n, mode or "own"
+    local o = assert(a.O:Place(item, opts))
+    deliver()
+    return o
+end
+local function taken(n, mode, opts)
+    local o = place(n, mode, opts)
+    assert(b.O:Act(o.id, "accept"))
+    deliver()
+    return o
+end
+local function st(who, o) return who.O:Get(o.id).st end
+local function got(who, o) return who.O:Get(o.id).got end
+-- A trade between two members, as both clients see it. `only` hears it alone.
+local function trade(p, q, gives, takes, only)
+    local function side(x, partner, mine, theirs)
+        x.npc = partner.name
+        x.fire("TRADE_SHOW")
+        x.mine, x.theirs = mine, theirs
+        x.fire("TRADE_ACCEPT_UPDATE", 1, 1)
+    end
+    side(p, q, gives, takes)
+    side(q, p, takes, gives)
+    for _, x in ipairs({ p, q }) do
+        x.fire("TRADE_CLOSED")
+        x.mine, x.theirs = {}, {}
+        x.fire("TRADE_PLAYER_ITEM_CHANGED")      -- the slots empty as the window closes
+        if not only or only == x then x.fire("UI_INFO_MESSAGE", 1, "Trade complete.") end
+    end
+end
+-- A mail written by hand. The slots empty with the send when `early`.
+local function mail(p, to, items, cod, early)
+    p.mail, p.cod = items, cod
+    p.fire("MAIL_SEND_INFO_UPDATE")
+    if early then p.mail, p.cod = {}, nil end
+    p.env.SendMail(to, "hello", "")
+    p.mail, p.cod = {}, nil
+    p.fire("MAIL_SEND_SUCCESS")
+end
+local function clear()
+    for _, o in ipairs(a.O:Rows("mine")) do if a.O.IsActive(o) then assert(a.O:Act(o.id, "cancel")) end end
+    deliver()
+    for _, p in ipairs(everyone) do p.said = {} end
+    now = now + 60
+end
+
+-- Every guildmate sees an open order and may take it, whether or not they know the recipe; the
+-- author may not. One who does not know it leaves the order's materials as the author had them.
+local o = place(2, "mats", { rg = { 999, 3 } })
+assert(a.O:Get(o.id).rg[1] == 999 and #c.O:Rows("open") == 0 and c.O:Rows("guild")[1].id == o.id)
+assert(c.O:CanAccept(c.O:Get(o.id)) and not a.O:CanAccept(o) and not a.O:Act(o.id, "accept"))
+local rg = a.O:Get(o.id).rg[1]
+assert(c.O:Act(o.id, "accept"))
+deliver()
+now = now + 1
+for _, p in ipairs(everyone) do assert(p.O:Get(o.id).cr == c.name and p.O:Get(o.id).rg[1] == rg) end
+assert(not b.O:CanAccept(b.O:Get(o.id)) and not b.O:Act(o.id, "accept"))
+assert(heard(a, "Third Lemon accepted your order"))
+-- An order sent to one crafter is not for another to take.
+local asked = place(1, "own", { to = b.name })
+assert(b.O:CanAccept(b.O:Get(asked.id)) and not c.O:CanAccept(c.O:Get(asked.id)))
+clear()
+
+-- Deliveries add up over trades and mails, whoever wrote the mail; the last item completes the order.
+o = taken(5)
+trade(b, a, { { item, 2 } }, {})
+assert(st(a, o) == "accepted" and got(b, o) == 2)
+deliver()
+assert(got(a, o) == 2 and got(c, o) == 2 and heard(a, "Second Lemon delivered 2 of 5"))
+assert(b.O:ToHand(b.O:Get(o.id), "crafter")[1].need == 3)
+mail(b, "first-lemon", { { item, 1 }, { item, 1 } })
+deliver()
+assert(got(b, o) == 4 and got(a, o) == 4)
+mail(b, c.name, { { item, 1 } })                 -- to someone else
+mail(b, a.name, { { item + 1, 1 } })             -- something else
+mail(b, a.name, { { item, 1 } }, 500)            -- money on delivery: may be refused
+deliver()
+assert(got(b, o) == 4 and st(b, o) == "accepted")
+b.mail = { { item, 1 } }                          -- a mail that failed
+b.env.SendMail(a.name, "x", "")
+b.fire("MAIL_FAILED")
+b.mail = {}
+b.fire("MAIL_SEND_SUCCESS")
+assert(got(b, o) == 4 and st(b, o) == "accepted")
+b.mail = { { item, 1 } }                          -- a mail left unsent, then another with nothing in it
+b.fire("MAIL_SEND_INFO_UPDATE")
+b.fire("MAIL_CLOSED")
+b.mail = {}
+b.env.SendMail(a.name, "x", "")
+b.fire("MAIL_SEND_SUCCESS")
+assert(got(b, o) == 4 and st(b, o) == "accepted")
+mail(b, a.name, { { item, 1 } }, 500, true)      -- money on delivery, its slots already empty
+assert(got(b, o) == 4 and st(b, o) == "accepted")
+mail(b, a.name, { { item, 1 } }, nil, true)      -- slots already empty when the send is seen
+deliver()
+for _, p in ipairs(everyone) do assert(st(p, o) == "done", p.name) end
+assert(heard(b, "Order completed: you delivered") and heard(a, "Second Lemon finished your order"))
+
+-- One trade may complete several orders, the oldest first; what is left over counts toward the next.
+local first = taken(2)
+now = now + 5
+local second = taken(4)
+trade(b, a, { { item, 3 }, { item, 1 } }, {})
+deliver()
+assert(st(a, first) == "done" and st(b, first) == "done")
+assert(st(a, second) == "accepted" and got(a, second) == 2 and got(b, second) == 2)
+clear()
+
+-- The order picked on the trade bar comes first.
+first = taken(1)
+now = now + 5
+second = taken(1)
+b.npc = a.name
+b.fire("TRADE_SHOW")
+b.mine = { { item, 1 } }
+b.fire("TRADE_ACCEPT_UPDATE", 1, 1)
+b.O.trade.pick = second.id
+b.fire("UI_INFO_MESSAGE", 1, "Trade complete.")
+deliver()
+assert(st(a, second) == "done" and st(a, first) == "accepted")
+b.mine = {}
+clear()
+
+-- The author's client completes an order by itself only when one trade brought all of it.
+o = taken(3)
+trade(b, a, { { item, 2 } }, {}, a)
+deliver()
+assert(st(a, o) == "accepted" and not got(a, o))
+trade(b, a, { { item, 3 } }, {}, a)
+deliver()
+assert(st(a, o) == "done" and st(b, o) == "done")
+
+-- Both clients see a trade; whichever is heard first, its items count once.
+for _, order in ipairs({ { a, b }, { b, a } }) do
+    first = taken(2)
+    now = now + 5
+    second = taken(2)
+    trade(b, a, { { item, 2 } }, {}, order[1])
+    deliver({ ask = true })
+    -- The other side's own event, right after the first side's word.
+    local late = order[2]
+    now = now + 1
+    late.npc = order[1].name
+    late.fire("TRADE_SHOW")
+    if late == b then late.mine = { { item, 2 } } else late.theirs = { { item, 2 } } end
+    late.fire("TRADE_ACCEPT_UPDATE", 1, 1)
+    late.fire("UI_INFO_MESSAGE", 1, "Trade complete.")
+    late.mine, late.theirs = {}, {}
+    deliver()
+    assert(st(a, first) == "done" and st(b, first) == "done", order[1].name)
+    assert(st(a, second) == "accepted" and st(b, second) == "accepted" and not got(b, second), order[1].name)
+    clear()
+end
+
+-- Materials in a trade still move an order on, and only they do; a cancelled trade moves nothing.
+o = taken(1, "mats")
+local needs = a.O:Needs(o)
+b.npc = a.name
+b.fire("TRADE_SHOW")
+b.mine = { { item, 1 } }
+b.fire("TRADE_ACCEPT_UPDATE", 1, 1)
+b.fire("TRADE_CLOSED")
+b.mine = {}
+trade(a, b, { { needs[1].itemID, needs[1].need } }, {})
+deliver()
+assert(st(a, o) == "mats" and st(b, o) == "mats")
+-- Not when the items were an order of their own: they were not handed over as materials.
+clear()
+o = taken(1, "mats")
+local back = assert(b.O:Place(needs[1].itemID, { n = 1, mode = "own" }))
+deliver()
+assert(a.O:Act(back.id, "accept"))
+deliver()
+trade(a, b, { { needs[1].itemID, 1 } }, {})
+deliver()
+assert(st(b, back) == "done" and st(a, back) == "done" and st(a, o) == "accepted")
+-- With the tip: it is paid with the trade that delivers the item.
+clear()
+o = taken(1, "own", { tip = 100 })
+a.npc = b.name
+a.fire("TRADE_SHOW")
+a.O.trade.tipPut = true
+a.theirs = { { item, 1 } }
+a.fire("TRADE_ACCEPT_UPDATE", 1, 1)
+a.fire("UI_INFO_MESSAGE", 1, "Trade complete.")
+a.theirs = {}
+deliver()
+assert(st(b, o) == "done" and a.O:Get(o.id).paid)
+clear()
+o = taken(1, "own", { tip = 100 })
+trade(b, a, { { item, 1 } }, {})
+deliver()
+assert(st(a, o) == "done" and not a.O:Get(o.id).paid)
+
+-- The mail bar attaches what the bags hold; only what went counts.
+clear()
+o = taken(3)
+b.bags = { { item, 2 } }
+local row = b.O:MailRows()[1]
+assert(row.o.id == o.id)
+b.O:FillMail(row)
+assert(b.mail[1][2] == 2)
+b.env.SendMail(b.O.mailPending.to, b.O.mailPending.subject, "")
+b.mail = {}
+b.fire("MAIL_SEND_SUCCESS")
+deliver()
+assert(st(a, o) == "accepted" and got(a, o) == 2)
+-- A client whose mail slots cannot be read counts what the bar attached.
+b.bags = { { item, 5 } }
+b.O:FillMail(b.O:MailRows()[1])
+assert(b.mail[1][2] == 1)
+local read = b.env.GetSendMailItem
+b.env.GetSendMailItem = nil
+b.env.SendMail(b.O.mailPending.to, b.O.mailPending.subject, "")
+b.mail = {}
+b.fire("MAIL_SEND_SUCCESS")
+b.env.GetSendMailItem = read
+deliver()
+assert(st(a, o) == "done")
+
+-- A lost report comes with the next; a report by anyone else, or of fewer, changes nothing; a crafter
+-- who gives the order back takes their count with them.
+o = taken(6)
+mail(b, a.name, { { item, 1 } })
+deliver({ dlv = true })
+assert(got(b, o) == 1 and not got(a, o))
+mail(b, a.name, { { item, 1 } })
+deliver()
+assert(got(a, o) == 2)
+assert(not a.O:Apply("dlv", { id = o.id, n = 4, at = now }, c.name))
+assert(not a.O:Apply("dlv", { id = o.id, n = 2, at = now }, b.name))
+assert(not a.O:Apply("dlv", { id = o.id, n = 7, at = now }, b.name))
+assert(not a.O:CanModify(o))                      -- part delivered
+assert(b.O:Act(o.id, "release"))
+deliver()
+for _, p in ipairs(everyone) do assert(st(p, o) == "open" and not got(p, o)) end
+clear()
+-- A crafter who loses the order to an earlier acceptance takes their count with them too.
+o = place(4)
+now = now + 5
+assert(a.O:Apply("acc", { id = o.id, at = now }, c.name))
+assert(a.O:Apply("dlv", { id = o.id, n = 2, at = now }, c.name) and got(a, o) == 2)
+assert(a.O:Apply("acc", { id = o.id, at = now - 1 }, b.name))
+assert(a.O:Get(o.id).cr == b.name and not got(a, o))
+assert(a.O:Act(o.id, "cancel"))
+deliver()
+-- Repaired the same way, the count is the winner's own.
+o = place(4)
+now = now + 5
+assert(a.O:Apply("acc", { id = o.id, at = now }, c.name))
+assert(a.O:Apply("dlv", { id = o.id, n = 2, at = now }, c.name))
+assert(b.O:Act(o.id, "accept") and b.O:Apply("dlv", { id = o.id, n = 1, at = now }, b.name))
+a.O:Repair({ b.O:Get(o.id) }, b.name)
+assert(a.O:Get(o.id).cr == b.name and got(a, o) == 1)
+deliver()
+clear()
+-- An acceptance that was missed is repaired with what was delivered since.
+o = place(4)
+assert(b.O:Act(o.id, "accept"))
+deliver({ acc = true })
+mail(b, a.name, { { item, 3 } })
+deliver()
+assert(st(a, o) == "open" and not got(a, o))
+now = now + 200
+b.O:PublishSummary()
+deliver()
+assert(st(a, o) == "accepted" and got(a, o) == 3)
+clear()
+-- Progress does not make a copy look newer: a withdrawal the crafter missed still reaches it.
+o = taken(4)
+now = now + 10
+mail(b, a.name, { { item, 1 } })
+deliver()
+now = now + 10
+assert(a.O:Act(o.id, "cancel"))
+deliver({ can = true })
+now = now + 10
+mail(b, a.name, { { item, 1 } })
+deliver()
+assert(st(b, o) == "accepted")
+now = now + 200
+a.O:PublishSummary()
+deliver()
+assert(st(b, o) == "cancelled" and heard(b, "withdrew the order"))
+clear()
+
+-- Changing an open order: it keeps its place in the author's list, once, with the new terms.
+o = place(2, "own", { tip = 10, note = "old" })
+local fresh = assert(a.O:Modify(o.id, { n = 3, mode = "mats", tip = 25, note = "new" }))
+deliver()
+assert(fresh.id ~= o.id and fresh.n == 3 and fresh.mode == "mats" and fresh.tip == 25 and fresh.note == "new")
+for _, p in ipairs(everyone) do
+    assert(st(p, o) == "cancelled" and st(p, fresh) == "open" and p.O:Get(fresh.id).n == 3)
+    assert(p.O:Current(p.O:Get(o.id)).id == fresh.id)
+end
+for _, r in ipairs(a.O:Rows("mine")) do assert(r.id ~= o.id) end
+-- Once accepted, a change asks the crafter again: nobody is held to terms they did not take.
+assert(b.O:Act(fresh.id, "accept"))
+deliver()
+local third = assert(a.O:Modify(fresh.id, { n = 4, mode = "mats", tip = 25, to = b.name }))
+deliver()
+assert(st(b, third) == "open" and b.O:Get(third.id).to == b.name and not b.O:Get(third.id).cr)
+assert(heard(b, "is changing the order") and heard(b, "changed an order and asks you"))
+assert(b.O:Act(third.id, "accept"))
+deliver()
+-- Not once the materials were handed over, and only by the author.
+assert(not b.O:CanModify(b.O:Get(third.id)) and not b.O:Modify(third.id, { n = 1 }))
+assert(a.O:Act(third.id, "mats"))
+deliver()
+local ok, why = a.O:Modify(third.id, { n = 1 })
+assert(not ok and why:find("materials") and a.O:CanModify(third) == false)
+-- Withdrawing is still possible, and the crafter hears of it.
+assert(a.O:Act(third.id, "cancel"))
+deliver()
+assert(st(b, third) == "cancelled" and heard(b, "withdrew the order"))
+-- A tip already paid stays paid. A login answer names the order that replaced a withdrawn one.
+o = place(1, "own", { tip = 5 })
+o.paid = true
+fresh = assert(a.O:Modify(o.id, { n = 2, mode = "own", tip = 5 }))
+assert(fresh.paid)
+deliver({ can = true })
+assert(st(c, o) == "open")
+now = now + 10
+local copy = {}
+for k, v in pairs(o) do copy[k] = v end
+copy.at = now
+assert(c.O:Merge({ copy }, a.name) and c.O:Current(c.O:Get(o.id)).id == fresh.id)
+clear()
+-- At the limit of open orders, one can still be changed.
+local last
+for i = 1, a.O.OPEN_PER do last = place(i) end
+assert(not a.O:Place(item, { n = 1 }) and a.O:Modify(last.id, { n = 9, mode = "own" }))
+deliver()
+-- Orders that name each other do not trap the page.
+local x, y = a.O:Rows("mine")[1], a.O:Rows("mine")[2]
+x.next, y.next = y.id, x.id
+assert(a.O:Current(x))
+x.next, y.next = nil, nil
+clear()
+print("Order delivery: accepting, trades and mails counted toward orders, partial and shared deliveries, changing and withdrawing orders passed.")
