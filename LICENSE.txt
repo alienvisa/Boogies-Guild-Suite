@@ -1,0 +1,13 @@
+Boogie's Guild Suite
+Copyright (c) 2026 Boogie and contributors. All rights reserved.
+
+You may download the addon from its official pages on CurseForge and GitHub and
+use it in World of Warcraft. Any other copying, changing or redistribution needs
+the permission of the copyright holders, except where GitHub's or CurseForge's
+terms, or the law, allow it.
+
+This does not apply to the third-party work in the addon, which stays under its
+own licenses: see THIRD-PARTY.txt in the addon's folder (in the source,
+BoogiesGuildSuite/THIRD-PARTY.txt).
+
+The addon is provided "as is", without warranty of any kind.

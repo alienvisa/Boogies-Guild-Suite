@@ -109,3 +109,7 @@ upload history, including pending files, and the run's **release-files** artifac
   `curseforge-upload.json`. Rerun the job.
 - If you confirm CurseForge accepted no file, remove `curseforge-attempt.json`
   from the draft and rerun the job.
+
+## License
+
+Copyright (c) 2026 Boogie and contributors, all rights reserved: see [LICENSE.txt](LICENSE.txt). Third-party work in the addon stays under its own licenses, listed in [THIRD-PARTY.txt](BoogiesGuildSuite/THIRD-PARTY.txt).
