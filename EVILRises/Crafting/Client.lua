@@ -13,7 +13,7 @@ function Compat.TradePartner()
     if first then return last and last ~= "" and first .. " " .. last or first end
 end
 function craft:SafeCall(fn,...) return securecallfunction(fn,...) end
-function craft:Print(msg) print("EVIL Rises - " .. msg) end
+function craft:Print(msg) print("|cffc2d65e[EVIL Rises]|r " .. msg) end
 function craft:RealmName() return GetRealmName() end
 function craft.Finite(v)
     local n=tonumber(v)
@@ -151,10 +151,20 @@ end
 
 -- The recipe a chat link names: a spell or tradeskill (enchant) link, by its spell ID.
 function Compat.RecipeFromLink(link)
-    if type(link) ~= "string" then return nil end
+    if Compat.IsSecret(link) or type(link) ~= "string" then return nil end
     local id = link:match("^spell:(%d+)") or link:match("^enchant:(%d+)")
         or link:match("|Hspell:(%d+)") or link:match("|Henchant:(%d+)")
     return id and tonumber(id)
+end
+
+-- A chat link to a craft order, and the order a link names. The client hands an "addon" link to
+-- addons and does nothing else with it.
+function Compat.OrderLink(id, caption)
+    return "|Haddon:EVILRises:order:" .. id .. "|h" .. caption .. "|h"
+end
+function Compat.OrderFromLink(link)
+    if Compat.IsSecret(link) or type(link) ~= "string" then return nil end
+    return link:match("^addon:EVILRises:order:(.+)$")
 end
 
 -- Puts a link into the open chat box, or opens chat with it.
@@ -238,6 +248,13 @@ local function tradeItems(link, info)
 end
 function Compat.TradeItems() return tradeItems(GetTradePlayerItemLink, GetTradePlayerItemInfo) end
 function Compat.TradeTargetItems() return tradeItems(GetTradeTargetItemLink, GetTradeTargetItemInfo) end
+
+-- The money I put in the trade, in copper.
+function Compat.TradeMoney()
+    local copper = GetPlayerTradeMoney and GetPlayerTradeMoney()
+    if Compat.IsSecret(copper) then return 0 end
+    return tonumber(copper) or 0
+end
 
 -- What the mail being written holds: { { id, n } }, and whether it asks for money on delivery.
 function Compat.SendMailItems()

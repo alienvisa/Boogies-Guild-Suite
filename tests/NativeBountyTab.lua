@@ -43,11 +43,15 @@ end
 b.Crafting={BindGuild=noop,Build=function(p)
     p.List=noop
     p.ShowRecipe=function(_,id) b.recipe=id; return true end
+    p.ShowOrder=function(_,id) b.order=id; return id~="gone" end
     b.crafts=p
-end,Compat={RecipeFromLink=function(l) return tonumber(l:match("^spell:(%d+)")) end},
+end,Print=function(_,msg) b.printed=msg end,PreviewBanners=function() b.previewed=true end,
+Compat={RecipeFromLink=function(l) return tonumber(l:match("^spell:(%d+)")) end,
+    OrderFromLink=function(l) return l:match("^addon:EVILRises:order:(.+)$") end},
 ProfCatalog={recipes={[2329]={}}}}
 SetItemRef=noop
-InCombatLockdown=function() return false end
+local combat=false
+InCombatLockdown=function() return combat end
 IsInGuild=function() return true end
 local modifier=false
 IsModifierKeyDown=function() return modifier end
@@ -115,4 +119,20 @@ SetItemRef("spell:2329:0","[Elixir]","RightButton")
 SetItemRef("item:2329:0","[Elixir]","LeftButton")
 SetItemRef("spell:999:0","[Other]","LeftButton")
 assert(b.recipe==nil)
-print("Passed chat recipe links, native side-tab placement, guild-only visibility, selection and return navigation.")
+-- An order link, or a click on its banner, opens that order, but not in combat.
+tab:OnClick()
+SetItemRef("addon:EVILRises:order:6B10C0A8B5A01","[View order]","LeftButton")
+assert(b.order=="6B10C0A8B5A01" and b.crafts:IsShown() and craftTab.checked and b.recipe==nil and not b.printed)
+b.order=nil
+SetItemRef("addon:OtherAddon:order:1","[x]","LeftButton")
+SetItemRef("addon:EVILRises:order:1","[x]","RightButton")
+assert(b.order==nil)
+b.ShowOrder("gone")
+assert(b.order=="gone" and b.printed:find("no longer"))
+combat,b.order=true,nil
+b.ShowOrder("later")
+assert(b.order==nil and b.printed:find("combat"))
+combat=false
+SlashCmdList.EVILRISES("banner")
+assert(b.previewed)
+print("Passed chat recipe and order links, native side-tab placement, guild-only visibility, selection and return navigation.")

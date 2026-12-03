@@ -49,6 +49,7 @@ local function client(first, surname)
         ERR_TRADE_COMPLETE = "Trade complete.",
         GetTradePlayerItemLink = function(i) return c.mine[i] and link(c.mine[i][1]) end,
         GetTradePlayerItemInfo = function(i) if c.mine[i] then return "Item", 1, c.mine[i][2] end end,
+        GetPlayerTradeMoney = function() return c.money or 0 end,
         GetTradeTargetItemLink = function(i) return c.theirs[i] and link(c.theirs[i][1]) end,
         GetTradeTargetItemInfo = function(i) if c.theirs[i] then return "Item", 1, c.theirs[i][2] end end,
         -- The mail.
@@ -80,6 +81,8 @@ local function client(first, surname)
     end
     c.Crafting.BindGuild()
     c.O = c.Crafting.CraftOrders
+    c.banners = {}
+    c.O.uiBanner = function(kind, o) c.banners[#c.banners + 1] = kind .. " " .. o.id end
     function c.fire(event, ...) c.O.frame.scripts.OnEvent(c.O.frame, event, ...) end
     return c
 end
@@ -109,7 +112,9 @@ local function deliver(lost)
     end
 end
 local function heard(who, pattern)
-    for _, s in ipairs(who.said) do if s:find(pattern) then return true end end
+    for _, s in ipairs(who.said) do
+        if s:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):find(pattern) then return true end
+    end
     return false
 end
 deliver()
@@ -159,7 +164,7 @@ end
 local function clear()
     for _, o in ipairs(a.O:Rows("mine")) do if a.O.IsActive(o) then assert(a.O:Act(o.id, "cancel")) end end
     deliver()
-    for _, p in ipairs(everyone) do p.said = {} end
+    for _, p in ipairs(everyone) do p.said, p.banners = {}, {} end
     now = now + 60
 end
 
@@ -456,4 +461,110 @@ x.next, y.next = y.id, x.id
 assert(a.O:Current(x))
 x.next, y.next = nil, nil
 clear()
+
+-- Banners: a request made of one crafter shows to that crafter alone, a change of it too; a
+-- completed order shows to its author, however their client learned of it, and only once.
+local function banners(p) return table.concat(p.banners, ", ") end
+clear()
+o = place(1)
+assert(banners(a) == "" and banners(b) == "" and banners(c) == "")
+o = place(2, "own", { to = b.name, tip = 40 })
+assert(banners(b) == "request " .. o.id and banners(a) == "" and banners(c) == "")
+fresh = assert(a.O:Modify(o.id, { n = 3, mode = "own", tip = 40, to = b.name }))
+deliver()
+assert(banners(b) == "request " .. o.id .. ", request " .. fresh.id)
+assert(b.O:Act(fresh.id, "accept"))
+deliver()
+trade(b, a, { { item, 3 } }, {})
+deliver()
+assert(banners(a) == "done " .. fresh.id and not a.O:Get(fresh.id).paid and banners(c) == "")
+clear()
+o = taken(1, "own", { tip = 40 })
+trade(b, a, { { item, 1 } }, {}, a)              -- the author's client alone saw the trade
+assert(banners(a) == "done " .. o.id and heard(a, "Order completed: you got"))
+deliver()
+assert(banners(a) == "done " .. o.id and banners(b) == "")
+clear()
+o = taken(1, "own")
+mail(b, a.name, { { item, 1 } })
+deliver()
+assert(banners(a) == "done " .. o.id)
+clear()
+o = taken(1, "own")
+assert(a.O:Act(o.id, "done"))                    -- marked complete by the author
+deliver()
+assert(banners(a) == "")
+
+-- A request made while its crafter was away is told once, when it arrives with a login answer or a
+-- repair; one made of somebody else is not.
+clear()
+o = assert(a.O:Place(item, { n = 1, mode = "own", to = b.name }))
+deliver({ new = true })
+assert(not b.O:Get(o.id))
+now = now + 200
+a.O:PublishSummary()
+deliver()
+assert(banners(b) == "request " .. o.id and banners(c) == "" and heard(b, "First Lemon asks you to craft"))
+now = now + 200
+a.O:PublishSummary()
+deliver()
+assert(#b.banners == 1)
+o = assert(a.O:Place(item, { n = 1, mode = "own" }))
+deliver({ new = true })
+b.said = {}
+now = now + 200
+a.O:PublishSummary()
+deliver()
+assert(b.O:Get(o.id) and #b.banners == 1 and #b.said == 0)
+
+-- The tip counts as paid when its money goes with the trade, whoever put it there and whichever
+-- client speaks first; less than the tip does not.
+for _, case in ipairs({ { 100, true }, { 99, false } }) do
+    clear()
+    o = taken(1, "own", { tip = 100 })
+    a.money = case[1]
+    trade(b, a, { { item, 1 } }, {})
+    deliver()
+    assert(st(a, o) == "done" and (a.O:Get(o.id).paid == true) == case[2])
+    clear()
+    o = taken(1, "own", { tip = 100 })
+    trade(b, a, { { item, 1 } }, {}, b)          -- the crafter's word first
+    deliver()
+    a.npc = b.name
+    a.fire("TRADE_SHOW")
+    a.theirs = { { item, 1 } }
+    a.fire("PLAYER_TRADE_MONEY")
+    a.fire("UI_INFO_MESSAGE", 1, "Trade complete.")
+    a.theirs = {}
+    assert(st(a, o) == "done" and (a.O:Get(o.id).paid == true) == case[2])
+    a.money = nil
+end
+
+-- Chat messages: each piece in its own color, and a link that opens the order.
+clear()
+a.env.RAID_CLASS_COLORS = { MAGE = { colorStr = "ff3fc7eb" } }
+a.env.GetNumGuildMembers = function() return 1 end
+a.env.GetGuildRosterInfo = function() return b.name, nil, nil, nil, nil, nil, nil, nil, true, nil, "MAGE" end
+o = taken(1)
+local line = a.said[#a.said]
+assert(line:find("^|cffc2d65e%[EVIL Rises%]|r |cff3fc7ebSecond Lemon|r|cff5fe05f accepted your order for |r"))
+local id = line:match("|H(addon:EVILRises:order:[^|]+)|h|cffe8f25a%[View order%]|r|h$")
+assert(id and a.Crafting.Compat.OrderFromLink(id) == o.id)
+assert(not a.Crafting.Compat.OrderFromLink("addon:Other:order:1") and not a.Crafting.Compat.OrderFromLink("item:1"))
+assert(select(2, line:gsub("|c", "")) == select(2, line:gsub("|r", "")))
+a.env.issecretvalue = function() return true end
+assert(not a.Crafting.Compat.OrderFromLink(id) and not a.Crafting.Compat.RecipeFromLink("spell:2329"))
+a.env.issecretvalue = nil
+assert(b.O:Act(o.id, "release"))
+deliver()
+assert(a.said[#a.said]:find("|cffff8040 gave your order", 1, true))
+place(3)
+assert(b.said[#b.said]:find("|cffffd100 asks the guild's crafters for |r", 1, true) and b.said[#b.said]:find("x3"))
+-- Until the client has loaded the item, it goes by its recipe's name.
+assert(a.O.ItemName(item) == "item:" .. item)
+a.env.C_Spell = { GetSpellInfo = function() return { name = "Elixir of Might" } end }
+assert(a.O.ItemName(item) == "Elixir of Might" and a.O.ItemName(1) == "item:1")
+b.env.C_Spell = a.env.C_Spell
+place(1)
+assert(heard(b, "asks the guild's crafters for %[Elixir of Might%]"))
 print("Order delivery: accepting, trades and mails counted toward orders, partial and shared deliveries, changing and withdrawing orders passed.")

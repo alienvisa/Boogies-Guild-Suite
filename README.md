@@ -12,6 +12,8 @@ Select the crate beneath the Bounty Board. Search **Recipes** by name or profess
 
 Under **Orders**, switch between your requests, orders assigned to you, and open requests you can craft. Accept or decline a request, record materials, and mark delivery complete. Guildmates running version 0.5.4 share profession and order updates automatically.
 
+A banner at the top of the screen tells you when a guildmate asks you to craft something, and when an order of yours is completed, with a reminder of the tip you promised. Left-click it to open the order or right-click to dismiss it. Chat messages about orders carry a **[View order]** link. Type `/evil banner` to preview the banners.
+
 ## Member profiles
 
 Left-click a guildmate in the member list to open their native details card and attached gear flyout. Hover over an equipped slot for its item tooltip or drag the model to rotate it. A visible character uses their live appearance. Away or offline members can show a model dressed from their last shared equipment. Profession ranks appear when available. Version 0.5.7 shares each character�s carried gold, silver, and copper with guildmates running EVIL Rises. The flyout shows their last shared balance while offline. Use **Hide gear & professions** beneath the card to collapse the flyout.

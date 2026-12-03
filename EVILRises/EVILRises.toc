@@ -29,6 +29,7 @@ Crafting\CraftOrders.lua
 Crafting\Sync.lua
 Crafting\Delivery.lua
 Crafting\Page.lua
+Crafting\Banner.lua
 GuildWindow.lua
 MemberGear.lua
 MemberFlyout.lua

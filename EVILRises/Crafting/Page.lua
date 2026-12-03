@@ -999,6 +999,18 @@ function craft.Build(page)
         showRecipe(r)
         return true
     end
+    -- Opens one order on the Orders tab (from a banner, or an order link clicked in chat).
+    function page:ShowOrder(id)
+        local o = O:Get(id)
+        if not o then return false end
+        local me = O:MyKey()
+        mode, forCrafter, confirming = 3, nil, nil
+        queue = o.who == me and "mine" or (o.cr == me or o.to == me) and "forme" or "guild"
+        highlightTab(3)
+        search:SetText("")
+        showOrder(o)
+        return true
+    end
     craft.ResetPage = function() if page:IsVisible() then page:List() end end
     O.uiRefresh = function()
         if not page:IsVisible() then return end

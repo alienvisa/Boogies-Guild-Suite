@@ -138,28 +138,47 @@ events:SetScript("OnEvent",function(self)
     attach()
     if host then self:UnregisterEvent("ADDON_LOADED") end
 end)
--- Opens the Bounty Board (composing for `info` when given), or with `recipe` that recipe on the
--- Crafting Orders page.
-local function showBoard(info, recipe)
+-- Opens the Bounty Board (composing for `info` when given), or with `recipe` or `order` that recipe
+-- or craft order on the Crafting Orders page.
+local function showBoard(info, recipe, order)
     if InCombatLockdown() or not IsInGuild() then return end
     if not CommunitiesFrame or not CommunitiesFrame:IsShown() then ToggleGuildFrame() end
     attach()
     local id = C_Club.GetGuildClubId()
     if host and host:IsShown() and id then
         host:SelectClub(id)
-        open(info, recipe ~= nil)
+        open(info, recipe ~= nil or order ~= nil)
+        if order and craftPage:IsShown() then
+            if craftPage:ShowOrder(order) then
+                log("Window", "Opened order %s", order)
+            else
+                board.Crafting:Print("That order is no longer listed.")
+            end
+        end
         if recipe and craftPage:IsShown() and craftPage.ShowRecipe and craftPage:ShowRecipe(recipe) then
             log("Window", "Opened recipe %d from a chat link", recipe)
         end
     end
 end
--- A recipe link clicked in chat opens that recipe, ready to order. A modified click (shift to
+-- Opens one craft order, from its banner or its chat link.
+function board.ShowOrder(id)
+    if InCombatLockdown() then
+        board.Crafting:Print("The order can be opened once you leave combat.")
+        return
+    end
+    showBoard(nil, nil, id)
+end
+-- A recipe link clicked in chat opens that recipe, ready to order, and an order link opens the
+-- order. A modified click (shift to
 -- link it on, ctrl to preview) stays the client's.
 if SetItemRef and hooksecurefunc then
     hooksecurefunc("SetItemRef", function(link, _, button)
         if button == "RightButton" or (IsModifierKeyDown and IsModifierKeyDown()) then return end
         local craft = board.Crafting
-        local recipe = craft and craft.Compat and craft.Compat.RecipeFromLink(link)
+        if not (craft and craft.Compat) then return end
+        local order = craft.Compat.OrderFromLink(link)
+        if order then board.ShowOrder(order) return end
+        local recipe = craft.Compat.RecipeFromLink(link)
         if recipe and craft.ProfCatalog and craft.ProfCatalog.recipes[recipe] then showBoard(nil, recipe) end
     end)
 end
@@ -171,6 +190,8 @@ SlashCmdList.EVILRISES = function(command)
         print("EVIL Rises " .. C_AddOns.GetAddOnMetadata("EVILRises","Version"))
     elseif word == "debug" then
         board.DebugLog.Toggle()
+    elseif word == "banner" then
+        board.Crafting.PreviewBanners()
     else
         showBoard()
     end
