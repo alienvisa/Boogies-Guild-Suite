@@ -3,7 +3,7 @@ local craft = addon.Crafting
 local O, Compat = craft.CraftOrders, craft.Compat
 local log = addon.Log or function() end
 ----------------------------------------------------------------------
--- EVIL Rises - Craft order banners
+-- Boogie's Guild Suite - Craft order banners
 --
 -- A banner at the top of the screen when a guildmate asks me to craft something ("request"), and
 -- when an order of mine is completed ("done", with a reminder of the promised tip). It stays HOLD
@@ -302,7 +302,7 @@ function craft.ResetBanner()
     changed()
 end
 
--- Both banners as they look (/evil banner), from the newest order this client knows.
+-- Both banners as they look (/bgs banner), from the newest order this client knows.
 function craft.PreviewBanners()
     local o = O:Rows("mine")[1] or O:Rows("guild")[1]
     local sample = { id = o and o.id or "preview", item = o and o.item or 2454, n = o and o.n or 1, mode = "mats", tip = 10000,

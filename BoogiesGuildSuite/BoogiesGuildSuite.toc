@@ -1,0 +1,39 @@
+## Interface: 16001
+## Title: Boogie's Guild Suite
+## Notes: Bounties, crafting orders and member profiles inside Guild & Communities, for any guild.
+## Author: Boogie
+## Version: 0.13.0
+## SavedVariables: BoogiesGuildSuiteDB, BoogiesGuildSuiteBounties, BoogiesGuildSuiteCrafting, BoogiesGuildSuiteNetwork
+## OptionalDeps: EVILRises, ZugAndTheZugs
+## IconTexture: Interface\Icons\INV_Misc_Food_22
+## AllowLoadGameType: camelot
+
+Libs\LibStub.lua
+Libs\CallbackHandler-1.0.lua
+Libs\ChatThrottleLib.lua
+Libs\AceComm-3.0.lua
+Libs\LibSerialize.lua
+Libs\LibDeflate.lua
+Debug.lua
+Migrate.lua
+Version.lua
+Comm.lua
+Repair.lua
+Bounty.lua
+Sync.lua
+Network.lua
+Board.lua
+Crafting\Client.lua
+Crafting\ProfCatalogForever.lua
+Crafting\Professions.lua
+Crafting\ProfDirectory.lua
+Crafting\ProfSync.lua
+Crafting\CraftOrders.lua
+Crafting\Sync.lua
+Crafting\Delivery.lua
+Crafting\Page.lua
+Crafting\Banner.lua
+GuildWindow.lua
+MemberGear.lua
+MemberFlyout.lua
+Options.lua

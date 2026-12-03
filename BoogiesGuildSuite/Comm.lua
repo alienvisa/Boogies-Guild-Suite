@@ -1,6 +1,6 @@
 local _, addon = ...
 ----------------------------------------------------------------------
--- EVIL Rises guild messages
+-- Boogie's Guild Suite guild messages
 --
 -- Every sync message is one table with named fields, sent on the guild channel under PREFIX:
 --
@@ -22,7 +22,7 @@ local _, addon = ...
 -- A whisper that bounces ("no player named ...", as across some realms) is sent again on the
 -- guild channel, and that member gets guild messages for LEGACY_FOR seconds.
 --
--- Only the guild gets the guild's data:
+-- Only the guild gets the guild's data (Network.lua sends the bounties shared with other guilds):
 --   - A message goes out only under the guild the player is in, and is dropped under any other.
 --   - A whisper goes only to, and is read only from, a current member: one on the guild roster,
 --     or, until the roster has loaded, one heard on this guild's channel. A member who leaves or
@@ -45,6 +45,7 @@ local logSync = addon.LogSync or noop
 local version, noteVersion = addon.Version or noop, addon.NoteVersion or noop
 
 local PROTOCOL = 2
+-- The prefixes kept their names when EVIL Rises became this addon: copies of it still sync.
 local PREFIX = "EVRSync2"
 local MAX_BYTES = 96000
 -- The old prefixes, the area names their messages map to, and their old size limits.
@@ -142,6 +143,20 @@ function Comm:PeerCaps(sender)
     return peer and peer.caps
 end
 
+-- The guildmates heard within `seconds` who read `area`.
+function Comm:Members(area, seconds)
+    local out, now = {}, GetServerTime()
+    if not guildID() then return out end
+    for key, peer in pairs(peers) do
+        if peer.guild and peer.caps and peer.caps[area] and now - peer.at <= seconds and not gone[key] then out[#out + 1] = key end
+    end
+    table.sort(out)
+    return out
+end
+
+-- Whether the guild roster names `who`.
+function Comm:OnRoster(who) return onRoster(owner(who)) == true end
+
 -- Whether a guildmate said it reads `area` at version `atLeast` (1 by default) or newer.
 function Comm:Supports(sender, area, atLeast)
     local caps = self:PeerCaps(sender)
@@ -178,7 +193,7 @@ local function guardQueued(prefix, priority, guild, key)
         local part = pipe[i]
         local send = part.f
         -- The queue reuses its tables and sets f anew each time.
-        if type(send) ~= "function" or part.evrGuard == send then return end
+        if type(send) ~= "function" or part.bgsGuard == send then return end
         part.f = function(...)
             if not skipped and guildID() == guild and not (key and not isMember(key)) then return send(...) end
             if not skipped then
@@ -188,7 +203,7 @@ local function guardQueued(prefix, priority, guild, key)
             end
             return true
         end
-        part.evrGuard = part.f
+        part.bgsGuard = part.f
     end
 end
 
@@ -400,6 +415,7 @@ local function named(text, format)
         if n == 1 then return found[i] end
     end
 end
+Comm.GuardQueued, Comm.Named, Comm.Secret = guardQueued, named, secret
 local events = CreateFrame("Frame")
 events:RegisterEvent("CHAT_MSG_SYSTEM")
 events:SetScript("OnEvent", function(_, _, text)

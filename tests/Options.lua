@@ -10,6 +10,8 @@ end
 function methods:SetScript(k, fn) self.scripts[k] = fn end
 function methods:SetText(t) self.text = t end
 function methods:SetEnabled(v) self.enabled = v end
+function methods:SetChecked(v) self.checked = v end
+function methods:GetChecked() return self.checked end
 function methods:Hide() self.shown = false end
 function methods:CreateFontString() return widget("FontString") end
 function methods:CreateTexture() return widget("Texture") end
@@ -19,7 +21,7 @@ local function find(caption)
 end
 local function load(addon)
     widgets = {}
-    assert(loadfile("EVILRises/Options.lua"))("EVILRises", addon)
+    assert(loadfile("BoogiesGuildSuite/Options.lua"))("BoogiesGuildSuite", addon)
     return widgets[1]
 end
 local function addon()
@@ -52,7 +54,7 @@ Settings = {
 }
 a = addon()
 local panel = load(a)
-assert(registered.frame == panel and registered.name == "EVIL Rises" and registered.listed and not panel.shown)
+assert(registered.frame == panel and registered.name == "Boogie's Guild Suite" and registered.listed and not panel.shown)
 combat = true
 a.Options.Open()
 assert(not opened and a.printed:find("combat"))
@@ -61,12 +63,12 @@ a.Options.Open()
 assert(opened == 42)
 
 -- Settings are kept for the account, whatever an older version left there.
-EVILRisesDB = nil
+BoogiesGuildSuiteDB = nil
 assert(a.Options.Get("banner") == nil)
 a.Options.Set("banner", { x = 1, y = 2 })
-assert(EVILRisesDB.options.banner.y == 2 and a.Options.Get("banner").x == 1)
-EVILRisesDB = { old = true, options = "none" }
-assert(a.Options.Get("banner") == nil and EVILRisesDB.old)
+assert(BoogiesGuildSuiteDB.options.banner.y == 2 and a.Options.Get("banner").x == 1)
+BoogiesGuildSuiteDB = { old = true, options = "none" }
+assert(a.Options.Get("banner") == nil and BoogiesGuildSuiteDB.old)
 
 -- Moving the banner and putting it back.
 panel.scripts.OnShow(panel)
@@ -86,4 +88,19 @@ panel.OnRefresh()
 a.Options.Set("banner", { x = 5, y = 5 })
 panel.OnDefault()
 assert(a.resets == 2 and a.Options.Get("banner") == nil)
+-- Exchanging bounties with other guilds: on unless switched off.
+local box
+for _, w in ipairs(widgets) do if w.kind == "CheckButton" then box = w end end
+a.Refresh = function() a.refreshed = true end
+BoogiesGuildSuiteDB = nil
+panel.scripts.OnShow(panel)
+assert(box.checked == true)
+box.checked = nil
+box.scripts.OnClick(box)
+assert(a.Options.Get("network") == false and a.refreshed)
+panel.scripts.OnShow(panel)
+assert(box.checked == false)
+box.checked = true
+box.scripts.OnClick(box)
+assert(a.Options.Get("network") == true)
 print("Options: registration, opening, account settings, moving and resetting the banner passed.")

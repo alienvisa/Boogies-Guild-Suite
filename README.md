@@ -1,52 +1,58 @@
-# EVIL Rises
+# Boogie's Guild Suite
 
-EVIL Rises adds a guild Bounty Board to the standard Guild & Communities window in WoW Forever. Select the skull icon below the built-in tabs on the right, or type `/evil`.
+A guild addon for WoW Forever, for any guild. It adds a Bounty Board, Crafting Orders and member profiles to the standard Guild & Communities window.
 
-Choose **Post a bounty** and enter a character name, use your current target, or right-click a player portrait and choose **Create bounty**. Choose a faction, select **Kill on sight**, **Camp**, or both, and set the gold, silver, and copper reward. Add a reason if you want guildmates to know the story.
+It was called EVIL Rises, and also replaces Zug and The Zugs. Your saved bounties, orders and options are taken over when it first loads, and an old copy that still runs is switched off.
 
-Whisper the poster to agree on completion and payment. Posters withdraw their own listings once settled. Open listings expire seven days after posting. Guildmates running this generation of EVIL Rises exchange updates automatically.
+## Bounty Board
+
+Select the skull icon below the built-in tabs on the right of the guild window, or type `/bgs`.
+
+Choose **Post a bounty** and enter a character name, use your current target, or right-click a player portrait and choose **Create bounty**. Choose a faction, select **Kill on sight**, **Camp**, or both, and set the gold, silver, and copper reward. Add a reason if you want to tell the story.
+
+Every bounty shows who posted it and for which guild. Whisper the poster to agree on completion and payment. Posters withdraw their own listings once settled. Open listings expire seven days after posting.
+
+### Bounties of other guilds
+
+Bounties are shared with the other guilds of your faction on your realm that run the addon, and theirs appear on your board. The **All guilds** button switches to your guild's only. Untick **Share with other guilds** when posting to keep a bounty inside your guild. Bounties posted before this version stay inside the guild.
+
+The game gives addons no channel that reaches strangers, so guilds find each other by meeting: when members of two guilds come near each other or group up, they swap bounties by whisper and pass them on to their guildmates. From then on they keep in touch by whisper wherever they are. A bounty reaches a guild yours has not met yet once members of the two meet.
+
+Only shared bounties cross between guilds: the target, faction, class, reward, reason, kind and time, with the poster's name and guild. Nothing crosses between factions. Each guild speaks for itself, but the game cannot prove which guild a stranger belongs to, so agree on payment with the poster before relying on a listing. To leave the exchange, open **Options > AddOns > Boogie's Guild Suite** and untick **Exchange bounties with other guilds**.
 
 ## Crafting Orders
 
 Select the crate beneath the Bounty Board. Search **Recipes** by name or profession, filter by guild coverage, or select a member under **Crafters** to browse what they know. Open a recipe for its materials and source. For recipes that produce an item, choose a quantity, who supplies materials, an optional tip, and either a specific crafter or the whole guild.
 
-Under **Orders**, switch between your requests, orders assigned to you, and open requests you can craft. Accept or decline a request, record materials, and mark delivery complete. Guildmates running version 0.5.4 share profession and order updates automatically.
+Under **Orders**, switch between your requests, orders assigned to you, and open requests you can craft. Accept or decline a request, record materials, and mark delivery complete.
 
-A banner at the top of the screen tells you when a guildmate asks you to craft something, and when an order of yours is completed, with a reminder of the tip you promised. Left-click it to open the order or right-click to dismiss it. Chat messages about orders carry a **[View order]** link. Type `/evil banner` to preview the banners. To move them, open **Options > AddOns > EVIL Rises** (or type `/evil options`) and choose **Move banner**.
+A banner at the top of the screen tells you when a guildmate asks you to craft something, and when an order of yours is completed, with a reminder of the tip you promised. Left-click it to open the order or right-click to dismiss it. Chat messages about orders carry a **[View order]** link. Type `/bgs banner` to preview the banners. To move them, open **Options > AddOns > Boogie's Guild Suite** (or type `/bgs options`) and choose **Move banner**.
 
 ## Member profiles
 
-Left-click a guildmate in the member list to open their native details card and attached gear flyout. Hover over an equipped slot for its item tooltip or drag the model to rotate it. A visible character uses their live appearance. Away or offline members can show a model dressed from their last shared equipment. Profession ranks appear when available. Version 0.5.7 shares each character�s carried gold, silver, and copper with guildmates running EVIL Rises. The flyout shows their last shared balance while offline. Use **Hide gear & professions** beneath the card to collapse the flyout.
+Left-click a guildmate in the member list to open their native details card and attached gear flyout. Hover over an equipped slot for its item tooltip or drag the model to rotate it. A visible character uses their live appearance. Profession ranks appear when available. Each character's carried gold, silver, and copper is shared with guildmates running the addon, and the flyout shows the last shared balance while they are offline. Use **Hide gear & professions** beneath the card to collapse the flyout.
 
-## Install
+## Sync
 
-Extract the release ZIP into `World of Warcraft/_forever_/Interface/AddOns/` and reload the interface. When upgrading manually, replace the old `EVILRises` addon folder. Existing saved variables can stay in place. Use `/evil version` to check the installed version.
-## Raid night and guild business
+Guildmates running the addon sync automatically at login, every 60 seconds, and when they open the guild window. If you missed a bounty or its withdrawal while offline, your board can catch up when the author is back online. Guildmates still on EVIL Rises keep syncing until they update.
 
-- **Chat** opens guild chat. Members who can read officer chat get a second channel there. A filled gold roster crown marks the guild master, and a gold outline marks ranks with officer permissions.
-- **Guild** keeps the calendar, polls, and bulletin together. Under **Raids** you'll find sessions and attendance. Under **Loot** you'll find wishlists, standings, and loot history.
-- **Alliances** holds guild pacts, allied bulletins, and chat.
-- **Recruitment** and **Leadership** give officers tools for trials, ranks, officer notes, and the audit log. Available actions depend on guild permissions.
+Guild data stays in your guild; only shared bounties go further, as above. Messages go out on guild chat's addon channel or by whisper to a guildmate on the current roster, and anything from outside the guild or meant for another guild is ignored. Each guild's records are kept apart: someone who leaves gets nothing more, and when you change guilds only your own character's data is shared with the new one.
 
-Guildmates running EVIL Rises sync automatically at login, every 60 seconds, and when they open the guild window. If you missed a bounty or its withdrawal while offline, your board can catch up when the author is back online.
+If a guildmate runs a newer version than you, a reminder to update appears in your chat window, then again every 30 minutes until you update. Only you see it.
 
-Sync data stays in your guild. Messages go out on guild chat's addon channel or by whisper to a guildmate on the current roster, and anything from outside the guild or meant for another guild is ignored. Each guild's records are kept apart: someone who leaves gets nothing more, and when you change guilds only your own character's data is shared with the new one.
+## Commands
 
-If a guildmate runs a newer version of EVIL Rises than you, a reminder to update appears in your chat window, then again every 30 minutes until you update. Only you see it.
-
-## Commands and options
-
-- `/evil` or `/evilrises` opens or closes the guild window. Your guild keybind and guild menu button work too.
-- `/evil version` shows the installed addon version.
-- `/evil debug` opens or closes the debug log. It lists the addon's last 500 events since login: sync messages sent and received, messages it ignored and why, and actions such as posting a bounty or accepting a craft order. Tick **Sync only** to see just the sync traffic, choose **Copy log** and press Ctrl+C to copy it into a bug report, or choose **Pause** to stop recording.
+- `/bgs` or `/boogie` opens the guild window on the Bounty Board.
+- `/bgs version` shows the installed addon version.
+- `/bgs options` opens the addon's page in the game's options.
+- `/bgs banner` previews the crafting banners.
+- `/bgs debug` opens or closes the debug log. It lists the addon's last 500 events since login: sync messages sent and received, messages it ignored and why, and actions such as posting a bounty or accepting a craft order. Tick **Sync only** to see just the sync traffic, choose **Copy log** and press Ctrl+C to copy it into a bug report, or choose **Pause** to stop recording.
 
 ## Download and install
 
-[Download the EVIL Rises ZIP from GitHub Releases](https://github.com/alienvisa/EVIL-Rises/releases/latest). With the game closed, unzip the download and copy the `EVILRises` folder into `World of Warcraft/_forever_/Interface/AddOns/`. Check that `AddOns/EVILRises/EVILRises.toc` is in place, then enable **EVIL Rises** in the character screen's AddOns list.
+[Download the ZIP from GitHub Releases](https://github.com/alienvisa/Boogies-Guild-Suite/releases/latest). With the game closed, unzip it into `World of Warcraft/_forever_/Interface/AddOns/`, replacing what is there. It holds two folders: `BoogiesGuildSuite`, the addon, and `EVILRises`, which only carries over the saved data of the old addon and can be deleted afterwards. Enable **Boogie's Guild Suite** in the character screen's AddOns list. If you used Zug and The Zugs, leave it enabled for one login so its data can be taken over.
 
-Found a bug or have an idea for the guild? [Open an issue on GitHub](https://github.com/alienvisa/EVIL-Rises/issues).
-
-*Stay ticklin and stay evil.*
+Found a bug or have an idea? [Open an issue on GitHub](https://github.com/alienvisa/Boogies-Guild-Suite/issues).
 
 ## Contributing and releases
 
@@ -54,7 +60,7 @@ Use a Conventional Commit PR title, such as `feat(roster): add filters` or
 `fix: repair guild sync`, to choose the release bump. Prefer squash merging with
 the PR title as the commit subject. GitHub's default merge commit also carries
 the PR title on the first line of its body. PR CI previews the bump from the
-title and checks Lua 5.1 syntax, guild sync, bounty expiry, chat permissions, versioning, release recovery, and
+title and checks Lua 5.1 syntax, guild sync, bounty expiry, versioning, release recovery, and
 the install ZIP.
 
 In GitHub, enable squash merging, set the default squash commit message to
@@ -76,7 +82,7 @@ including ordinary commit titles, default to patch. The largest bump applies if
 several commits accumulated since the last release.
 
 After publishing, GitHub Actions opens or updates a PR to sync the version in
-`EVILRises/EVILRises.toc`. Enable **Allow GitHub Actions to create and approve pull
+`BoogiesGuildSuite/BoogiesGuildSuite.toc`. Enable **Allow GitHub Actions to create and approve pull
 requests** in **Settings → Actions → General**. Approve the bot PR's CI run if
 GitHub requires it, then merge the PR with its original title. A merge that only
 syncs the TOC version does not publish another release.
@@ -99,12 +105,3 @@ upload history, including pending files, and the run's **release-files** artifac
   `curseforge-upload.json`. Rerun the job.
 - If you confirm CurseForge accepted no file, remove `curseforge-attempt.json`
   from the draft and rerun the job.
-
-### Parity with the sister addon
-
-Every hour and after each push to `main`, the Parity workflow looks for changes in the
-sister addon's repository. It translates the names and opens or updates one pull request.
-Versions stay independent. Approve the PR's CI run, then merge it with the
-`Parity-Source` lines intact. Conflicts, workflow changes, and unexplained differences
-are listed in an issue titled **Parity needs attention**. To refuse a change, add its full
-commit hash to `scripts/parity-skip.txt`.

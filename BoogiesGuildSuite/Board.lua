@@ -45,16 +45,22 @@ function board.Build(page)
     scroll:SetScript("OnSizeChanged", function(_, width) child:SetWidth(math.max(1,width)) end)
     local empty = label(child, "No open bounties.", 2, -4, "GameFontDisable")
     local rows = {}
+    local guildOnly, filter
     function page:Refresh()
         local items = {}
+        local own, mine = board.Owner(), GetGuildInfo("player") or ""
         for author, sheet in pairs(board.Records() or {}) do
             for index, post in ipairs(sheet.posts) do
-                items[#items+1] = {author=author, post=post, index=index}
+                items[#items+1] = {author=author, guild=mine, post=post, index=index, mine=author==own}
             end
         end
+        -- Those of other guilds (Network.lua).
+        for _, item in ipairs(not guildOnly and board.Network and board.Network.Bounties() or {}) do items[#items+1] = item end
+        filter:SetText(guildOnly and "My guild" or "All guilds")
         table.sort(items, function(a,b)
             if a.post.time ~= b.post.time then return a.post.time > b.post.time end
             if a.author ~= b.author then return a.author < b.author end
+            if a.guild ~= b.guild then return a.guild < b.guild end
             return a.index < b.index
         end)
         local offset = 0
@@ -78,9 +84,10 @@ function board.Build(page)
             row:SetPoint("TOPLEFT",0,-offset)
             row:SetPoint("TOPRIGHT",0,-offset)
             row.title:SetText(p.target .. "   " .. p.faction .. (p.class ~= "" and "  " .. p.class or ""))
-            row.meta:SetText(board.modes[p.mode] .. "    " .. p.reward .. "    Posted by " .. item.author)
+            row.meta:SetText(board.modes[p.mode] .. "    " .. p.reward .. "    Posted by " .. item.author
+                .. (item.guild ~= "" and "  |cff40ff40<" .. item.guild .. ">|r" or ""))
             row.reason:SetText(p.reason)
-            row.withdraw:SetShown(item.author == board.Owner())
+            row.withdraw:SetShown(item.mine == true)
             local height = 45 + row.reason:GetStringHeight()
             row:SetHeight(height)
             offset = offset + height
@@ -130,13 +137,14 @@ function board.Build(page)
         box.Text:SetText(text)
         return box
     end
-    local kos, camp = check("Kill on sight",10), check("Camp",134)
+    local kos, camp, share = check("Kill on sight",10), check("Camp",134), check("Share with other guilds",210)
     function page:Compose(info)
         list:Hide()
         form:Show()
         for _, box in ipairs({name,reason,gold,silver,copper}) do box:SetText("") end
         kos:SetChecked(true)
         camp:SetChecked(false)
+        share:SetChecked(true)
         resolved,class=nil,nil
         setFaction(UnitFactionGroup("player")=="Alliance" and "Horde" or "Alliance")
         status:SetText("")
@@ -152,7 +160,7 @@ function board.Build(page)
         resolve()
         local mode = kos:GetChecked() and (camp:GetChecked() and "both" or "kos") or (camp:GetChecked() and "camp")
         local amount = gold:GetNumber()*10000 + silver:GetNumber()*100 + copper:GetNumber()
-        local err = board:Post(name:GetText(),amount,reason:GetText(),mode,faction,class)
+        local err = board:Post(name:GetText(),amount,reason:GetText(),mode,faction,class,not share:GetChecked())
         if err then status:SetText(err) else page:List() end
     end)
     button(form,"Cancel",76,120,-249,function() page:List() end)
@@ -160,8 +168,19 @@ function board.Build(page)
     local how = button(list,"How to post",100,129,-35,function(self)
         GameTooltip:SetOwner(self,"ANCHOR_RIGHT")
         GameTooltip:SetText("Creating a bounty")
-        GameTooltip:AddLine("Enter any target name, choose Use target, or right-click a player portrait and choose Create bounty. Set a faction, action and reward of at least one copper. You can add a reason.",1,1,1,true)
+        GameTooltip:AddLine("Enter any target name, choose Use target, or right-click a player portrait and choose Create bounty. Set a faction, action and reward of at least one copper. You can add a reason. Untick Share with other guilds to keep it inside your guild.",1,1,1,true)
         GameTooltip:Show()
     end)
     how:SetScript("OnLeave",function() GameTooltip:Hide() end)
+    filter = button(list,"All guilds",100,236,-35,function()
+        guildOnly = not guildOnly
+        page:Refresh()
+    end)
+    filter:SetScript("OnEnter",function(self)
+        GameTooltip:SetOwner(self,"ANCHOR_RIGHT")
+        GameTooltip:SetText(guildOnly and "Showing my guild's bounties" or "Showing every guild's bounties")
+        GameTooltip:AddLine("Guilds of your faction share bounties when their members meet, group up or whisper. Click to switch.",1,1,1,true)
+        GameTooltip:Show()
+    end)
+    filter:SetScript("OnLeave",function() GameTooltip:Hide() end)
 end

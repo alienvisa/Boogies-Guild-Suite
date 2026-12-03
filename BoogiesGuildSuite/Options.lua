@@ -2,18 +2,18 @@ local _, addon = ...
 local craft = addon.Crafting
 local log = addon.Log or function() end
 ----------------------------------------------------------------------
--- EVIL Rises - the addon's page in the game's Options window, under AddOns.
+-- Boogie's Guild Suite - the addon's page in the game's Options window, under AddOns.
 --
--- Settings are kept for the whole account, in EVILRisesDB.options. Each section below starts with
+-- Settings are kept for the whole account, in BoogiesGuildSuiteDB.options. Each section below starts with
 -- section() and places its controls beneath it.
 ----------------------------------------------------------------------
 local Options = {}
 addon.Options = Options
 
 local function store()
-    if type(EVILRisesDB) ~= "table" then EVILRisesDB = {} end
-    if type(EVILRisesDB.options) ~= "table" then EVILRisesDB.options = {} end
-    return EVILRisesDB.options
+    if type(BoogiesGuildSuiteDB) ~= "table" then BoogiesGuildSuiteDB = {} end
+    if type(BoogiesGuildSuiteDB.options) ~= "table" then BoogiesGuildSuiteDB.options = {} end
+    return BoogiesGuildSuiteDB.options
 end
 function Options.Get(key) return store()[key] end
 function Options.Set(key, value) store()[key] = value end
@@ -52,7 +52,7 @@ local function section(caption, about, y)
     return note
 end
 
-local title = text("GameFontHighlightHuge", "EVIL Rises")
+local title = text("GameFontHighlightHuge", "Boogie's Guild Suite")
 title:SetPoint("TOPLEFT", 14, -16)
 local version = text("GameFontDisableSmall")
 version:SetPoint("LEFT", title, "RIGHT", 10, -2)
@@ -68,10 +68,25 @@ reset:SetPoint("LEFT", move, "RIGHT", 8, 0)
 local status = text("GameFontNormal")
 status:SetPoint("TOPLEFT", move, "BOTTOMLEFT", 0, -10)
 
+----------------------------------------------------------------------
+-- Bounties of other guilds
+----------------------------------------------------------------------
+local aboutNetwork = section("Bounty Board", "Bounties shared with other guilds of your faction, and theirs on your board.", -190)
+local network = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+network:SetSize(26, 26)
+network:SetPoint("TOPLEFT", aboutNetwork, "BOTTOMLEFT", -4, -10)
+local networkText = text("GameFontHighlight", "Exchange bounties with other guilds")
+networkText:SetPoint("LEFT", network, "RIGHT", 4, 0)
+network:SetScript("OnClick", function(self)
+    Options.Set("network", self:GetChecked() and true or false)
+    if addon.Refresh then addon.Refresh() end
+end)
+
 function Options.Refresh()
     local moving = craft.BannerMoving()
     version:SetText(addon.Version and addon.Version() or "")
     move:SetText(moving and "Done moving" or "Move banner")
+    network:SetChecked(Options.Get("network") ~= false)
     reset:SetEnabled(Options.Get("banner") ~= nil)
     status:SetText(moving and "Drag the banner where you want it, then right-click it." or "")
 end
@@ -83,11 +98,11 @@ panel.OnCommit, panel.OnRefresh = function() end, function() end
 function panel.OnDefault() craft.ResetBanner() end
 
 if Settings and Settings.RegisterCanvasLayoutCategory and Settings.RegisterAddOnCategory then
-    category = Settings.RegisterCanvasLayoutCategory(panel, "EVIL Rises")
+    category = Settings.RegisterCanvasLayoutCategory(panel, "Boogie's Guild Suite")
     Settings.RegisterAddOnCategory(category)
 end
 
--- Opens the page (/evil options). The client does not let addons open its Options in combat.
+-- Opens the page (/bgs options). The client does not let addons open its Options in combat.
 function Options.Open()
     if not (category and Settings.OpenToCategory) then return end
     if InCombatLockdown() then

@@ -13,7 +13,7 @@ function Compat.TradePartner()
     if first then return last and last ~= "" and first .. " " .. last or first end
 end
 function craft:SafeCall(fn,...) return securecallfunction(fn,...) end
-function craft:Print(msg) print("|cffc2d65e[EVIL Rises]|r " .. msg) end
+function craft:Print(msg) print("|cffc2d65e[Boogie's Guild Suite]|r " .. msg) end
 function craft:RealmName() return GetRealmName() end
 function craft.Finite(v)
     local n=tonumber(v)
@@ -160,11 +160,11 @@ end
 -- A chat link to a craft order, and the order a link names. The client hands an "addon" link to
 -- addons and does nothing else with it.
 function Compat.OrderLink(id, caption)
-    return "|Haddon:EVILRises:order:" .. id .. "|h" .. caption .. "|h"
+    return "|Haddon:BoogiesGuildSuite:order:" .. id .. "|h" .. caption .. "|h"
 end
 function Compat.OrderFromLink(link)
     if Compat.IsSecret(link) or type(link) ~= "string" then return nil end
-    return link:match("^addon:EVILRises:order:(.+)$")
+    return link:match("^addon:BoogiesGuildSuite:order:(.+)$")
 end
 
 -- Puts a link into the open chat box, or opens chat with it.

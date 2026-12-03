@@ -57,7 +57,7 @@ class GitHub:
             payload={
                 "tag_name": tag,
                 "target_commitish": source,
-                "name": f"EVIL Rises {tag}",
+                "name": f"Boogie's Guild Suite {tag}",
                 "body": changelog,
                 "draft": True,
             },

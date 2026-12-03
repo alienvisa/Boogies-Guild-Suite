@@ -101,7 +101,7 @@ local function attach()
     bountyPage, craftPage = makePage(), makePage()
     page = bountyPage
     tab = CreateFrame("CheckButton",nil,host,"CommunitiesFrameTabTemplate")
-    tab.Icon:SetTexture("Interface\\AddOns\\EVILRises\\BountySkull")
+    tab.Icon:SetTexture("Interface\\AddOns\\BoogiesGuildSuite\\BountySkull")
     tab.tooltip = "Bounty Board"
     tab:SetScript("OnClick",function(self)
         RightSideTabMixin.OnClick(self)
@@ -182,12 +182,14 @@ if SetItemRef and hooksecurefunc then
         if recipe and craft.ProfCatalog and craft.ProfCatalog.recipes[recipe] then showBoard(nil, recipe) end
     end)
 end
-SLASH_EVILRISES1 = "/evil"
-SLASH_EVILRISES2 = "/evilrises"
-SlashCmdList.EVILRISES = function(command)
+SLASH_BOOGIESGUILDSUITE1 = "/bgs"
+SLASH_BOOGIESGUILDSUITE2 = "/boogie"
+-- From when this was EVIL Rises.
+SLASH_BOOGIESGUILDSUITE3 = "/evil"
+SlashCmdList.BOOGIESGUILDSUITE = function(command)
     local word = command:lower():match("^%s*(%S*)%s*$")
     if word == "version" then
-        print("EVIL Rises " .. C_AddOns.GetAddOnMetadata("EVILRises","Version"))
+        print("Boogie's Guild Suite " .. C_AddOns.GetAddOnMetadata("BoogiesGuildSuite","Version"))
     elseif word == "debug" then
         board.DebugLog.Toggle()
     elseif word == "banner" then

@@ -21,7 +21,7 @@ local O = { trade = {}, MailRows = function() return rows end, OrdersWith = func
     FillMail = function(_, row) filled = row end, ToHand = function() return {}, 0 end, PutItems = noop }
 local addon = { Crafting = { CraftOrders = O, Compat = { GetItemInfo = function(id) return "Item " .. id end } } }
 GetTradePlayerItemLink, ClickTradeButton, GetMoney = noop, noop, function() return 0 end
-assert(loadfile("EVILRises/Crafting/Delivery.lua"))("EVILRises", addon)
+assert(loadfile("BoogiesGuildSuite/Crafting/Delivery.lua"))("BoogiesGuildSuite", addon)
 local function under(parent)
     local out = {}
     for _, w in ipairs(widgets) do

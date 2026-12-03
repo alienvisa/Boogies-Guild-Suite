@@ -1,7 +1,7 @@
 local _, addon = ...
 local craft = addon.Crafting
 ----------------------------------------------------------------------
--- EVIL Rises - Craft orders (issue #389)
+-- Boogie's Guild Suite - Craft orders (issue #389)
 --
 -- A member asks the guild's crafters to make an item. The order is open to every guildmate until
 -- one accepts, or sent to one crafter (who may decline it back to everyone). The author brings the

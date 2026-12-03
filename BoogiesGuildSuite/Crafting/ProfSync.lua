@@ -1,7 +1,7 @@
 local _, addon = ...
 local craft = addon.Crafting
 ----------------------------------------------------------------------
--- EVIL Rises - Profession sync (WoW: Forever, issue #31)
+-- Boogie's Guild Suite - Profession sync (WoW: Forever, issue #31)
 --
 -- The "prof" SyncService domain. A member announces a summary: rank, max, specialization
 -- and a hash of the recipe list, per profession. A guildmate whose stored hash differs asks

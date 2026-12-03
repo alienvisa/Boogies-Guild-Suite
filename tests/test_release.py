@@ -82,7 +82,7 @@ class ReleaseTests(unittest.TestCase):
             git('init', '-b', 'main')
             git('config', 'user.email', 'test@example.com')
             git('config', 'user.name', 'Release Test')
-            toc = repo / 'EVILRises' / 'EVILRises.toc'
+            toc = repo / 'BoogiesGuildSuite' / 'BoogiesGuildSuite.toc'
             toc.parent.mkdir()
             toc.write_text('## Interface: 16001\n## Version: 0.4.5\n', encoding='utf-8')
             git('add', '.')
@@ -117,7 +117,7 @@ class ReleaseTests(unittest.TestCase):
         }}
         with tempfile.TemporaryDirectory() as folder:
             directory = Path(folder)
-            package = Mock(archive=directory / 'EVILRises-v0.4.5.zip')
+            package = Mock(archive=directory / 'BoogiesGuildSuite-v0.4.5.zip')
             package.metadata.return_value = {'releases': []}
             with (
                 patch('scripts.release.stable_tags', return_value=['v0.4.5']),
@@ -144,7 +144,7 @@ class ReleaseTests(unittest.TestCase):
         }
         with tempfile.TemporaryDirectory() as folder:
             directory = Path(folder)
-            package = Mock(archive=directory / 'EVILRises-v0.5.0.zip', changelog='notes')
+            package = Mock(archive=directory / 'BoogiesGuildSuite-v0.5.0.zip', changelog='notes')
             package.metadata.return_value = {'releases': []}
             with (
                 patch('scripts.release.stable_tags', return_value=['v0.4.4']),
@@ -162,7 +162,7 @@ class ReleaseTests(unittest.TestCase):
         github = Mock()
         github.releases.return_value = {
             'v0.4.5': {'draft': False, 'prerelease': False, 'assets': [
-                {'name': 'EVILRises-v0.4.5.zip', 'state': 'uploaded'},
+                {'name': 'BoogiesGuildSuite-v0.4.5.zip', 'state': 'uploaded'},
                 {'name': 'release.json', 'state': 'uploaded'},
             ]},
         }
@@ -174,6 +174,21 @@ class ReleaseTests(unittest.TestCase):
             prepare(github, Path('unused'))
         github.reserve.assert_not_called()
 
+    def test_a_release_under_the_old_name_is_complete(self):
+        github = Mock()
+        github.releases.return_value = {
+            'v0.4.5': {'draft': False, 'prerelease': False, 'assets': [
+                {'name': name, 'state': 'uploaded'}
+                for name in ('EVILRises-v0.4.5.zip', 'release.json', 'curseforge-upload.json')
+            ]},
+        }
+        with (
+            patch('scripts.release.stable_tags', return_value=['v0.4.5']),
+            patch('scripts.release.release_source', return_value='tagged-sha'),
+            patch('scripts.release.next_tag', return_value=None),
+        ):
+            self.assertIsNone(prepare(github, Path('unused')))
+
     def test_publish_binds_the_receipt_to_the_tagged_commit(self):
         github = Mock()
         github.release.return_value.tag = 'v0.5.0'
@@ -182,7 +197,7 @@ class ReleaseTests(unittest.TestCase):
             metadata = directory / 'release.json'
             metadata.write_text(json.dumps({'releases': []}), encoding='utf-8')
             github.release.return_value.download.side_effect = [
-                directory / 'EVILRises-v0.5.0.zip', metadata,
+                directory / 'BoogiesGuildSuite-v0.5.0.zip', metadata,
             ]
             package = Mock(interface=16001, sha256='b' * 64)
             package.metadata.return_value = {'releases': []}

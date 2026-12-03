@@ -71,8 +71,8 @@ local function client(first, surname, guild)
     env._G = env
     c.env = env
     for _, file in ipairs(FILES) do
-        local chunk = assert(loadfile("EVILRises/" .. file .. ".lua"))
-        setfenv(chunk, env)("EVILRises", c)
+        local chunk = assert(loadfile("BoogiesGuildSuite/" .. file .. ".lua"))
+        setfenv(chunk, env)("BoogiesGuildSuite", c)
     end
     -- Everything that reaches this client, whole.
     c.codec, c.wire = env.LibStub("EVRFeatures-LibSerialize"), env.LibStub("LibDeflate")

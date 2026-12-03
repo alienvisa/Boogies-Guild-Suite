@@ -2,9 +2,9 @@
 -- Taking orders, what a trade or a mail delivers, and changing or withdrawing an order.
 strmatch = string.match
 local function noop() end
-dofile("EVILRises/Libs/LibStub.lua")
-dofile("EVILRises/Libs/LibSerialize.lua")
-dofile("EVILRises/Libs/LibDeflate.lua")
+dofile("BoogiesGuildSuite/Libs/LibStub.lua")
+dofile("BoogiesGuildSuite/Libs/LibSerialize.lua")
+dofile("BoogiesGuildSuite/Libs/LibDeflate.lua")
 local codec, wire = LibStub("EVRFeatures-LibSerialize"), LibStub("LibDeflate")
 local now, packets, pending = 2000000, {}, {}
 local FILES = { "Debug", "Version", "Comm", "Repair", "Bounty", "Sync", "Crafting/Client", "Crafting/ProfCatalogForever",
@@ -77,7 +77,7 @@ local function client(first, surname)
     }, { __index = _G })
     c.env = env
     for _, file in ipairs(FILES) do
-        setfenv(assert(loadfile("EVILRises/" .. file .. ".lua")), env)("EVILRises", c)
+        setfenv(assert(loadfile("BoogiesGuildSuite/" .. file .. ".lua")), env)("BoogiesGuildSuite", c)
     end
     c.Crafting.BindGuild()
     c.O = c.Crafting.CraftOrders
@@ -547,8 +547,8 @@ a.env.GetNumGuildMembers = function() return 1 end
 a.env.GetGuildRosterInfo = function() return b.name, nil, nil, nil, nil, nil, nil, nil, true, nil, "MAGE" end
 o = taken(1)
 local line = a.said[#a.said]
-assert(line:find("^|cffc2d65e%[EVIL Rises%]|r |cff3fc7ebSecond Lemon|r|cff5fe05f accepted your order for |r"))
-local id = line:match("|H(addon:EVILRises:order:[^|]+)|h|cffe8f25a%[View order%]|r|h$")
+assert(line:find("^|cffc2d65e%[Boogie's Guild Suite%]|r |cff3fc7ebSecond Lemon|r|cff5fe05f accepted your order for |r"))
+local id = line:match("|H(addon:BoogiesGuildSuite:order:[^|]+)|h|cffe8f25a%[View order%]|r|h$")
 assert(id and a.Crafting.Compat.OrderFromLink(id) == o.id)
 assert(not a.Crafting.Compat.OrderFromLink("addon:Other:order:1") and not a.Crafting.Compat.OrderFromLink("item:1"))
 assert(select(2, line:gsub("|c", "")) == select(2, line:gsub("|r", "")))

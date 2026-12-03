@@ -2,9 +2,9 @@
 strmatch = string.match
 local function noop() end
 CreateFrame = function() return {SetScript=noop, RegisterEvent=noop} end
-dofile("EVILRises/Libs/LibStub.lua")
-dofile("EVILRises/Libs/LibSerialize.lua")
-dofile("EVILRises/Libs/LibDeflate.lua")
+dofile("BoogiesGuildSuite/Libs/LibStub.lua")
+dofile("BoogiesGuildSuite/Libs/LibSerialize.lua")
+dofile("BoogiesGuildSuite/Libs/LibDeflate.lua")
 local now, packets, pending = 2000000, {}, {}
 local function client(first, surname, guild)
     local c = {guild=guild, name=first.." "..surname}
@@ -25,8 +25,8 @@ local function client(first, surname, guild)
     },{__index=_G})
     c.env=env
     for _,file in ipairs({"Debug","Comm","Repair","Bounty","Sync"}) do
-        local chunk=assert(loadfile("EVILRises/"..file..".lua"))
-        setfenv(chunk,env)("EVILRises",c)
+        local chunk=assert(loadfile("BoogiesGuildSuite/"..file..".lua"))
+        setfenv(chunk,env)("BoogiesGuildSuite",c)
     end
     return c
 end

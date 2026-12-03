@@ -18,6 +18,7 @@ local function clean(s, size)
     if type(s) ~= "string" then return "" end
     return s:gsub("[|%c]", ""):sub(1, size):match("^%s*(.-)%s*$")
 end
+board.Clean = clean
 
 function board.GuildID()
     local id = IsInGuild() and C_Club.GetGuildClubId()
@@ -27,20 +28,9 @@ end
 local function records()
     local id = board.GuildID()
     if not id then return end
-    EVILRisesBounties = EVILRisesBounties or {}
-    local data = EVILRisesBounties[id]
-    if not data then data = {}; EVILRisesBounties[id] = data end
-    local guild = GetGuildInfo("player")
-    if guild and not data.imported then
-        local realm = GetRealmName() or ""
-        local legacy = EVRFeaturesDB and EVRFeaturesDB[guild .. "-" .. realm]
-        for author, sheet in pairs(legacy and legacy.bounties or {}) do
-            local suffix = "-" .. realm
-            local name = realm ~= "" and author:sub(-#suffix) == suffix and author:sub(1,-#suffix-1) or author
-            board.Import(data, owner(name), sheet)
-        end
-        data.imported = true
-    end
+    BoogiesGuildSuiteBounties = BoogiesGuildSuiteBounties or {}
+    local data = BoogiesGuildSuiteBounties[id]
+    if not data then data = {}; BoogiesGuildSuiteBounties[id] = data end
     data.authors = data.authors or {}
     return data.authors
 end
@@ -48,6 +38,7 @@ board.Records = records
 local function refresh()
     if board.page and board.page:IsVisible() then board.page:Refresh() end
 end
+board.Refresh = refresh
 
 local function prune(sheet, now)
     local removed, earliest = false, nil
@@ -96,6 +87,7 @@ local function save(key, sheet)
     sheet.rev = math.max(GetServerTime(), sheet.rev + 1)
     records()[key] = sheet
     board:Broadcast()
+    if sheet.shared and board.Network then board.Network.Push() end
     refresh()
 end
 
@@ -155,7 +147,8 @@ local function matchName(text)
     end
 end
 
-function board:Post(target, copper, reason, mode, faction, class)
+-- A post reaches the other guilds of this faction too (Network.lua), unless `guildOnly`.
+function board:Post(target, copper, reason, mode, faction, class, guildOnly)
     local data = records()
     if not data then return "Join a guild and reload to post a bounty." end
     target, reason = clean(target, 72), clean(reason, 180)
@@ -169,7 +162,8 @@ function board:Post(target, copper, reason, mode, faction, class)
     if #sheet.posts >= limit then return "Withdraw an open bounty before posting another." end
     log("Bounty", "Posted a bounty on %s", target)
     table.insert(sheet.posts, 1, { target = target, reward = money(copper), copper = copper, class = clean(class, 40), reason = reason, mode = mode,
-        faction = faction, time = GetServerTime() })
+        faction = faction, time = GetServerTime(), shared = not guildOnly or nil })
+    if not guildOnly then sheet.shared = true end
     save(key, sheet)
 end
 
@@ -210,10 +204,10 @@ function board.Import(bucket, author, sheet)
         if now < p.time + lifetime then
             posts[#posts+1] = {target=clean(p.target,72), faction=p.faction, class=clean(p.class,40),
                 reward=reward, copper=validCopper(p.copper) and p.copper or nil, mode=p.mode,
-                reason=clean(p.reason,180), time=p.time}
+                reason=clean(p.reason,180), time=p.time, shared=p.shared==true or nil}
         end
     end
-    data[author] = { rev=sheet.rev, posts=posts }
+    data[author] = { rev=sheet.rev, posts=posts, shared=sheet.shared==true or nil }
     return true
 end
 
