@@ -4,15 +4,17 @@ local orders = craft.CraftOrders
 
 -- Keep delivery available while the guild window is closed. Filling the trade
 -- or mail is a player click; the native confirmation still completes it.
-local function deliveryBar(parent, rows, submit)
+-- `caption(row)` is what the button does for the picked order; `below` a row of tabs under the window.
+local function deliveryBar(parent, rows, submit, caption, below)
     local bar=CreateFrame("Frame",nil,parent)
-    bar:SetPoint("TOPLEFT",parent,"BOTTOMLEFT",4,0)
-    bar:SetSize(302,28)
+    if below then bar:SetPoint("TOPLEFT",below,"BOTTOMLEFT",0,-6)
+    else bar:SetPoint("TOPLEFT",parent,"BOTTOMLEFT",4,0) end
+    bar:SetSize(324,28)
     local picker=CreateFrame("DropdownButton",nil,bar,"WowStyle1DropdownTemplate")
     picker:SetPoint("LEFT")
     picker:SetWidth(184)
     local send=CreateFrame("Button",nil,bar,"UIPanelButtonTemplate")
-    send:SetSize(110,22)
+    send:SetSize(136,22)
     send:SetPoint("LEFT",picker,"RIGHT",4,0)
     local selected
     local function current()
@@ -20,22 +22,26 @@ local function deliveryBar(parent, rows, submit)
         for _,row in ipairs(list) do if row.o.id==selected then return row end end
         return list[1]
     end
+    local function label()
+        local row=current()
+        if row then send:SetText(caption(row)) end
+    end
     picker:SetupMenu(function(_,root)
         for _,row in ipairs(rows()) do
             local name=craft.Compat.GetItemInfo(row.o.item) or ("Item #"..row.o.item)
             root:CreateRadio(name.." x"..row.o.n,function()
                 local picked=current()
                 return picked and picked.o.id==row.o.id
-            end,function() selected=row.o.id end)
+            end,function() selected=row.o.id;label() end)
         end
     end)
     send:SetScript("OnClick",function()
         local row=current()
         if row then submit(row) end
     end)
-    return function(caption)
-        bar:SetShown(caption~=nil and current()~=nil)
-        if bar:IsShown() then send:SetText(caption);picker:GenerateMenu() end
+    return function(open)
+        bar:SetShown(open and current()~=nil)
+        if bar:IsShown() then label();picker:GenerateMenu() end
     end
 end
 local trade,mail
@@ -48,13 +54,15 @@ orders.uiTrade=function(open)
             orders.trade.pick=row.o.id
             orders:PutItems(wants,slots,ClickTradeButton)
             if tip>0 and GetMoney()>=tip then SetTradeMoney(tip);orders.trade.tipPut=true end
-        end)
+        end,function() return "Fill trade" end)
     end
-    if trade then trade(open and "Fill trade" or nil) end
+    if trade then trade(open) end
 end
+local MAIL={tip="Pay Crafting Tip",mats="Mail Materials",done="Mail Crafted Items"}
 orders.uiMail=function(open)
     if not mail and open and MailFrame then
-        mail=deliveryBar(MailFrame,function() return orders:MailRows() end,function(row) orders:FillMail(row) end)
+        mail=deliveryBar(MailFrame,function() return orders:MailRows() end,function(row) orders:FillMail(row) end,
+            function(row) return MAIL[row.act] end,MailFrameTab1)
     end
-    if mail then mail(open and "Prepare mail" or nil) end
+    if mail then mail(open) end
 end

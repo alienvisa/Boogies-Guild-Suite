@@ -847,7 +847,7 @@ function craft.Build(page)
             return crafter .. " is crafting it. The order completes when it is delivered."
         elseif state == "done" then
             if o.who == me and (o.tip or 0) > 0 and not o.paid then
-                return "Completed. If you have not paid the tip yet, the bar on the mail window fills it in.", true
+                return "Completed. If you have not paid the tip yet, Pay Crafting Tip on the mail window fills it in.", true
             end
             return "Completed."
         elseif state == "expired" then
