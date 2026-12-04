@@ -43,6 +43,7 @@ CraftOrders.HAVE_MAX  = 60                 -- orders in one answer to a login
 CraftOrders.MAX_RG    = 8                  -- reagents of one recipe
 CraftOrders.FUTURE    = 300                -- seconds a peer's clock may run ahead
 CraftOrders.ANSWER_EVERY = 120             -- at most one answer to logins every two minutes
+CraftOrders.HEARD_FOR    = 900             -- seconds a change applied is known, so its second copy is not
 CraftOrders.TAKEOVER  = 60                 -- seconds two acceptances count as "at once"
 CraftOrders.SUMMARY_EVERY = 180            -- seconds between summaries of the orders I speak for
 CraftOrders.SUM_MAX   = 100                -- orders in one summary or request
@@ -530,6 +531,57 @@ local function publish(act, data, options)
     if craft.SyncService then craft.SyncService:Publish(DOMAIN, act, data, options) end
 end
 
+-- A guild channel may not carry every member's messages to every other: on Forever, one member's
+-- addon messages on it reached nobody, while their whispers and guild chat did. So each change to an
+-- order also goes by whisper to the members it concerns; one who hears it twice keeps the first.
+local WHISPER_CRAFTERS = 10
+-- The guild roster by member key, read once for a round of whispers.
+local function readRoster()
+    local D = craft.ProfDirectory
+    local ok, roster = pcall(function() return D and D.Roster and D.Roster() end)
+    return ok and type(roster) == "table" and roster or {}
+end
+-- Whether `key` can be whispered: known to run this addon, and not offline by the roster.
+local function whisperable(key, roster)
+    local w = roster[key]
+    if w and w.online == false then return false end
+    return addon.Comm ~= nil and addon.Comm:WhisperName(key) ~= nil
+end
+-- Whether order `o` concerns `key`: its author, its crafter, the one asked, or, while it is open to
+-- everyone, a guildmate who knows the recipe.
+local function concerns(o, key)
+    if key == o.who or key == o.cr or key == o.to then return true end
+    return not o.to and not o.cr and CraftOrders:CanCraft(o.item, key)
+end
+-- The members order `o` concerns, but me, that a whisper can reach.
+local function concerned(o)
+    local me, keys, seen, roster = CraftOrders:MyKey(), {}, {}, readRoster()
+    local function add(key)
+        if not key or key == me or seen[key] then return end
+        seen[key] = true
+        if whisperable(key, roster) then keys[#keys + 1] = key end
+    end
+    add(o.who)
+    add(o.cr)
+    add(o.to)
+    if not o.to and not o.cr then
+        local crafters = 0
+        for _, c in ipairs(CraftOrders:CraftersOf(o.item)) do
+            if crafters >= WHISPER_CRAFTERS then break end
+            local before = #keys
+            add(c.playerKey)
+            if #keys > before then crafters = crafters + 1 end
+        end
+    end
+    return keys
+end
+-- A change to order `o`: to the guild, and by whisper to whom it concerns.
+local function tell(act, data, o, options)
+    publish(act, data, options)
+    if not o then return end
+    for _, key in ipairs(concerned(o)) do publish(act, data, { target = key, newOnly = true }) end
+end
+
 -- Place an order. opts = { n, mode ("mats"/"own"), tip (copper), note, to (a member key), recipe (the
 -- catalog recipe opened, whose reagents and yield the order carries until a crafter answers), and
 -- from Modify id, prev, rg and y }. Returns the order, or nil and why.
@@ -558,7 +610,7 @@ function CraftOrders:Place(item, opts)
         return nil, L["The order could not be placed."]
     end
     log("Orders", "Placed order %s: %d x item %d", o.id, o.n, item)
-    publish("new", data)
+    tell("new", data, o)
     self:Refresh()
     return o
 end
@@ -584,7 +636,7 @@ function CraftOrders:Modify(id, opts)
     local data = { id = id, at = now(), next = fresh }
     if not self:Apply("can", data, me) then return nil, L["The order could not be changed."] end
     log("Orders", "Changing order %s, now %s", id, fresh)
-    publish("can", data)
+    tell("can", data, o)
     local placed, err = self:Place(o.item, { id = fresh, prev = id, n = opts.n, mode = opts.mode, tip = opts.tip,
         note = opts.note, to = opts.to, rg = o.rg, y = o.y })
     if placed then placed.paid, placed.sent, placed.sentTo = o.paid, o.sent, o.sentTo end
@@ -604,12 +656,13 @@ function CraftOrders:Act(id, what)
         local me = self:MyKey()
         data.rg, data.y = self:ReagentsFlat(o.item, me), self:KnownYield(o.item, nil, me)
     end
-    if not self:Apply(act, data, self:MyKey()) then
+    local changed = self:Apply(act, data, self:MyKey())
+    if not changed then
         log("Orders", "Could not %s order %s", what, tostring(id))
         return false
     end
     log("Orders", "%s order %s", ACT_LOG[what] or tostring(what), tostring(id))
-    publish(act, data)
+    tell(act, data, changed)
     self:Refresh()
     return true
 end
@@ -662,12 +715,24 @@ function CraftOrders:Notify(act, o, by)
     end
 end
 
+-- A message as one string: its action, sender and every plain field, so two copies of it match.
+local function fingerprint(act, data, by)
+    local keys = {}
+    for k, v in pairs(data) do
+        if type(v) ~= "table" then keys[#keys + 1] = k end
+    end
+    table.sort(keys, function(x, y) return tostring(x) < tostring(y) end)
+    local parts = { tostring(act), tostring(by) }
+    for _, k in ipairs(keys) do parts[#parts + 1] = tostring(k) .. "=" .. tostring(data[k]) end
+    return table.concat(parts, "|")
+end
+
 function CraftOrders:OnEnvelope(env, sender)
     local by = keyOf(sender)
     local data = env and env.data
     if not by or by == self:MyKey() or type(data) ~= "table" then return end
     if env.act == "ask" then
-        self:OnAsk()
+        self:OnAsk(by)
     elseif env.act == "have" then
         self:Merge(data.l, by)
     elseif env.act == "sum" then
@@ -677,11 +742,24 @@ function CraftOrders:OnEnvelope(env, sender)
     elseif env.act == "fix" then
         self:Repair(data.l, by)
     else
+        -- A change comes twice to whom it concerns: on the guild channel and by whisper (see tell).
+        -- One already applied is not applied again; one that was not may still be.
+        local tag = fingerprint(env.act, data, by)
+        local heard = self.heardChanges
+        if heard[tag] then
+            log("Orders", "Already heard %s from %s on order %s", tostring(env.act), by, tostring(data.id))
+            return
+        end
         local known = self:Get(type(data.id) == "string" and data.id or "")
         local before = known and known.cr
         local o = self:Apply(env.act, data, by)
         log("Orders", "%s %s from %s on order %s", o and "Applied" or "Ignored", tostring(env.act), by, tostring(data.id))
         if o then
+            local t = now()
+            for k, at in pairs(heard) do
+                if t - at > self.HEARD_FOR then heard[k] = nil end
+            end
+            heard[tag] = t
             if env.act == "done" then self.heardDone[o.id] = { by = by, at = now() } end
             if env.act == "acc" and before == self:MyKey() and o.cr ~= before then
                 self:Say("warn", o, L["%s accepted the order for %s at the same moment, and keeps it."],
@@ -755,19 +833,39 @@ function CraftOrders:Merge(list, by)
     return changed
 end
 
--- A guildmate logged in and asked: I answer for my own orders (placed or taken), after a random
--- wait, at most once every ANSWER_EVERY.
-function CraftOrders:OnAsk()
+-- A guildmate `by` logged in and asked: I answer for my own orders (placed or taken), after a random
+-- wait, on the guild channel at most once every ANSWER_EVERY. Each asker my orders concern also gets
+-- theirs by whisper, which reaches them whatever the guild channel carries.
+function CraftOrders:OnAsk(by)
+    if by then
+        self.askers = self.askers or {}
+        self.askers[by] = true
+    end
     if self.answerPending then return end
-    if now() - (self.answeredAt or 0) < self.ANSWER_EVERY then return end
-    if #self:ActiveList() == 0 then return end
+    if #self:ActiveList() == 0 then
+        self.askers = nil
+        return
+    end
     self.answerPending = true
     Compat.After(math.random(2, 10), function()
         self.answerPending = false
-        local list = self:ActiveList()
+        local list, askers = self:ActiveList(), self.askers or {}
+        self.askers = nil
         if #list == 0 then return end
-        self.answeredAt = now()
-        publish("have", { l = list })
+        if now() - (self.answeredAt or 0) >= self.ANSWER_EVERY then
+            self.answeredAt = now()
+            publish("have", { l = list })
+        end
+        local roster = next(askers) and readRoster()
+        for key in pairs(askers) do
+            local theirs = {}
+            for _, o in ipairs(list) do
+                if concerns(o, key) then theirs[#theirs + 1] = o end
+            end
+            if #theirs > 0 and whisperable(key, roster) then
+                publish("have", { l = theirs }, { target = key, newOnly = true })
+            end
+        end
     end)
 end
 
@@ -1039,6 +1137,7 @@ end
 -- to an order whose completion they already told this client: both clients see the same trade, and
 -- either may speak first.
 CraftOrders.heardDone = {}
+CraftOrders.heardChanges = {}   -- [fingerprint of a change heard] = when it was applied
 CraftOrders.HEARD = 15
 function CraftOrders:Handed(partner, items, role)
     local left, me = totals(items), self:MyKey()
@@ -1075,7 +1174,7 @@ function CraftOrders:Delivered(partner, items, pick)
                 local data = { id = o.id, n = got, at = now() }
                 if self:Apply("dlv", data, self:MyKey()) then
                     log("Orders", "Delivered %d of %d on order %s", got, o.n, o.id)
-                    publish("dlv", data, { newOnly = true })
+                    tell("dlv", data, o, { newOnly = true })
                     self:Say("info", o, L["Delivered %d of %d to %s: %s."], got, o.n, who, itemText(o.item))
                 end
             end
