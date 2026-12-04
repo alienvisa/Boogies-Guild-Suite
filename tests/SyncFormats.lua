@@ -28,8 +28,8 @@ local function client(first, surname, legacy)
     local comm, handlers = {}, {}
     function comm.RegisterComm(_,prefix,callback) handlers[prefix]=callback end
     c.receive=function(prefix,...) if handlers[prefix] then handlers[prefix](prefix,...) end end
-    function comm:SendCommMessage(prefix,message,channel,target)
-        packets[#packets+1]={prefix,message,channel,c.name,to=target}
+    function comm:SendCommMessage(prefix,message,channel,target,prio,sent)
+        packets[#packets+1]={prefix,message,channel,c.name,to=target,prio=prio,sent=sent}
     end
     local env=setmetatable({
         LibStub=function(name) if name=="AceComm-3.0" then return comm end return LibStub(name) end,
@@ -62,6 +62,7 @@ local function deliver()
         while #packets>0 do
             local packet=table.remove(packets,1)
             for _,c in ipairs(online) do if not packet.to or packet.to:gsub("-"," ")==c.name then c.receive(unpack(packet)) end end
+            if packet.sent then packet.sent(nil,#packet[2],#packet[2]) end
         end
         table.sort(pending,function(x,y) return x.at<y.at end)
         if #pending==0 or pending[1].at>now+300 then break end
@@ -153,3 +154,33 @@ assert(sentBy(a,"EVRBounty1")==1)
 deliver()
 assert(#l.Records()[a.name].posts==3)
 print("Sync formats: old and new clients side by side, one read per message, capabilities, unknown fields and areas, and old-format copies stopping and resuming passed.")
+
+-- A copy rebuilds one long message at a time per sender, and the send queue takes turns between
+-- priorities: every long message goes at BULK, in order. A short one keeps its area's priority
+-- unless a message of its area still waits at BULK, so it cannot pass that one.
+local function priority() return packets[#packets].prio end
+for _,area in ipairs({"zz","yy"}) do a.Comm:Register(area,{label="Test",priority="NORMAL",handle=noop}) end
+a.Comm:Register("ww",{label="Test",priority="BULK",handle=noop})
+local long=string.rep("long ",80)
+a.Comm:Send("zz","x","short")
+assert(priority()=="NORMAL")
+a.Comm:Send("zz","x",long)
+assert(priority()=="BULK" and #packets[#packets][2]>254)
+a.Comm:Send("zz","x","short")
+assert(priority()=="BULK", "follows its area's message still waiting")
+a.Comm:Send("yy","x","short")
+assert(priority()=="NORMAL", "another area's short message is not held back")
+a.Comm:Send("zz","x",long,{target=b.name})
+assert(priority()=="BULK" and packets[#packets].to)
+deliver()
+a.Comm:Send("zz","x","short")
+assert(priority()=="NORMAL", "goes ahead again once those are sent")
+a.Comm:Send("ww","x","short")
+assert(priority()=="BULK")
+-- An old-format copy of a long message goes at BULK too.
+assert(a.Comm:SendsLegacy())
+packets={}
+a.Comm:Send("bounty","sheet",{rev=1,posts={long}})
+assert(#packets==2 and packets[1].prio=="BULK" and packets[2][1]=="EVRBounty1" and packets[2].prio=="BULK")
+deliver()
+print("Long messages go out in order at BULK, and short ones never pass a long one of their area.")

@@ -207,6 +207,27 @@ local function guardQueued(prefix, priority, guild, key)
     end
 end
 
+-- A message longer than one chat message goes out in parts, and the copy receiving it rebuilds one
+-- long message at a time per sender and prefix. The send queue takes turns between priorities, so
+-- two long messages sent at different priorities had their parts mixed, and both arrived cut short.
+-- Every long message goes at BULK, where messages leave in the order sent. A short one keeps its
+-- area's priority, unless a message of its area still waits at BULK: then it follows that one, so
+-- it cannot arrive first.
+local ONE_PART = 254
+local atBulk = {}   -- [prefix .. "	" .. area] = messages of that area at BULK not yet sent
+local function lane(prefix, area, spec, text)
+    if spec.priority == "BULK" then return "BULK" end
+    local key = prefix .. "	" .. area
+    if #text <= ONE_PART and not atBulk[key] then return spec.priority end
+    atBulk[key] = (atBulk[key] or 0) + 1
+    -- Called as each part goes out; the last part has sent the whole length.
+    return "BULK", function(_, sent, total)
+        if sent < total then return end
+        local n = (atBulk[key] or 1) - 1
+        atBulk[key] = n > 0 and n or nil
+    end
+end
+
 -- Sends one message to the guild. options = { target = the member it is for, newOnly = true for
 -- an action older copies do not know, so no old-format copy is sent }. Returns the new-format
 -- message's size in bytes, or nil when nothing was sent (no guild, or an unknown area).
@@ -221,8 +242,9 @@ function Comm:Send(area, action, payload, options)
     if whisper then
         local encoded = wire:EncodeForWoWAddonChannel(codec:Serialize(message))
         local key = owner(target)
-        comm:SendCommMessage(PREFIX, encoded, "WHISPER", whisper, spec.priority)
-        guardQueued(PREFIX, spec.priority, guild, key)
+        local priority, sent = lane(PREFIX, area, spec, encoded)
+        comm:SendCommMessage(PREFIX, encoded, "WHISPER", whisper, priority, sent)
+        guardQueued(PREFIX, priority, guild, key)
         local list = whispered[key] or {}
         whispered[key] = list
         while list[1] and now - list[1].at > self.BOUNCE_WITHIN do table.remove(list, 1) end
@@ -234,8 +256,9 @@ function Comm:Send(area, action, payload, options)
         message.c, capsSentAt, capsDue = self:Caps(), now, nil
     end
     local encoded = wire:EncodeForWoWAddonChannel(codec:Serialize(message))
-    comm:SendCommMessage(PREFIX, encoded, "GUILD", nil, spec.priority)
-    guardQueued(PREFIX, spec.priority, guild)
+    local priority, sent = lane(PREFIX, area, spec, encoded)
+    comm:SendCommMessage(PREFIX, encoded, "GUILD", nil, priority, sent)
+    guardQueued(PREFIX, priority, guild)
     local legacy = spec.legacy and LEGACY[spec.legacy]
     if legacy and not (options and options.newOnly) and self:SendsLegacy() then
         -- The old fields in their old order, then PROTOCOL: older copies ignore the extra value,
@@ -246,8 +269,10 @@ function Comm:Send(area, action, payload, options)
         else
             old = codec:Serialize(guild, area, action, payload, target, version(), PROTOCOL)
         end
-        comm:SendCommMessage(legacy.prefix, wire:EncodeForWoWAddonChannel(old), "GUILD", nil, spec.priority)
-        guardQueued(legacy.prefix, spec.priority, guild)
+        old = wire:EncodeForWoWAddonChannel(old)
+        local oldPriority, oldSent = lane(legacy.prefix, area, spec, old)
+        comm:SendCommMessage(legacy.prefix, old, "GUILD", nil, oldPriority, oldSent)
+        guardQueued(legacy.prefix, oldPriority, guild)
     end
     return #encoded
 end
