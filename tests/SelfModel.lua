@@ -36,7 +36,7 @@ function CreateFrame(kind,_,parent,template)
     if not parent then listener=f end
     if kind=="DressUpModel" then model=f end
     if kind=="ModelScene" then
-        assert(template=="ModelSceneMixinTemplate")
+        assert(template=="PanningModelSceneMixinTemplate")
         scene=f
     end
     return f

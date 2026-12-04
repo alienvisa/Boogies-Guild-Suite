@@ -283,8 +283,8 @@ local function attach()
     local function stop(m) m:SetScript("OnUpdate",nil) end
     model:SetScript("OnMouseUp",stop)
     model:SetScript("OnHide",stop)
-    -- Not every client has the scene; its own scripts turn and zoom the model.
-    local ok,made=pcall(CreateFrame,"ModelScene",nil,panel,"ModelSceneMixinTemplate")
+    -- Not every client has the scene; its own scripts turn, zoom and (right-drag) move the model.
+    local ok,made=pcall(CreateFrame,"ModelScene",nil,panel,"PanningModelSceneMixinTemplate")
     if ok and made and made.TransitionToModelSceneID then
         scene=made
         scene:SetAllPoints(model)
