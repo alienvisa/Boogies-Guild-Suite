@@ -59,10 +59,11 @@ local Comm = { PROTOCOL = PROTOCOL, PREFIX = PREFIX, STARTUP_LEGACY = 900, LEGAC
 addon.Comm = Comm
 
 local areas = {}   -- [area] = { label, priority, maxBytes, legacy, version, handle }
-local peers = {}   -- [member key] = { caps = { [area] = version }, at = time heard, guild = heard on its channel }
+local peers = {}   -- [member key] = { caps = { [area] = version }, at = time heard, guild = heard as a member }
 local whispered = {} -- [member key] = { { area, action, payload, options, at } } sent by whisper lately
 local noWhisper = {} -- [member key] = time until which that member gets guild messages instead
 local gone = {}      -- [member key] = true for who left this guild lately, until heard in it again
+local capsWhispered = {} -- [member key] = when this copy's capabilities last went to them by whisper
 local legacyUntil, capsSentAt, capsDue, boundTo, rosterAskedAt
 
 local function owner(name) return addon.Owner and addon.Owner(name) end
@@ -71,7 +72,7 @@ local function guildID()
     local id = addon.GuildID and addon.GuildID()
     if id and id ~= boundTo then
         boundTo = id
-        peers, whispered, noWhisper, gone = {}, {}, {}, {}
+        peers, whispered, noWhisper, gone, capsWhispered = {}, {}, {}, {}, {}
         legacyUntil, capsSentAt, capsDue = nil, nil, nil
     end
     return id
@@ -240,8 +241,13 @@ function Comm:Send(area, action, payload, options)
     local message = { v = PROTOCOL, g = guild, d = area, a = action, p = payload, ver = version(), to = target }
     local whisper = target and self:WhisperName(target)
     if whisper then
-        local encoded = wire:EncodeForWoWAddonChannel(codec:Serialize(message))
         local key = owner(target)
+        -- Capabilities go along now and then: a guildmate who never hears this copy on the guild
+        -- channel learns from them that it may whisper back.
+        if now - (capsWhispered[key] or 0) >= self.CAPS_EVERY then
+            message.c, capsWhispered[key] = self:Caps(), now
+        end
+        local encoded = wire:EncodeForWoWAddonChannel(codec:Serialize(message))
         local priority, sent = lane(PREFIX, area, spec, encoded)
         comm:SendCommMessage(PREFIX, encoded, "WHISPER", whisper, priority, sent)
         guardQueued(PREFIX, priority, guild, key)
@@ -295,7 +301,8 @@ function Comm:Bounced(name)
     end
 end
 
-local function hear(sender, caps, onGuild)
+-- `member`: heard on the guild channel, or in a whisper from someone on the roster.
+local function hear(sender, caps, member)
     local key = owner(sender)
     local peer = peers[key]
     if not peer then
@@ -305,7 +312,7 @@ local function hear(sender, caps, onGuild)
         capsDue = true
     end
     peer.at = GetServerTime()
-    if onGuild then
+    if member then
         peer.guild = guildID()
         gone[key] = nil
         -- Someone who just joined: the roster may not name them yet.
@@ -326,7 +333,9 @@ local function dispatch(label, area, action, payload, sender, target, bytes, gui
         logSync("drop", label, "from %s  ·  another guild", sender)
         return
     end
-    hear(sender, caps, channel == "GUILD")
+    -- A guild channel may not carry every member's messages to every other (seen on Forever), so a
+    -- whisper from a member counts as hearing them too.
+    hear(sender, caps, channel == "GUILD" or channel == "WHISPER")
     noteVersion(sender, theirs)
     local spec = areas[area]
     if not spec or type(action) ~= "string" then

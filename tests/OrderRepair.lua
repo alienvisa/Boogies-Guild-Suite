@@ -37,6 +37,7 @@ local function client(first, surname)
         local chunk=assert(loadfile("BoogiesGuildSuite/"..file..".lua"))
         setfenv(chunk,env)("BoogiesGuildSuite",c)
     end
+    c.env=env
     c.Crafting.BindGuild()
     c.Orders=c.Crafting.CraftOrders
     return c
@@ -58,7 +59,7 @@ local function deliver(lost)
             local m=decoded(packet)
             sent[#sent+1]={packet=packet,m=m}
             for _,peer in ipairs(everyone) do
-                if not (lost and m and lost(packet,peer,m)) then if not packet.to or packet.to:gsub("-"," ")==peer.name then peer.receive(unpack(packet)) end end
+                if not (lost and lost(packet,peer,m)) then if not packet.to or packet.to:gsub("-"," ")==peer.name then peer.receive(unpack(packet)) end end
             end
         end
         table.sort(pending,function(x,y) return x.at<y.at end)
@@ -71,7 +72,7 @@ end
 -- Loses order action `act` on its way to the clients in `to`.
 local function lose(act,to)
     return function(_,peer,m)
-        if m.d~="craftorder" or m.a~=act then return false end
+        if not m or m.d~="craftorder" or m.a~=act then return false end
         for _,p in ipairs(to) do if p==peer then return true end end
         return false
     end
@@ -216,3 +217,50 @@ end
 for _=1,2 do now=now+b.Orders.REASK_AFTER+1; summaries(c,b) end
 for _,p in ipairs(everyone) do assert(p.Orders:Get(o7.id).cr==b.name, p.name) end
 print("Order repair: lost acceptances, materials, completion, releases, declines, cancellations and new orders come back from summaries; races settle; repeats are capped.")
+
+-- A guildmate whose messages on the guild channel reach nobody, though they hear the guild and their
+-- whispers arrive (seen on Forever). Orders reach whom they concern by whisper.
+local d=client("Deaf","Lemon")
+everyone[#everyone+1]=d
+-- Everyone online on everyone's roster, as the game lists it.
+for _,p in ipairs(everyone) do
+    p.env.GetNumGuildMembers=function() return #everyone end
+    p.env.GetGuildRosterInfo=function(i) return (everyone[i].name:gsub(" ","-")),nil,nil,nil,nil,nil,nil,nil,true end
+end
+local function deaf(packet) return packet[4]==d.name and packet[3]=="GUILD" end
+deliver(deaf)
+now=now+b.Comm.CAPS_EVERY+1
+b.Orders:PublishSummary()               -- with b's capabilities: d may whisper b
+deliver(deaf)
+local o8=assert(d.Orders:Place(item,{recipe=recipe,n=1,mode="own",to=b.name}))
+deliver(deaf)
+assert(b.Orders:Get(o8.id) and b.Orders:Get(o8.id).to==b.name, "asked by whisper")
+assert(not a.Orders:Get(o8.id), "a bystander hears nothing of it")
+-- d's whispers told b that d runs the addon: b answers by whisper too.
+assert(b.Orders:Act(o8.id,"accept"))
+mark=#sent+1
+deliver(function(packet) return deaf(packet) or (packet[4]==b.name and packet[3]=="GUILD") end)
+assert(d.Orders:Get(o8.id).cr==b.name)
+local whispers=0
+for i=mark,#sent do
+    local s=sent[i]
+    if s.m and s.m.a=="acc" and s.packet[3]=="WHISPER" and s.packet.to then whispers=whispers+1 end
+end
+assert(whispers==1)
+-- An order asked of a crafter who was away comes to them when they log in and ask.
+local o9=assert(d.Orders:Place(item,{recipe=recipe,n=2,mode="own",to=b.name}))
+deliver(function(packet,peer) return deaf(packet) or peer==b end)
+assert(not b.Orders:Get(o9.id))
+b.Crafting.SyncService:Publish("craftorder","ask",{})
+deliver(deaf)
+assert(b.Orders:Get(o9.id) and b.Orders:Get(o9.id).to==b.name and b.Orders:Get(o9.id).st=="open")
+-- A change heard on both ways is applied once.
+local o10=assert(a.Orders:Place(item,{recipe=recipe,n=1,mode="own",to=b.name}))
+deliver()
+assert(b.Orders:Get(o10.id))
+local applied=0
+for _,line in ipairs(b.DebugLog.Lines()) do
+    if line:find("Applied new from First Lemon on order "..o10.id,1,true) then applied=applied+1 end
+end
+assert(applied==1)
+print("Orders reach whom they concern by whisper when the guild channel does not carry them, and are applied once.")

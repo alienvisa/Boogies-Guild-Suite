@@ -106,7 +106,10 @@ assert(old.cr==b.name and A.CraftOrders:Get(old.id).cr==b.name)
 local new=assert(A.CraftOrders:Place(item,{recipe=recipe,n=2,mode="own"}))
 deliver()
 assert(L.CraftOrders:Get(new.id) and B.CraftOrders:Get(new.id))
-assert(count(b,"%[Craft In%]  Orders new %(order "..new.id)==1)
+assert(count(b,"%[Craft In%]  Orders new %(order "..new.id..", item %d+%) from First Lemon  ·  %d+ bytes")==1)
+-- Who knows the recipe also gets it by whisper, and keeps the copy heard first.
+assert(count(b,"Orders new %(order "..new.id..".-addressed to you")==1)
+assert(count(b,"Already heard new from First Lemon on order "..new.id)==1)
 
 -- New clients learn what each other understand; the old client never says.
 assert(a.Comm:Supports(b.name,"bounty") and a.Comm:Supports(b.name,"craftorder"))
