@@ -119,6 +119,11 @@ p.Remember("Blank Lemon","nameplate4",{GetItemTransmogInfoList=function() return
 GetInventoryItemLink=links
 -- This character keeps its own snapshot, untouched by the sighting.
 assert(not p.Preview("Blank Lemon") and p.Preview("Self Lemon").mog[5][1]==700)
+-- Every guildmate's preview, each once, whether shared or only seen.
+p.Remember("Seen Lemon","nameplate3",seenModel)
+local listed={}
+p.EachPreview(function(key,look) assert(not listed[key]); listed[key]=look end)
+assert(listed["Mog Lemon"].mog[5][1]==444 and listed["Seen Lemon"].mog[5][1]==999 and listed["Self Lemon"])
 craft.db={}
 assert(not p.Get("Other Lemon"))
 print("Gear capture, late model loads, worn outfits, live sightings, exact item strings, author snapshots, unequipping, request throttling and guild cache isolation passed.")

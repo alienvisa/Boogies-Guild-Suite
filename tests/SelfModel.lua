@@ -1,7 +1,8 @@
 -- A solo install, no self flag, no GUID, no cached appearance, and a
 -- DressUpModel whose CanSetUnit declines every unit (Forever's answers nothing).
 local noop=function() end
-local card,listener,model,panel,scene
+local card,listener,model,panel,scene,newScene
+local scenes={}
 local methods,missing,said={},{},{}
 local function widget()
     return setmetatable({scripts={}}, {__index=function(_,k) if missing[k] then return nil end return methods[k] or noop end})
@@ -16,6 +17,7 @@ function methods:GetWidth() return 300 end
 function methods:GetRight() return rawget(self,"right") end
 function methods:SetPoint(point) self.anchor=point end
 function methods:SetAlpha(a) self.alpha=a end
+function methods:SetParent(p) self.parent=p end
 function methods:IsVisible() return true end
 function methods:GetClubId() return 7 end
 function methods:GetMemberInfo() return self.info end
@@ -32,12 +34,15 @@ function methods:Undress() self.worn={} end
 function methods:TryOn(item) self.worn[#self.worn+1]=item end
 function CreateFrame(kind,_,parent,template)
     local f=widget()
+    f.parent=parent
     if template=="BackdropTemplate" then panel=f end
     if not parent then listener=f end
     if kind=="DressUpModel" then model=f end
     if kind=="ModelScene" then
         assert(template=="PanningModelSceneMixinTemplate")
-        scene=f
+        scenes[#scenes+1]=f
+        scene=scene or f
+        if newScene then newScene(f) end
     end
     return f
 end
@@ -62,6 +67,9 @@ function UnitFullName(unit) local u=units[unit] if u then return u[1],u[2] end e
 function UnitIsPlayer(unit) return units[unit]~=nil end
 local hidden={}
 function UnitIsVisible(unit) return not hidden[unit] end
+function UnitIsUnit(a,b) return a==b end
+local clock=0
+function GetTime() return clock end
 UnitGUID=function() return nil end
 IsInRaid=function() return false end
 GetNumGroupMembers=function() return 0 end
@@ -218,6 +226,143 @@ assert(timers==0)
 listener.scripts.OnEvent(nil,"NAME_PLATE_UNIT_REMOVED","nameplate3")
 assert(timers==1)
 print("Solo player model, missing roster identifiers, full surname match, member switching and shared race models, worn outfits, nameplate live models and event filtering passed.")
+
+-- A guildmate of the other sex cannot be drawn on the player's body. A player of that sex in sight
+-- lends theirs, built as each race guildmates of that sex are drawn as, and kept for the session.
+local SECRET={}
+addon.Crafting.Compat.IsSecret=function(...)
+    for i=1,select("#",...) do if select(i,...)==SECRET then return true end end
+    return false
+end
+local files={[2]="Orc",[4]="NightElf",[6]="Tauren",[7]="Gnome"}
+C_CreatureInfo.GetRaceInfo=function(id) return files[id] and {clientFileString=files[id]} end
+local looks={
+    ["Tall Lemon"]={time=1,race=6,sex=0,items={[5]="item:42:0",[19]="item:5976:0"}},
+    ["Green Lemon"]={time=1,race=2,sex=0,items={[7]="item:77:0"}},
+    ["Far Lemon"]={time=1,race=4,sex=1,items={[5]="item:42:0"}},
+}
+addon.Profile.Get=function(key) return looks[key] end
+addon.Profile.EachPreview=function(fn) for key,p in pairs(looks) do fn(key,p) end end
+local sexes,races,guildies,ready,refuseBody={},{},{},true
+UnitSex=function(unit) if sexes[unit]~=nil then return sexes[unit] end return 3 end
+UnitRace=function(unit) return "Race","Race",races[unit] end
+UnitIsInMyGuild=function(unit) return guildies[unit] end
+IsUnitModelReadyForUI=function() return ready end
+InCombatLockdown=function() return false end
+IsInInstance=function() return false end
+newScene=function(f)
+    function f:TransitionToModelSceneID(id) self.sceneID=id; self.transitions=(rawget(self,"transitions") or 0)+1 end
+    function f:ClearScene() self.cleared,self.actor=true,nil end
+    function f:GetPlayerActor(_,_,file,sex)
+        local a=widget()
+        a.file,a.sex=file,sex
+        function a:SetModelByUnit(unit,_,dressed,_,_,_,race) self.unit,self.dressed,self.race=unit,dressed,race; return not refuseBody end
+        function a:SetOnModelLoadedCallback(fn) self.loaded=fn end
+        self.actor=a
+        return a
+    end
+end
+local function mouseover() listener.scripts.OnEvent(nil,"UPDATE_MOUSEOVER_UNIT") end
+card.info={name="Tall Lemon"}
+card:DisplayMember()
+assert(model.visible==false and scene.visible==false and said["Mouse over any male player to load"])
+assert(wasLogged("Tall Lemon  ·  no Tauren male body yet"))
+-- A player of the player's own sex lends nothing; nor one in combat, in an instance, out of sight,
+-- whose model the client does not have yet, or whose sex is secret.
+units.mouseover={"Pass","By"}
+sexes.mouseover,races.mouseover=3,2
+mouseover()
+sexes.mouseover=2
+InCombatLockdown=function() return true end
+mouseover()
+InCombatLockdown=function() return false end
+IsInInstance=function() return true end
+mouseover()
+IsInInstance=function() return false end
+hidden.mouseover=true
+mouseover()
+hidden.mouseover=nil
+ready=false
+mouseover()
+ready=SECRET
+mouseover()
+ready=true
+sexes.mouseover=SECRET
+mouseover()
+sexes.mouseover=2
+assert(#scenes==1)
+-- A male player in sight lends a body for each race male guildmates are drawn as; the card
+-- waiting for one draws it. The guild tabard is left off a body from outside the guild.
+mouseover()
+assert(#scenes==3)
+local tauren,orc
+for _,s in ipairs(scenes) do
+    local a=rawget(s,"actor")
+    if a and a.file=="Tauren" then tauren=s elseif a and a.file=="Orc" then orc=s end
+end
+assert(tauren.actor.sex==2 and tauren.actor.unit=="mouseover" and tauren.actor.race==6 and tauren.actor.dressed==false)
+assert(orc.actor.sex==2 and rawget(orc.actor,"race")==nil, "the lender's own race keeps their customizations")
+assert(tauren.parent==panel and tauren.visible and orc.visible==false and orc.parent~=panel)
+assert(#tauren.actor.worn==1 and tauren.actor.worn[1]=="item:42:0")
+assert(said["Gear preview, not their face"] and wasLogged("Borrowed a Tauren male body from a player in sight$"))
+assert(wasLogged("Tall Lemon  ·  preview as Tauren on a borrowed body: built"))
+-- The lender gone, the body stays: dressed again on each load in the card, put away out of it.
+units.mouseover=nil
+tauren.actor.worn=nil
+tauren.actor.loaded()
+assert(#tauren.actor.worn==1)
+orc.visible=true
+orc.actor.loaded()
+assert(orc.visible==false)
+-- Each body serves every guildmate of its race and sex, framed afresh each time.
+card.info={name="Green Lemon"}
+card:DisplayMember()
+assert(orc.visible and orc.parent==panel and tauren.visible==false and orc.actor.worn[1]=="item:77:0")
+local framed=tauren.transitions
+card.info={name="Tall Lemon"}
+card:DisplayMember()
+assert(tauren.visible and orc.visible==false and tauren.transitions==framed+1 and #scenes==3)
+-- A guildmate of the player's sex is still drawn on the player's own body.
+card.info={name="Far Lemon"}
+card:DisplayMember()
+assert(scene.visible and tauren.visible==false and actor.unit=="player")
+-- A body lent from inside the guild keeps the guild tabard. The races are gathered again only
+-- every half minute.
+looks["Small Lemon"]={time=1,race=7,sex=0,mog={[5]={500,0,0},[19]={600,0,0}},items={[19]="item:5976:0"}}
+units.mouseover={"Guild","Mate"}
+races.mouseover,guildies.mouseover=7,true
+mouseover()
+assert(#scenes==3)
+clock=clock+30
+mouseover()
+assert(#scenes==4 and rawget(scenes[4],"actor").file=="Gnome" and rawget(rawget(scenes[4],"actor"),"race")==nil)
+assert(wasLogged("Borrowed a Gnome male body from a player in sight in the guild"))
+for k in pairs(applied) do applied[k]=nil end
+card.info={name="Small Lemon"}
+card:DisplayMember()
+assert(applied[5] and applied[19])
+looks["Tall Lemon"]={time=2,race=6,sex=0,mog={[5]={500,0,0},[19]={600,0,0}},items={[19]="item:5976:0"}}
+for k in pairs(applied) do applied[k]=nil end
+card.info={name="Tall Lemon"}
+card:DisplayMember()
+assert(applied[5] and not applied[19])
+-- A body the client refuses is tried again on the next player in sight, in the same scene.
+looks["Elf Lemon"]={time=1,race=4,sex=0,items={}}
+clock=clock+30
+units.nameplate5={"Near","By"}
+sexes.nameplate5,races.nameplate5=2,4
+refuseBody=true
+listener.scripts.OnEvent(nil,"NAME_PLATE_UNIT_ADDED","nameplate5")
+assert(#scenes==5 and scenes[5].visible==false and wasLogged("Could not borrow a NightElf male body: refused"))
+listener.scripts.OnEvent(nil,"NAME_PLATE_UNIT_ADDED","nameplate5")
+assert(#scenes==5 and rawget(scenes[5],"cleared"))
+refuseBody=nil
+listener.scripts.OnEvent(nil,"NAME_PLATE_UNIT_ADDED","nameplate5")
+assert(#scenes==5 and wasLogged("Borrowed a NightElf male body from a player in sight$"))
+listener.scripts.OnEvent(nil,"NAME_PLATE_UNIT_ADDED","nameplate5")
+assert(#scenes==5)
+assert(not wasLogged("Borrowing a body failed"))
+print("Other-sex guildmates drawn on bodies lent by players in sight, kept, reused, refused and without a stranger's guild crest passed.")
 
 panel.scripts.OnShow(panel)
 panel.scripts.OnUpdate(panel)
