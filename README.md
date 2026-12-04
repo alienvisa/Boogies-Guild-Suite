@@ -67,10 +67,9 @@ the install ZIP.
 
 In GitHub, enable squash merging, set the default squash commit message to
 **Pull request title and description**, and disable merge commits and rebase
-merging. Protect `main` by requiring a pull request and the **Tests** status check
-from PR CI, without restricting updates to named users: the release workflow
-merges its own version PR. Put any `BREAKING CHANGE:` footer in the PR description so it carries
-through to the squash commit.
+merging. Protect `main` by restricting updates to the maintainers. Put any
+`BREAKING CHANGE:` footer in the PR description so it carries through to the
+squash commit.
 
 After CI passes on `main`, the workflow builds and validates a versioned ZIP with
 BigWigs and stages it on a draft GitHub release. It uploads that exact ZIP to
@@ -84,12 +83,8 @@ footer selects a major bump. A `feat` title selects a minor bump. Other messages
 including ordinary commit titles, default to patch. The largest bump applies if
 several commits accumulated since the last release.
 
-After publishing, GitHub Actions opens or updates a PR to sync the version in
-`BoogiesGuildSuite/BoogiesGuildSuite.toc`. Enable **Allow GitHub Actions to create and approve pull
-requests** in **Settings → Actions → General**. The same job then runs CI on the
-PR and squash-merges it once CI passes; nobody needs to approve anything. If CI
-fails, the PR stays open and the job fails. A merge that only syncs the TOC
-version does not publish another release.
+The release build writes the version into the TOC inside the ZIP. The version in
+the source TOC is not updated after a release.
 
 ### Recovering a release
 

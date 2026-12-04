@@ -65,51 +65,6 @@ class ReleaseTests(unittest.TestCase):
             git('merge', '--no-ff', 'custom-merge', '-m', 'Merge documentation changes')
             self.assertEqual(version(), 'v0.5.1')
 
-    def test_version_sync_does_not_allocate_another_release(self):
-        root = Path(__file__).resolve().parents[1]
-        with tempfile.TemporaryDirectory() as folder:
-            repo = Path(folder)
-
-            def git(*args):
-                subprocess.run(['git', *args], cwd=repo, check=True, capture_output=True)
-
-            def version():
-                return subprocess.check_output(
-                    [sys.executable, '-B', '-m', 'scripts.release'], cwd=repo, text=True,
-                    env={**os.environ, 'PYTHONPATH': str(root)},
-                ).strip()
-
-            git('init', '-b', 'main')
-            git('config', 'user.email', 'test@example.com')
-            git('config', 'user.name', 'Release Test')
-            toc = repo / 'BoogiesGuildSuite' / 'BoogiesGuildSuite.toc'
-            toc.parent.mkdir()
-            toc.write_text('## Interface: 16001\n## Version: 0.4.5\n', encoding='utf-8')
-            git('add', '.')
-            git('commit', '-m', 'feat: publish addon')
-            git('tag', 'v0.6.0')
-            git('switch', '-c', 'version-sync')
-            subprocess.run(
-                [sys.executable, '-B', '-m', 'scripts.release', '--sync-toc', 'v0.6.0'],
-                cwd=repo, env={**os.environ, 'PYTHONPATH': str(root)}, check=True,
-            )
-            self.assertEqual(toc.read_bytes(), b'## Interface: 16001\n## Version: 0.6.0\n')
-            git('commit', '-am', 'chore(release): sync TOC to v0.6.0')
-            git('switch', 'main')
-            git('merge', '--no-ff', 'version-sync',
-                '-m', 'Merge pull request #1 from alienvisa/automation/sync-toc',
-                '-m', 'chore(release): sync TOC to v0.6.0')
-            self.assertEqual(version(), '')
-
-            git('reset', '--hard', 'v0.6.0')
-            git('merge', '--squash', 'version-sync')
-            git('commit', '-m', 'chore(release): sync TOC to v0.6.0 (#2)')
-            self.assertEqual(version(), '')
-
-            toc.write_text('## Interface: 16002\n## Version: 0.6.0\n', encoding='utf-8')
-            git('commit', '-am', 'chore(release): sync TOC to v0.6.0')
-            self.assertEqual(version(), 'v0.6.1')
-
     def test_successor_resumes_the_pending_draft_from_its_tag(self):
         github = Mock()
         github.releases.return_value = {'v0.4.5': {
@@ -185,9 +140,11 @@ class ReleaseTests(unittest.TestCase):
         with (
             patch('scripts.release.stable_tags', return_value=['v0.4.5']),
             patch('scripts.release.release_source', return_value='tagged-sha'),
-            patch('scripts.release.next_tag', return_value=None),
+            # Reaching the next version means the published assets were accepted.
+            patch('scripts.release.next_tag', side_effect=LookupError),
+            self.assertRaises(LookupError),
         ):
-            self.assertIsNone(prepare(github, Path('unused')))
+            prepare(github, Path('unused'))
 
     def test_publish_binds_the_receipt_to_the_tagged_commit(self):
         github = Mock()
