@@ -7,7 +7,7 @@ local slots={
     {11,"Finger0Slot"},{12,"Finger1Slot"},{13,"Trinket0Slot"},{14,"Trinket1Slot"},
     {16,"MainHandSlot"},{17,"SecondaryHandSlot"},{18,"RangedSlot"},
 }
-local card,panel,model,heading,caption,skills,balance,expander
+local card,panel,model,scene,heading,caption,skills,balance,expander
 local icons={}
 local expanded=true
 local modelUnit,modelGuid,modelSnapshot,modelKey,lastWhy
@@ -48,24 +48,46 @@ local function unitFor(info,key)
 end
 -- Dress the preview: the outfit as worn (transmog, hidden slots, enchant effects) when the
 -- snapshot has one and the client can apply it, else the equipped items.
-local function outfit()
-    if modelUnit or not modelSnapshot then return end
-    model:Undress()
+local function outfit(actor,p)
+    actor:Undress()
     local create=ItemUtil and ItemUtil.CreateItemTransmogInfo
-    if modelSnapshot.mog and model.SetItemTransmogInfo and create then
-        for slot,t in pairs(modelSnapshot.mog) do
+    if p.mog and actor.SetItemTransmogInfo and create then
+        for slot,t in pairs(p.mog) do
             local ok,info=pcall(create,t[1],t[2],t[3])
-            if ok and info then pcall(model.SetItemTransmogInfo,model,info,slot) end
+            if ok and info then pcall(actor.SetItemTransmogInfo,actor,info,slot) end
         end
         return
     end
     for _,s in ipairs(slots) do
         local id=s[1]
-        local item=modelSnapshot.items[id]
+        local item=p.items[id]
         if item and id~=2 and (id<11 or id>14) then
-            model:TryOn(item,id==16 and "MAINHANDSLOT" or id==17 and "SECONDARYHANDSLOT" or nil)
+            actor:TryOn(item,id==16 and "MAINHANDSLOT" or id==17 and "SECONDARYHANDSLOT" or nil)
         end
     end
+end
+-- A guildmate out of sight, drawn in the game's dressing room scene: the player's own character as
+-- the guildmate's race, in their shared outfit. The client takes no sex, face or hair for it, so the
+-- other sex is not drawn and the face is not theirs. Returns whether it was built.
+local DRESSING_ROOM=596
+local function preview(key,p)
+    local sex=UnitSex("player")
+    if not (scene and p and p.race and (sex==2 or sex==3) and p.sex==sex-2) then return false end
+    local info=C_CreatureInfo and C_CreatureInfo.GetRaceInfo and C_CreatureInfo.GetRaceInfo(p.race)
+    if not info or not info.clientFileString then return false end
+    local ok,built=pcall(function()
+        scene:ClearScene()
+        scene:TransitionToModelSceneID(DRESSING_ROOM,CAMERA_TRANSITION_TYPE_IMMEDIATE,CAMERA_MODIFICATION_TYPE_DISCARD,true)
+        -- Placed and scaled for that race.
+        local actor=scene:GetPlayerActor(nil,nil,info.clientFileString,sex)
+        if not actor then return false end
+        actor:SetOnModelLoadedCallback(function() outfit(actor,p) end)
+        if not actor:SetModelByUnit("player",false,false,false,true,false,p.race) then return false end
+        outfit(actor,p)
+        return true
+    end)
+    log("Card","%s  ·  preview as %s: %s",key,info.clientFileString,ok and (built and "built" or "refused") or tostring(built))
+    return ok and built
 end
 -- How close the camera is: 0 frames the whole figure, ZOOM_MAX the closest the wheel goes.
 local ZOOM_STEP,ZOOM_MAX=0.1,0.9
@@ -100,6 +122,7 @@ local function setModel(key,unit,info,p)
     modelSnapshot=nil
     model:ClearModel()
     modelKey,modelUnit,modelGuid,modelSnapshot=key,unit,info.guid,p
+    if scene then scene:Hide() end
     if unit then
         model:Show()
         model:SetAutoDress(true)
@@ -107,16 +130,11 @@ local function setModel(key,unit,info,p)
         frameModel()
         caption:SetText("Live appearance")
     else
-        -- Race and sex build the base model where the client can. Forever's cannot: it draws
-        -- another character only from a live unit, and a model ID gives a bare, untextured mesh.
-        -- Never dress a stand-in, since an empty DressUpModel draws the player's own character.
-        model:Show()
-        local built=p and p.race and model.SetCustomRace and pcall(model.SetCustomRace,model,p.race,p.sex or 0)
-        if built then
-            outfit()
-            caption:SetText("Shared gear preview")
+        model:Hide()
+        if preview(key,p) then
+            scene:Show()
+            caption:SetText("Gear preview, not their face")
         else
-            model:Hide()
             caption:SetText(p and "Model shows when they are nearby" or "No appearance shared yet")
         end
     end
@@ -236,6 +254,8 @@ local function attach()
         self:SetAlpha(0)
     end)
     panel:SetScript("OnUpdate",positionFlyout)
+    -- A model hidden with the flyout is set anew.
+    panel:SetScript("OnHide",function() modelKey=nil end)
     panel:Hide()
     heading=label("GameFontNormalLarge",12,-10)
     model=CreateFrame("DressUpModel",nil,panel)
@@ -243,11 +263,7 @@ local function attach()
     model:SetPoint("BOTTOMRIGHT",-46,138)
     model:SetScript("OnModelLoaded",function()
         frameModel()
-        if modelUnit then
-            if profile.Remember then profile.Remember(modelKey,modelUnit,model) end
-        else
-            outfit()
-        end
+        if modelUnit and profile.Remember then profile.Remember(modelKey,modelUnit,model) end
     end)
     model:EnableMouse(true)
     model:SetScript("OnMouseDown",function(self)
@@ -266,7 +282,16 @@ local function attach()
     end)
     local function stop(m) m:SetScript("OnUpdate",nil) end
     model:SetScript("OnMouseUp",stop)
-    model:SetScript("OnHide",function(m) stop(m);modelKey=nil end)
+    model:SetScript("OnHide",stop)
+    -- Not every client has the scene; its own scripts turn and zoom the model.
+    local ok,made=pcall(CreateFrame,"ModelScene",nil,panel,"ModelSceneMixinTemplate")
+    if ok and made and made.TransitionToModelSceneID then
+        scene=made
+        scene:SetAllPoints(model)
+        scene:EnableMouse(true)
+        scene:EnableMouseWheel(true)
+        scene:Hide()
+    end
     caption=label("GameFontDisableSmall",40,-249)
     label("GameFontNormal",10,-289):SetText("Professions")
     skills=label("GameFontHighlightSmall",10,-308)
