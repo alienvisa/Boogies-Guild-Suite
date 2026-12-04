@@ -1,7 +1,7 @@
 -- A solo install, no self flag, no GUID, no cached appearance, and a
 -- DressUpModel whose CanSetUnit declines every unit (Forever's answers nothing).
 local noop=function() end
-local card,listener,model,panel
+local card,listener,model,panel,scene
 local methods,missing,said={},{},{}
 local function widget()
     return setmetatable({scripts={}}, {__index=function(_,k) if missing[k] then return nil end return methods[k] or noop end})
@@ -27,7 +27,6 @@ function methods:ClearModel() self.unit=nil end
 function methods:Show() self.visible=true end
 function methods:Hide() self.visible=false end
 function methods:SetText(t) self.text=t; said[t]=true end
-function methods:SetCustomRace(race,sex) self.race,self.sex=race,sex end
 function methods:SetDisplayInfo(id) self.display=id end
 function methods:Undress() self.worn={} end
 function methods:TryOn(item) self.worn[#self.worn+1]=item end
@@ -36,6 +35,10 @@ function CreateFrame(kind,_,parent,template)
     if template=="BackdropTemplate" then panel=f end
     if not parent then listener=f end
     if kind=="DressUpModel" then model=f end
+    if kind=="ModelScene" then
+        assert(template=="PanningModelSceneMixinTemplate")
+        scene=f
+    end
     return f
 end
 UIParent=widget()
@@ -44,6 +47,7 @@ card=widget()
 card.info={name="Sticky-Tickle"}
 CommunitiesFrame={GuildMemberDetailFrame=card}
 C_Club={GetGuildClubId=function() return 7 end}
+UnitSex=function() return 3 end
 GetInventoryItemLink=noop
 GetInventorySlotInfo=noop
 function hooksecurefunc(obj,k,fn) obj[k]=fn end
@@ -70,8 +74,19 @@ assert(model.visible==false)
 card.info={name="Sticky Tickle",isSelf=true}
 card:DisplayMember()
 assert(model.visible and model.unit=="player")
--- A guildmate out of range: the model is built from their shared race and sex and dressed in
--- their shared gear, without a model ID.
+-- A guildmate out of range: the dressing room scene draws the player's character as the guildmate's
+-- race, undressed and put in their shared gear.
+local actor,refuse,sceneID,asked
+C_CreatureInfo={GetRaceInfo=function(id) if id==4 then return {clientFileString="NightElf"} end end}
+function scene:ClearScene() actor=nil end
+function scene:TransitionToModelSceneID(id) sceneID=id end
+function scene:GetPlayerActor(_,_,race,sex)
+    asked={race,sex}
+    actor=widget()
+    function actor:SetModelByUnit(unit,_,dressed,_,_,_,race) self.unit,self.dressed,self.race=unit,dressed,race; return not refuse end
+    function actor:SetOnModelLoadedCallback(fn) self.loaded=fn end
+    return actor
+end
 UnitGUID=function() return nil end
 IsInRaid=function() return false end
 GetNumGroupMembers=function() return 0 end
@@ -82,13 +97,34 @@ local shared={time=1,race=4,sex=1,items={[5]="item:42:0",[16]="item:123:9"}}
 addon.Profile.Get=function(key) if key=="Far Lemon" then return shared end end
 card.info={name="Far Lemon",guid="Player-1"}
 card:DisplayMember()
-assert(model.visible and rawget(model,"unit")==nil and model.race==4 and model.sex==1 and rawget(model,"display")==nil)
-assert(#model.worn==2)
+assert(scene.visible and not model.visible and sceneID==596 and asked[1]=="NightElf" and asked[2]==3)
+assert(actor.unit=="player" and actor.race==4 and actor.dressed==false and #actor.worn==2)
+assert(said["Gear preview, not their face"] and wasLogged("Far Lemon  ·  preview as NightElf: built"))
+actor.worn=nil
+actor.loaded()                                -- dressed again once the model is there
+assert(#actor.worn==2)
+-- Not for the other sex, a race the client does not know, or a model it refuses.
+local function unbuilt()
+    shared.time=shared.time+1
+    card.info={name="Far Lemon",guid="Player-"..shared.time}
+    scene.visible=nil
+    card:DisplayMember()
+    return scene.visible==false and model.visible==false
+end
+shared.sex=0
+assert(unbuilt())
+shared.sex=nil
+assert(unbuilt())
+shared.sex,shared.race=1,99
+assert(unbuilt())
+shared.race,refuse=4,true
+assert(unbuilt() and wasLogged("preview as NightElf: refused"))
+refuse=nil
 -- A snapshot from an older version has only a model ID, which draws a bare mesh: no model.
 shared={time=2,display=81,items={[5]="item:42:0"}}
 card.info={name="Far Lemon",guid="Player-2"}
 card:DisplayMember()
-assert(model.visible==false and rawget(model,"display")==nil and said["Model shows when they are nearby"])
+assert(model.visible==false and scene.visible==false and rawget(model,"display")==nil and said["Model shows when they are nearby"])
 -- A snapshot with the outfit as worn: each slot's appearance goes onto the preview.
 local applied={}
 ItemUtil={CreateItemTransmogInfo=function(a,b,c) return {a,b,c} end}
@@ -96,17 +132,25 @@ methods.SetItemTransmogInfo=function(self,info,slot) applied[slot]=info end
 shared={time=3,race=4,sex=1,mog={[1]={500,0,0},[16]={900,0,77}},items={[16]="item:123:9"}}
 card.info={name="Far Lemon",guid="Player-3"}
 card:DisplayMember()
-assert(applied[1][1]==500 and applied[16][3]==77 and #model.worn==0)
--- A client that cannot build a race (Forever) draws no stand-in: dressing an empty model would
--- draw the player's own character in the guildmate's gear.
-missing.SetCustomRace=true
-said["Model shows when they are nearby"]=nil
+assert(applied[1][1]==500 and applied[16][3]==77 and #actor.worn==0)
+-- A scene that errors leaves the card without a model.
 shared={time=4,race=4,sex=1,items={[5]="item:42:0",[16]="item:123:9"}}
-card.info={name="Far Lemon",guid="Player-5"}
-model.worn={}
+local clear=scene.ClearScene
+scene.ClearScene=function() error("no scene") end
+said["Model shows when they are nearby"]=nil
+assert(unbuilt() and said["Model shows when they are nearby"])
+scene.ClearScene=clear
+-- Drawn live again, the scene makes way; the flyout hidden and shown sets the model anew.
+card.info={name="Sticky Tickle",isSelf=true}
+shared={time=5,race=4,sex=1,items={}}
 card:DisplayMember()
-assert(model.visible==false and #model.worn==0 and said["Model shows when they are nearby"])
-missing.SetCustomRace=nil
+assert(scene.visible==false and model.visible and model.unit=="player")
+model.unit=nil
+card:DisplayMember()
+assert(rawget(model,"unit")==nil)
+panel.scripts.OnHide(panel)
+card:DisplayMember()
+assert(model.unit=="player")
 -- The card gives no GUID: a guildmate in the target is found by name and drawn live. Targeting
 -- them with the card open redraws it.
 local timers=0
