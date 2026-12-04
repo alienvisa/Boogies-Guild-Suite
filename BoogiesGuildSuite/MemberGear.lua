@@ -226,6 +226,14 @@ function profile.Preview(key)
     if seen and (not shared or seen.time>=shared.time) then return seen end
     return shared
 end
+-- Each guildmate's preview, once, for building the bodies their models need.
+function profile.EachPreview(fn)
+    local data,seen=store(),seenStore()
+    for key in pairs(data or {}) do fn(key,profile.Preview(key)) end
+    for key in pairs(seen or {}) do
+        if not (data and data[key]) then fn(key,profile.Preview(key)) end
+    end
+end
 local requests={}
 function profile.Request(key)
     if key==addon.Owner() then update(false);return end

@@ -47,46 +47,192 @@ local function unitFor(info,key)
     end
 end
 -- Dress the preview: the outfit as worn (transmog, hidden slots, enchant effects) when the
--- snapshot has one and the client can apply it, else the equipped items.
-local function outfit(actor,p)
+-- snapshot has one and the client can apply it, else the equipped items. The guild tabard draws
+-- the crest of the body's guild, not the wearer's: on a body lent from outside the guild (noCrest)
+-- it would be blank or another guild's, so it is left off.
+local GUILD_TABARD=5976
+local function outfit(actor,p,noCrest)
     actor:Undress()
+    local tabard=p.items and p.items[19]
+    local skip=noCrest and type(tabard)=="string" and tonumber(tabard:match("item:(%d+)"))==GUILD_TABARD and 19
     local create=ItemUtil and ItemUtil.CreateItemTransmogInfo
     if p.mog and actor.SetItemTransmogInfo and create then
         for slot,t in pairs(p.mog) do
             local ok,info=pcall(create,t[1],t[2],t[3])
-            if ok and info then pcall(actor.SetItemTransmogInfo,actor,info,slot) end
+            if ok and info and slot~=skip then pcall(actor.SetItemTransmogInfo,actor,info,slot) end
         end
         return
     end
     for _,s in ipairs(slots) do
         local id=s[1]
         local item=p.items[id]
-        if item and id~=2 and (id<11 or id>14) then
+        if item and id~=2 and id~=skip and (id<11 or id>14) then
             actor:TryOn(item,id==16 and "MAINHANDSLOT" or id==17 and "SECONDARYHANDSLOT" or nil)
         end
     end
 end
--- A guildmate out of sight, drawn in the game's dressing room scene: the player's own character as
--- the guildmate's race, in their shared outfit. The client takes no sex, face or hair for it, so the
--- other sex is not drawn and the face is not theirs. Returns whether it was built.
+-- A guildmate out of sight, drawn in the game's dressing room scene: a body taken from a unit, as
+-- the guildmate's race, in their shared outfit. The client takes no sex, face or hair for it: the sex
+-- comes with the body, and the face is never theirs.
 local DRESSING_ROOM=596
+local function raceFile(race)
+    local info=C_CreatureInfo and C_CreatureInfo.GetRaceInfo and C_CreatureInfo.GetRaceInfo(race)
+    return info and info.clientFileString
+end
+local function sexName(sex) return sex==1 and "female" or "male" end
+-- The player's own body serves guildmates of the player's sex. For the other sex, a player of that
+-- sex in sight lends theirs: the body stays drawn after they leave, so each one is kept for the
+-- session, one per race and sex, in a hidden scene that moves into the card when it is needed.
+local bodies,holder,worn,waiting,spare,broken={}
+local function bodyKey(race,sex) return race..":"..sex end
+-- The races and sexes guildmates are drawn as, gathered again at most every WANTED_EVERY seconds.
+local WANTED_EVERY=30
+local wanted,wantedAt={},nil
+local function missing(sex)
+    local now=GetTime()
+    if not wantedAt or now>=wantedAt then
+        wantedAt,wanted=now+WANTED_EVERY,{}
+        if profile.EachPreview then
+            profile.EachPreview(function(_,p)
+                if p and p.race and (p.sex==0 or p.sex==1) then wanted[bodyKey(p.race,p.sex)]={p.race,p.sex} end
+            end)
+        end
+    end
+    if waiting then wanted[bodyKey(waiting[1],waiting[2])]=waiting end
+    local races={}
+    for k,w in pairs(wanted) do
+        if w[2]==sex and not bodies[k] then races[#races+1]=w[1] end
+    end
+    return races
+end
+local function build(race,sex,unit,lenderRace,guild)
+    local file=raceFile(race)
+    if not file then return end
+    if not holder then
+        -- On screen and transparent: a model placed off screen may never load.
+        holder=CreateFrame("Frame",nil,UIParent)
+        holder:SetSize(200,260)
+        holder:SetPoint("BOTTOMLEFT")
+        holder:SetAlpha(0)
+    end
+    local ok,body=pcall(function()
+        -- A scene the client refused a body for is used for the next one.
+        local s=spare
+        spare=nil
+        if s then s:ClearScene() else s=CreateFrame("ModelScene",nil,holder,"PanningModelSceneMixinTemplate") end
+        s:SetAllPoints(holder)
+        s:Show()
+        s:EnableMouse(false)
+        s:EnableMouseWheel(false)
+        s:TransitionToModelSceneID(DRESSING_ROOM,CAMERA_TRANSITION_TYPE_IMMEDIATE,CAMERA_MODIFICATION_TYPE_DISCARD,true)
+        -- Placed and scaled for that race and sex.
+        local actor=s:GetPlayerActor(nil,nil,file,sex+2)
+        if not actor then s:Hide() spare=s return end
+        local body={scene=s,actor=actor,guild=guild}
+        -- Dressed again on each load while it is in the card, else put away once loaded.
+        actor:SetOnModelLoadedCallback(function()
+            if worn==body then outfit(actor,body.look,not body.guild) else s:Hide() end
+        end)
+        -- The lender's own race is not passed: that would strip their customizations.
+        if not actor:SetModelByUnit(unit,false,false,false,true,false,lenderRace~=race and race or nil) then
+            actor:SetOnModelLoadedCallback(nil)
+            s:Hide()
+            spare=s
+            return
+        end
+        C_Timer.After(10,function() if worn~=body then s:Hide() end end)
+        return body
+    end)
+    if ok and body then
+        bodies[bodyKey(race,sex)]=body
+        log("Card","Borrowed a %s %s body from a player in sight%s",file,sexName(sex),guild and " in the guild" or "")
+    elseif ok then
+        log("Card","Could not borrow a %s %s body: refused",file,sexName(sex))
+    else
+        -- Scenes cannot be made or set here: stop trying.
+        broken=true
+        log("Card","Could not borrow a %s %s body: %s",file,sexName(sex),tostring(body))
+    end
+end
+-- A player in sight of the sex the bodies still missing need lends theirs, outside combat and
+-- instances, once the client has their model.
+local function lend(unit)
+    if broken or type(unit)~="string" or not UnitIsPlayer(unit) or UnitIsUnit(unit,"player") then return end
+    local secret=craft.Compat.IsSecret
+    local sex,own=UnitSex(unit),UnitSex("player")
+    if secret(sex,own) or (sex~=2 and sex~=3) or (own~=2 and own~=3) or sex==own then return end
+    sex=sex-2
+    local races=missing(sex)
+    if #races==0 then return end
+    if InCombatLockdown() or IsInInstance() or not UnitIsVisible(unit) then return end
+    local ready=not IsUnitModelReadyForUI or IsUnitModelReadyForUI(unit)
+    local _,_,race=UnitRace(unit)
+    if secret(ready,race) or not ready or type(race)~="number" then return end
+    local guild=UnitIsInMyGuild and UnitIsInMyGuild(unit)
+    if secret(guild) then guild=false end
+    for _,want in ipairs(races) do
+        if not broken then build(want,sex,unit,race,guild) end
+    end
+    -- The card was waiting for this body: draw it.
+    if waiting and bodies[bodyKey(waiting[1],waiting[2])] then
+        modelKey=nil
+        profile.Refresh()
+    end
+end
+local lendFailed
+local function tryLend(unit)
+    local ok,err=pcall(lend,unit)
+    if not ok and not lendFailed then
+        lendFailed=true
+        log("Card","Borrowing a body failed: %s",tostring(err))
+    end
+end
+local function wear(body,p)
+    local s=body.scene
+    worn,body.look=body,p
+    s:SetParent(panel)
+    s:SetFrameStrata(panel:GetFrameStrata())
+    s:SetFrameLevel(model:GetFrameLevel())
+    s:ClearAllPoints()
+    s:SetAllPoints(model)
+    s:EnableMouse(true)
+    s:EnableMouseWheel(true)
+    -- Framed afresh: the last guildmate drawn on this body left it turned and zoomed.
+    s:TransitionToModelSceneID(DRESSING_ROOM,CAMERA_TRANSITION_TYPE_IMMEDIATE,CAMERA_MODIFICATION_TYPE_DISCARD,true)
+    s:Show()
+    outfit(body.actor,p,not body.guild)
+end
+-- Returns whether a preview is drawn. Without a body of the guildmate's sex yet, waiting says which.
 local function preview(key,p)
+    waiting=nil
     local sex=UnitSex("player")
-    if not (scene and p and p.race and (sex==2 or sex==3) and p.sex==sex-2) then return false end
-    local info=C_CreatureInfo and C_CreatureInfo.GetRaceInfo and C_CreatureInfo.GetRaceInfo(p.race)
-    if not info or not info.clientFileString then return false end
+    if not (scene and p and p.race and (p.sex==0 or p.sex==1) and (sex==2 or sex==3)) then return false end
+    local file=raceFile(p.race)
+    if not file then return false end
+    if p.sex~=sex-2 then
+        local body=bodies[bodyKey(p.race,p.sex)]
+        if not body then
+            waiting={p.race,p.sex}
+            log("Card","%s  ·  no %s %s body yet: waiting for a %s player in sight",key,file,sexName(p.sex),sexName(p.sex))
+            return false
+        end
+        local ok,err=pcall(wear,body,p)
+        log("Card","%s  ·  preview as %s on a borrowed body: %s",key,file,ok and "built" or tostring(err))
+        return ok
+    end
     local ok,built=pcall(function()
         scene:ClearScene()
         scene:TransitionToModelSceneID(DRESSING_ROOM,CAMERA_TRANSITION_TYPE_IMMEDIATE,CAMERA_MODIFICATION_TYPE_DISCARD,true)
         -- Placed and scaled for that race.
-        local actor=scene:GetPlayerActor(nil,nil,info.clientFileString,sex)
+        local actor=scene:GetPlayerActor(nil,nil,file,sex)
         if not actor then return false end
         actor:SetOnModelLoadedCallback(function() outfit(actor,p) end)
         if not actor:SetModelByUnit("player",false,false,false,true,false,p.race) then return false end
         outfit(actor,p)
         return true
     end)
-    log("Card","%s  ·  preview as %s: %s",key,info.clientFileString,ok and (built and "built" or "refused") or tostring(built))
+    log("Card","%s  ·  preview as %s: %s",key,file,ok and (built and "built" or "refused") or tostring(built))
+    if ok and built then scene:Show() end
     return ok and built
 end
 -- How close the camera is: 0 frames the whole figure, ZOOM_MAX the closest the wheel goes.
@@ -123,6 +269,8 @@ local function setModel(key,unit,info,p)
     model:ClearModel()
     modelKey,modelUnit,modelGuid,modelSnapshot=key,unit,info.guid,p
     if scene then scene:Hide() end
+    if worn then worn.scene:Hide();worn=nil end
+    waiting=nil
     if unit then
         model:Show()
         model:SetAutoDress(true)
@@ -132,8 +280,9 @@ local function setModel(key,unit,info,p)
     else
         model:Hide()
         if preview(key,p) then
-            scene:Show()
             caption:SetText("Gear preview, not their face")
+        elseif waiting then
+            caption:SetText("Mouse over any "..sexName(waiting[2]).." player to load")
         else
             caption:SetText(p and "Model shows when they are nearby" or "No appearance shared yet")
         end
@@ -348,7 +497,18 @@ end
 events:SetScript("OnEvent",function(_,event,unit)
     if event=="ADDON_LOADED" then
         attach()
-    elseif UNIT_EVENTS[event] then
+        return
+    end
+    -- Any player in sight may lend a body.
+    if UNIT_EVENTS[event] then
+        tryLend(UNIT_EVENTS[event])
+    elseif event=="NAME_PLATE_UNIT_ADDED" then
+        tryLend(unit)
+    elseif event=="GROUP_ROSTER_UPDATE" then
+        local raid=IsInRaid()
+        for i=1,GetNumGroupMembers() do tryLend((raid and "raid" or "party")..i) end
+    end
+    if UNIT_EVENTS[event] then
         -- The member came into this unit, or the unit drawn live now shows someone else.
         if concernsShown(UNIT_EVENTS[event]) or modelUnit==UNIT_EVENTS[event] then profile.Refresh() end
     elseif event=="NAME_PLATE_UNIT_ADDED" or event=="NAME_PLATE_UNIT_REMOVED" or event=="UNIT_MODEL_CHANGED" then
