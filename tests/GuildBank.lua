@@ -274,14 +274,16 @@ local search
 for _, w in ipairs(widgets) do if w.kind == "EditBox" then search = w end end
 search.text = "cloth"
 search.scripts.OnTextChanged(search)
-assert(slotsWith()[1].alpha == 0.25, "the sword does not match")
-assert(tabButtons[1].found.text == "1" and tabButtons[2].found.text == "" and tabButtons[3].found.text == "")
+assert(slotsWith()[1].dim.shown, "the sword does not match")
+assert(tabButtons[1].text:find("^Mats .*%(1%)") and tabButtons[2].text == "Gear" and not tabButtons[3].text:find("%("))
+assert(not tabButtons[1].dim.shown and tabButtons[2].dim.shown and tabButtons[3].dim.shown, "tabs without a match go dark")
 tabButtons[1].scripts.OnClick(tabButtons[1])
 for _, s in ipairs(slotsWith()) do
-    assert((s.item.i == "2589") == (s.alpha == 1), "only the cloth stands out")
+    assert((s.item.i == "2589") == not s.dim.shown, "only the cloth stands out")
 end
 search.text = ""
 search.scripts.OnTextChanged(search)
+assert(not slotsWith()[1].dim.shown and not tabButtons[2].dim.shown and tabButtons[1].text == "Mats")
 -- Before a character has been to the vault, the page says how to fill it.
 b.env.BoogiesGuildSuiteDB.bank["7"].view[b.name] = nil
 page:Refresh()
