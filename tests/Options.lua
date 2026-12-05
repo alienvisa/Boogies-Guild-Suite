@@ -33,6 +33,13 @@ local function addon()
         MoveBanner = function(on) a.moving = on; a.Crafting.bannerChanged() end,
         ResetBanner = function() a.resets = (a.resets or 0) + 1; a.Options.Set("banner", nil); a.Crafting.bannerChanged() end,
     }
+    a.BountyBanner = {
+        Moving = function() return a.bountyMoving == true end,
+        Move = function(on) a.bountyMoving = on; a.BountyBanner.changed() end,
+        Reset = function() a.bountyResets = (a.bountyResets or 0) + 1 end,
+        Preview = function() a.previewed = true end,
+        Place = function() a.placed = (a.placed or 0) + 1 end,
+    }
     return a
 end
 
@@ -91,24 +98,48 @@ panel.OnCommit()
 panel.OnRefresh()
 a.Options.Set("banner", { x = 5, y = 5 })
 panel.OnDefault()
-assert(a.resets == 2 and a.Options.Get("banner") == nil)
+assert(a.resets == 2 and a.Options.Get("banner") == nil and a.bountyResets == 1)
+-- Bounty banners: moved, previewed and reset, and sized and timed by the sliders.
+local moveBounty, resetBounty = find("Move bounty banner"), find("Reset")
+assert(moveBounty and resetBounty and resetBounty.enabled == false)
+moveBounty.scripts.OnClick()
+assert(a.bountyMoving and moveBounty.text == "Done moving" and find("Drag it, then right-click it."))
+moveBounty.scripts.OnClick()
+assert(a.bountyMoving == false and moveBounty.text == "Move bounty banner")
+find("Preview").scripts.OnClick()
+assert(a.previewed)
+local sliders = {}
+for _, w in ipairs(widgets) do if w.kind == "Slider" then sliders[#sliders + 1] = w end end
+assert(#sliders == 2)
+sliders[1].scripts.OnValueChanged(sliders[1], 1.234)
+assert(math.abs(a.Options.Get("bountyScale") - 1.25) < 1e-9 and a.placed == 1 and find("125%"))
+sliders[2].scripts.OnValueChanged(sliders[2], 11.6)
+assert(a.Options.Get("bountyHold") == 12 and find("12 seconds") and resetBounty.enabled == true)
+resetBounty.scripts.OnClick()
+assert(a.bountyResets == 2)
 -- Exchanging bounties with other guilds: on unless switched off.
 local boxes = {}
 for _, w in ipairs(widgets) do if w.kind == "CheckButton" then boxes[#boxes + 1] = w end end
-local box, gold = boxes[1], boxes[2]
-assert(#boxes == 2)
-a.Update = function() a.updated = true end
+local chatBox, whereBox, gold = boxes[1], boxes[2], boxes[3]
+assert(#boxes == 3)
+-- Chat lines for bounties: on unless switched off.
+panel.scripts.OnShow(panel)
+assert(chatBox.checked == true)
+chatBox.checked = nil
+chatBox.scripts.OnClick(chatBox)
+assert(a.Options.Get("bountyChat") == false)
+chatBox.checked = true
+chatBox.scripts.OnClick(chatBox)
+-- Sharing where wanted players are seen: the same.
+assert(whereBox.checked == true)
+whereBox.checked = nil
+whereBox.scripts.OnClick(whereBox)
+assert(a.Options.Get("bountyWhere") == false)
+whereBox.checked = true
+whereBox.scripts.OnClick(whereBox)
+assert(a.Options.Get("bountyWhere") == true)
 BoogiesGuildSuiteDB = nil
 panel.scripts.OnShow(panel)
-assert(box.checked == true)
-box.checked = nil
-box.scripts.OnClick(box)
-assert(a.Options.Get("network") == false and a.updated)
-panel.scripts.OnShow(panel)
-assert(box.checked == false)
-box.checked = true
-box.scripts.OnClick(box)
-assert(a.Options.Get("network") == true)
 -- Carried gold: the same, and guildmates get an update at once.
 local told = 0
 assert(gold.checked == true)
@@ -117,5 +148,7 @@ gold.scripts.OnClick(gold)                        -- before the profile is loade
 a.Profile = { FundsChanged = function() told = told + 1 end }
 gold.scripts.OnClick(gold)
 panel.scripts.OnShow(panel)
-assert(told == 1 and a.Options.Get("funds") == false and gold.checked == false and a.Options.Get("network") == true)
+assert(told == 1 and a.Options.Get("funds") == false and gold.checked == false)
+-- Bounties never leave the guild: there is no setting to share them.
+for _, w in ipairs(widgets) do assert(not (w.text or ""):find("other guilds")) end
 print("Options: registration, opening, account settings, moving and resetting the banner passed.")

@@ -3,7 +3,7 @@
 ## Notes: Bounties, crafting orders and member profiles inside Guild & Communities, for any guild.
 ## Author: Boogie
 ## Version: 0.15.0
-## SavedVariables: BoogiesGuildSuiteDB, BoogiesGuildSuiteBounties, BoogiesGuildSuiteCrafting, BoogiesGuildSuiteNetwork
+## SavedVariables: BoogiesGuildSuiteDB, BoogiesGuildSuiteBounties, BoogiesGuildSuiteCrafting
 ## OptionalDeps: EVILRises, ZugAndTheZugs
 ## IconTexture: Interface\AddOns\BoogiesGuildSuite\Logo
 ## AllowLoadGameType: camelot
@@ -21,8 +21,9 @@ Comm.lua
 Repair.lua
 Bounty.lua
 Sync.lua
-Network.lua
-Board.lua
+Bounty\Ledger.lua
+Bounty\PvP.lua
+Bounty\Hunt.lua
 Crafting\Client.lua
 Crafting\ProfCatalogForever.lua
 Crafting\Professions.lua
@@ -33,6 +34,13 @@ Crafting\Sync.lua
 Crafting\Delivery.lua
 Crafting\Page.lua
 Crafting\Banner.lua
+Bounty\Theme.lua
+Bounty\Banner.lua
+Bounty\Window.lua
+Bounty\BountiesPage.lua
+Bounty\LeaderboardPage.lua
+Bounty\MemoryPage.lua
+Bounty\StandingPage.lua
 GuildWindow.lua
 MemberGear.lua
 MemberFlyout.lua

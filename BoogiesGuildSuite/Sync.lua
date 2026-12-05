@@ -7,9 +7,18 @@ local AREA = "bounty"
 -- ASK_TIMES times at most per revision, and the author answers everyone who asked within
 -- GATHER seconds at once: by whisper to one, or to the whole guild for several.
 local ASK_TIMES, GATHER = 5, 3
+-- Version 2 passes on the sheets of guildmates who are away (Repair.Relay).
+local VERSION = 2
 -- A message as the debug log names it.
 local function describe(kind, payload)
     if kind == "hello" then return "hello (asks for revisions)" end
+    if kind == "digest" and type(payload) == "table" then
+        local n = 0
+        for _ in pairs(type(payload.r) == "table" and payload.r or {}) do n = n + 1 end
+        return "digest of " .. n .. " sheets"
+    end
+    if kind == "fetch" and type(payload) == "table" then return "fetch " .. #payload .. " sheets" end
+    if kind == "relay" and type(payload) == "table" then return "relay of " .. tostring(payload.a) .. "'s sheet" end
     if kind == "revision" then return "revision " .. tostring(payload) end
     if kind == "get" then return "get sheet of " .. tostring(payload) end
     if kind == "sheet" and type(payload) == "table" then
@@ -54,13 +63,29 @@ local answers = board.Repair.Gather(GATHER, function(_, target)
     local sheet = ownSheet()
     if sheet then send("sheet", sheet, target) end
 end)
+local relay = board.Repair.Relay({ area = AREA, version = VERSION, send = send,
+    sheets = function() return board.Records() end,
+    import = function(author, sheet) return board.Import({ authors = board.Records() }, author, sheet) end,
+    stored = function(author, from)
+        log("Bounty", "Stored %s's sheet, passed on by %s", author, from)
+        board.Update()
+    end,
+    reissue = function(rev)
+        local sheet = ownSheet()
+        if not sheet then return end
+        sheet.rev = math.max(math.floor(GetServerTime()), rev + 1)
+        log("Bounty", "Own sheet put out again above revision %d heard of it", rev)
+        send("sheet", sheet)
+    end })
 -- Comm has checked the channel, the guild and the size, and that the sender is a guildmate.
 local function receive(kind, payload, sender, info)
     local author = board.Owner(sender)
     logSync("in", "Bounty", "%s from %s  ·  %d bytes", describe(kind, payload), sender, info.bytes)
     local data = board.Records()
+    if relay:Heard(kind, payload, sender) then return end
     if kind == "hello" then
         once("revision", announce)
+        relay:Hello()
     elseif kind == "revision" and type(payload) == "number" and payload > (data[author] and data[author].rev or 0)
         and asker:Want(author, "sheet", payload) then
         once("get:" .. author, function()
@@ -77,7 +102,8 @@ local function receive(kind, payload, sender, info)
         end
     end
 end
-board.Comm:Register(AREA, { label = "Bounty", priority = "NORMAL", maxBytes = 32000, legacy = "bounty", handle = receive })
+board.Comm:Register(AREA, { label = "Bounty", priority = "NORMAL", maxBytes = 32000, legacy = "bounty", version = VERSION,
+    handle = receive })
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")
 events:RegisterEvent("PLAYER_GUILD_UPDATE")

@@ -4,6 +4,7 @@ local lifetime = 7 * 24 * 60 * 60
 local limit = 20
 local modes = { kos = "Kill on sight", camp = "Camp", both = "Kill on sight + camp" }
 board.modes = modes
+board.LIFETIME = lifetime
 
 local function owner(name)
     if not name then
@@ -54,21 +55,6 @@ local function prune(sheet, now)
     return removed, earliest
 end
 
--- Whether this player's posts may reach other guilds. Switched off in the options, they must not
--- carry the mark: guildmates pass on what is marked, whatever this copy does.
-function board.MayShare()
-    local network = board.Network
-    return not (network and network.Enabled) or network.Enabled()
-end
--- Takes the mark off every post. The sheet keeps its own, so that the other guilds hear they are gone.
-local function unshare(sheet)
-    local changed = false
-    for _, post in ipairs(sheet.posts) do
-        if post.shared then post.shared, changed = nil, true end
-    end
-    return changed
-end
-
 local nextWake
 local function maintain(data, broadcastOwn)
     if not data then return end
@@ -79,10 +65,6 @@ local function maintain(data, broadcastOwn)
         if expires and (not earliest or expires < earliest) then earliest = expires end
         -- Peers expire cached posts independently. Only the author advances the revision.
         if key == ownKey then
-            if not board.MayShare() and unshare(sheet) then
-                removed = true
-                log("Bounty", "Own bounties are no longer shared with other guilds")
-            end
             if removed then sheet.rev = math.max(now, sheet.rev + 1) end
             if removed or broadcastOwn then board.SendSheet(sheet) end
         end
@@ -106,7 +88,6 @@ local function save(key, sheet)
     sheet.rev = math.max(GetServerTime(), sheet.rev + 1)
     records()[key] = sheet
     board:Broadcast()
-    if sheet.shared and board.Network then board.Network.Push() end
     refresh()
 end
 
@@ -119,11 +100,101 @@ local function money(amount)
     return string.format("%dg %ds %dc", math.floor(amount / 10000), math.floor(amount / 100) % 100, amount % 100)
 end
 
+----------------------------------------------------------------------
+-- Faces: a player's race and sex, so the board can show a face of their race
+--
+-- Learned from players in sight (the player, their target, focus or mouseover, the group, a
+-- nameplate) and noted here per account (BoogiesGuildSuiteDB.faces[name] = { r = race token, s = 2 male or 3 female,
+-- at }), MAX_FACES at most, and carried with bounties, claims and notes to guildmates.
+----------------------------------------------------------------------
+local MAX_FACES = 500
+local Faces = {}
+board.Faces = Faces
+local function secretAny(...)
+    if not issecretvalue then return false end
+    for i = 1, select("#", ...) do
+        if issecretvalue((select(i, ...))) then return true end
+    end
+    return false
+end
+-- "Orc", "NightElf", "Scourge": the client's race token, or nil.
+function board.RaceToken(v)
+    if type(v) == "string" and #v <= 24 and v:match("^%a+$") then return v end
+end
+function board.SexToken(v)
+    if v == 2 or v == 3 then return v end
+end
+local function norm(name) return board.Norm and board.Norm(name) or name:lower() end
+local function faceStore()
+    if type(BoogiesGuildSuiteDB) ~= "table" then BoogiesGuildSuiteDB = {} end
+    if type(BoogiesGuildSuiteDB.faces) ~= "table" then BoogiesGuildSuiteDB.faces = {} end
+    return BoogiesGuildSuiteDB.faces
+end
+function Faces.Note(name, race, sex)
+    race, sex = board.RaceToken(race), board.SexToken(sex)
+    if type(name) ~= "string" or name == "" or not race or secretAny(name) then return end
+    local store, key = faceStore(), norm(name)
+    if not store[key] then
+        local n, oldest, oldestKey = 0, nil, nil
+        for k, f in pairs(store) do
+            n = n + 1
+            if not oldest or (f.at or 0) < oldest then oldest, oldestKey = f.at or 0, k end
+        end
+        if n >= MAX_FACES and oldestKey then store[oldestKey] = nil end
+    end
+    store[key] = { r = race, s = board.SexToken(sex), at = GetServerTime() }
+end
+-- The race token and sex last seen for `name`, or nil.
+function Faces.Get(name)
+    if type(name) ~= "string" or name == "" then return end
+    local f = faceStore()[norm(name)]
+    if type(f) == "table" then return board.RaceToken(f.r), board.SexToken(f.s) end
+end
+local function unitName(unit)
+    if not (UnitExists and UnitExists(unit) and UnitIsPlayer and UnitIsPlayer(unit)) then return end
+    local first, surname = UnitFullName(unit)
+    if secretAny(first, surname) or type(first) ~= "string" or first == "" then return end
+    return surname and surname ~= "" and (first .. " " .. surname) or first
+end
+-- Notes the race and sex of the player behind `unit`.
+function Faces.Remember(unit)
+    local name = unitName(unit)
+    if not name or not UnitRace then return end
+    local _, race = UnitRace(unit)
+    local sex = UnitSex and UnitSex(unit)
+    if secretAny(race, sex) then return end
+    Faces.Note(name, race, sex)
+end
+-- A unit token showing `name` now, or nil.
+function Faces.Unit(name)
+    if type(name) ~= "string" or name == "" then return end
+    local key = norm(name)
+    local function is(unit)
+        local n = unitName(unit)
+        return n ~= nil and norm(n) == key
+    end
+    for _, unit in ipairs({ "player", "target", "focus", "mouseover" }) do
+        if is(unit) then return unit end
+    end
+    local raid = IsInRaid and IsInRaid()
+    for i = 1, (GetNumGroupMembers and GetNumGroupMembers() or 0) do
+        local unit = (raid and "raid" or "party") .. i
+        if is(unit) then return unit end
+    end
+    if C_NamePlate and C_NamePlate.GetNamePlates then
+        for _, plate in ipairs(C_NamePlate.GetNamePlates() or {}) do
+            local unit = plate.namePlateUnitToken
+            if unit and is(unit) then return unit end
+        end
+    end
+end
+
 local function readUnit(unit)
     if not unit or not UnitIsPlayer(unit) then return end
     local first, surname = UnitFullName(unit)
     local name = first and (surname and surname ~= "" and first .. " " .. surname or first)
     if not name or name == "" then return end
+    Faces.Remember(unit)
     return { name = name, class = UnitClass(unit), faction = UnitFactionGroup(unit) }
 end
 
@@ -166,9 +237,8 @@ local function matchName(text)
     end
 end
 
--- A post reaches the other guilds of this faction too (Network.lua), unless `guildOnly` or the
--- player switched that off.
-function board:Post(target, copper, reason, mode, faction, class, guildOnly)
+-- Posts a bounty. It is the guild's alone: nothing of the board leaves the guild.
+function board:Post(target, copper, reason, mode, faction, class)
     local data = records()
     if not data then return "Join a guild and reload to post a bounty." end
     target, reason = clean(target, 72), clean(reason, 180)
@@ -176,16 +246,34 @@ function board:Post(target, copper, reason, mode, faction, class, guildOnly)
     if not modes[mode] then return "Select Kill on sight, Camp, or both." end
     if not validCopper(copper) then return "Enter a reward of at least one copper." end
     if faction ~= "Alliance" and faction ~= "Horde" then return "Choose a faction." end
-    guildOnly = guildOnly or not board.MayShare()
     local key = owner()
     local sheet = data[key] or { rev = 0, posts = {} }
     prune(sheet, GetServerTime())
     if #sheet.posts >= limit then return "Withdraw an open bounty before posting another." end
     log("Bounty", "Posted a bounty on %s", target)
+    local race, sex = Faces.Get(target)
     table.insert(sheet.posts, 1, { target = target, reward = money(copper), copper = copper, class = clean(class, 40), reason = reason, mode = mode,
-        faction = faction, time = GetServerTime(), shared = not guildOnly or nil })
-    if not guildOnly then sheet.shared = true end
+        faction = faction, time = GetServerTime(), race = race, sex = race and sex or nil })
     save(key, sheet)
+end
+
+-- Takes the player's own posts off the board once a kill fulfilled them (Bounty/Hunt.lua).
+function board:CloseFulfilled(posts)
+    local data = records()
+    local key = owner()
+    local sheet = data and data[key]
+    if not sheet or #posts == 0 then return end
+    local closing, closed = {}, 0
+    for _, post in ipairs(posts) do closing[post] = true end
+    for i = #sheet.posts, 1, -1 do
+        if closing[sheet.posts[i]] then
+            log("Bounty", "The bounty on %s was fulfilled and is closed", sheet.posts[i].target)
+            table.remove(sheet.posts, i)
+            closed = closed + 1
+        end
+    end
+    if closed > 0 then save(key, sheet) end
+    return closed
 end
 
 function board:Withdraw(post)
@@ -225,10 +313,10 @@ function board.Import(bucket, author, sheet)
         if now < p.time + lifetime then
             posts[#posts+1] = {target=clean(p.target,72), faction=p.faction, class=clean(p.class,40),
                 reward=reward, copper=validCopper(p.copper) and p.copper or nil, mode=p.mode,
-                reason=clean(p.reason,180), time=p.time, shared=p.shared==true or nil}
+                reason=clean(p.reason,180), time=p.time, race=board.RaceToken(p.race), sex=board.SexToken(p.sex)}
         end
     end
-    data[author] = { rev=sheet.rev, posts=posts, shared=sheet.shared==true or nil }
+    data[author] = { rev=sheet.rev, posts=posts }
     return true
 end
 

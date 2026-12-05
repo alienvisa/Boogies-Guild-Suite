@@ -49,6 +49,48 @@ local function checkbox(key, caption, above, changed)
     end)
     return box
 end
+-- A slider for a number setting, below `above` (or, when `beside`, right of the slider whose
+-- label `above` is), showing format(value).
+local SLIDER_WIDTH, SLIDER_GAP = 200, 40
+local function slider(key, caption, lo, hi, step, default, format, above, beside, changed)
+    local label = text("GameFontHighlight", caption)
+    if beside then
+        label:SetPoint("TOPLEFT", above, "TOPLEFT", SLIDER_WIDTH + SLIDER_GAP, 0)
+    else
+        label:SetPoint("TOPLEFT", above, "BOTTOMLEFT", 0, -16)
+    end
+    local ok, s = pcall(CreateFrame, "Slider", nil, panel, "BackdropTemplate")
+    if not (ok and s) then s = CreateFrame("Slider", nil, panel) end
+    s:SetOrientation("HORIZONTAL")
+    s:SetSize(SLIDER_WIDTH, 16)
+    s:SetPoint("TOPLEFT", label, "BOTTOMLEFT", 0, -6)
+    s:SetMinMaxValues(lo, hi)
+    s:SetValueStep(step)
+    if s.SetObeyStepOnDrag then s:SetObeyStepOnDrag(true) end
+    s:SetThumbTexture("Interface\\Buttons\\UI-SliderBar-Button-Horizontal")
+    if s.SetBackdrop then
+        s:SetBackdrop({ bgFile = "Interface\\Buttons\\UI-SliderBar-Background", edgeFile = "Interface\\Buttons\\UI-SliderBar-Border",
+            tile = true, tileSize = 8, edgeSize = 8, insets = { left = 3, right = 3, top = 6, bottom = 6 } })
+    end
+    local value = text("GameFontNormal")
+    value:SetPoint("LEFT", label, "RIGHT", 8, 0)
+    s:SetScript("OnValueChanged", function(self, v)
+        if self.loading or type(v) ~= "number" then return end
+        v = math.floor(v / step + 0.5) * step
+        Options.Set(key, v)
+        value:SetText(format(v))
+        changed()
+    end)
+    function s.Load()
+        local v = tonumber(Options.Get(key)) or default
+        s.loading = true
+        s:SetValue(v)
+        s.loading = false
+        value:SetText(format(v))
+    end
+    s.label = label
+    return s
+end
 -- A gold heading over a thin rule, `y` below the top of the page, and what it is about.
 local function section(caption, about, y)
     local heading = text("GameFontNormalLarge", caption)
@@ -86,18 +128,45 @@ local status = text("GameFontNormal")
 status:SetPoint("TOPLEFT", move, "BOTTOMLEFT", 0, -10)
 
 ----------------------------------------------------------------------
--- Bounties of other guilds
+-- Bounty banners: where they appear, how big, how long
 ----------------------------------------------------------------------
-local aboutNetwork = section("Bounty Board", "Bounties shared with other guilds of your faction, and theirs on your board.", -190)
-local network = checkbox("network", "Exchange bounties with other guilds", aboutNetwork, function()
-    -- Own bounties stop being shared at once when this is switched off (Bounty.lua).
-    if addon.Update then addon.Update() end
+local function bountyBanner() return addon.BountyBanner end
+local aboutBounty = section("Bounty Banners", "Banners appear when you fulfill a bounty, when a guildmate fulfills yours, and when a wanted player comes into sight. Left-click one to open its bounty, right-click to dismiss it.", -190)
+local moveBounty = button("Move bounty banner", 150, function()
+    local b = bountyBanner()
+    if b then b.Move(not b.Moving()) end
 end)
+moveBounty:SetPoint("TOPLEFT", aboutBounty, "BOTTOMLEFT", 0, -26)
+local resetBounty = button("Reset", 80, function()
+    local b = bountyBanner()
+    if b then b.Reset() end
+end)
+resetBounty:SetPoint("LEFT", moveBounty, "RIGHT", 8, 0)
+local previewBounty = button("Preview", 80, function()
+    local b = bountyBanner()
+    if b then b.Preview() end
+end)
+previewBounty:SetPoint("LEFT", resetBounty, "RIGHT", 8, 0)
+local bountyStatus = text("GameFontNormal")
+bountyStatus:SetPoint("LEFT", previewBounty, "RIGHT", 12, 0)
+local function placeBounty()
+    local b = bountyBanner()
+    if b and b.Place then b.Place() end
+    if resetBounty then Options.Refresh() end
+end
+local size = slider("bountyScale", "Size", 0.6, 1.6, 0.05, 1, function(v) return math.floor(v * 100 + 0.5) .. "%" end,
+    moveBounty, false, placeBounty)
+local hold = slider("bountyHold", "Stays on screen", 1, 30, 1, 3, function(v) return v == 1 and "1 second" or (v .. " seconds") end,
+    size.label, true, placeBounty)
+local chat = checkbox("bountyChat", "Also tell me in chat", size, function() end)
+local where = checkbox("bountyWhere", "Share where I spot wanted players", chat, function() end)
+where:ClearAllPoints()
+where:SetPoint("TOPLEFT", chat, "BOTTOMLEFT", 0, -2)
 
 ----------------------------------------------------------------------
 -- Member profiles
 ----------------------------------------------------------------------
-local aboutProfile = section("Member Profiles", "What guildmates see of your characters beside the member list.", -300)
+local aboutProfile = section("Member Profiles", "What guildmates see of your characters beside the member list.", -446)
 local funds = checkbox("funds", "Share carried gold with guildmates", aboutProfile, function()
     if addon.Profile then addon.Profile.FundsChanged() end
 end)
@@ -106,17 +175,29 @@ function Options.Refresh()
     local moving = craft.BannerMoving()
     version:SetText(addon.Version and addon.Version() or "")
     move:SetText(moving and "Done moving" or "Move banner")
-    network:SetChecked(Options.Get("network") ~= false)
     funds:SetChecked(Options.Get("funds") ~= false)
     reset:SetEnabled(Options.Get("banner") ~= nil)
     status:SetText(moving and "Drag the banner where you want it, then right-click it." or "")
+    local b = bountyBanner()
+    local bountyMoving = b and b.Moving() or false
+    moveBounty:SetText(bountyMoving and "Done moving" or "Move bounty banner")
+    bountyStatus:SetText(bountyMoving and "Drag it, then right-click it." or "")
+    resetBounty:SetEnabled(Options.Get("bountyBanner") ~= nil or Options.Get("bountyScale") ~= nil or Options.Get("bountyHold") ~= nil)
+    size.Load()
+    hold.Load()
+    chat:SetChecked(Options.Get("bountyChat") ~= false)
+    where:SetChecked(Options.Get("bountyWhere") ~= false)
 end
 panel:SetScript("OnShow", Options.Refresh)
 craft.bannerChanged = Options.Refresh
+if addon.BountyBanner then addon.BountyBanner.changed = Options.Refresh end
 
 -- The game's Options window calls these on every page.
 panel.OnCommit, panel.OnRefresh = function() end, function() end
-function panel.OnDefault() craft.ResetBanner() end
+function panel.OnDefault()
+    craft.ResetBanner()
+    if addon.BountyBanner then addon.BountyBanner.Reset() end
+end
 
 if Settings and Settings.RegisterCanvasLayoutCategory and Settings.RegisterAddOnCategory then
     category = Settings.RegisterCanvasLayoutCategory(panel, "Boogie's Guild Suite")
