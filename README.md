@@ -2,13 +2,25 @@
 
 # Boogie's Guild Suite
 
-A guild addon for WoW Forever, for any guild. It adds a Bounty Board, Crafting Orders, a Guild Bank you can browse from anywhere, and member profiles to the standard Guild & Communities window.
+A guild addon for WoW Forever, for any guild. It adds a Dungeons & Raids leaderboard, a Bounty Board, Crafting Orders, a Guild Bank you can browse from anywhere, and member profiles to the standard Guild & Communities window.
 
 It was called EVIL Rises, and also replaces Zug and The Zugs. Your saved bounties, orders and options are taken over when it first loads, and an old copy that still runs is switched off.
 
+## Dungeons & Raids
+
+Select the dragon's head below the built-in tabs on the right of the guild window, or type `/bgs dungeons`. The board has the same two parchment panels as the Bounty Board, with **Leaderboard**, **Dungeons** and **Raids** on the left and **Records** on the right. Each dungeon and raid has its own emblem.
+
+A dungeon or raid counts as cleared when you kill its end boss. The counts come from the game's own statistics, so nothing has to be switched on: your kills before you installed the addon count too. Each tab shows **All time** or **This week**; the week starts again on Monday at 00:00 UTC.
+
+- **Leaderboard** ranks guildmates by the dungeons they cleared, then the raids, then their end-boss kills, with their deaths in dungeons and raids. Select a member to see their totals and every dungeon and raid, ticked off as they cleared it and with how many times.
+- **Dungeons** and **Raids** list every instance in level order, with how many guildmates cleared it and how often its end boss died. Select one for its end bosses and who in the guild cleared it, most kills first.
+- **Records** shows the guild's totals and its six titles, each held by whoever has the most: **Dungeon Veteran** (dungeons cleared), **Boss Hunter** (end bosses slain), **Raider** (raid bosses slain), **Regular** (dungeons entered), **Cannon Fodder** (deaths), and **Unbroken**, for the fewest deaths per dungeon among those who entered at least ten.
+
+Only guildmates running the addon appear, since the game shows another player's statistics only to someone inspecting them up close. Members who left the guild or haven't been online for 60 days are left off.
+
 ## Bounty Board
 
-Select the skull icon below the built-in tabs on the right of the guild window, or type `/bgs`. The board has two parchment panels, a list on the left and the chosen entry on the right, with tabs below: **Bounties**, **Leaderboard** and **Memory** on the left, **Shame** and **Kudos** on the right, and an options cog between them.
+Select the skull icon below the Dungeons & Raids tab on the right of the guild window, or type `/bgs`. The board has two parchment panels, a list on the left and the chosen entry on the right, with tabs below: **Bounties**, **Leaderboard** and **Memory** on the left, **Shame** and **Kudos** on the right, and an options cog between them.
 
 Everything on the board stays inside your guild.
 
@@ -58,7 +70,9 @@ Left-click a guildmate in the member list to open their native details card and 
 
 ## Sync
 
-Guildmates running the addon sync automatically at login, every 60 seconds, and when they open the guild window. If you missed something while offline, your copy catches up from the guildmates online, who pass on the records of members who are away. Guildmates still on EVIL Rises keep syncing until they update.
+Guildmates running the addon sync automatically at login, every 60 seconds, and when they open the guild window. If you missed something while offline, your copy catches up from the guildmates online, who pass on the records of members who are away: their bounties, ledger, dungeon progress, professions and recipes, and gear. Guildmates still on EVIL Rises keep syncing until they update.
+
+Sync keeps to what the game allows: whispers stay well under the server's limit and move to the guild channel when there are many to send, long messages go compressed to guildmates whose copy reads them, and large batches are handled a few at a time and wait until you're out of combat.
 
 Nothing leaves your guild. Messages go out on guild chat's addon channel or by whisper to a guildmate on the current roster, and anything from outside the guild is ignored. Each guild's records are kept apart: someone who leaves gets nothing more, and when you change guilds only your own character's data is shared with the new one.
 
@@ -67,6 +81,7 @@ If a guildmate runs a newer version than you, a reminder to update appears in yo
 ## Commands
 
 - `/bgs` or `/boogie` opens the guild window on the Bounty Board.
+- `/bgs dungeons` opens the Dungeons & Raids leaderboard, and `/bgs raids` its Raids page.
 - `/bgs crafting` opens Crafting Orders.
 - `/bgs bank` opens the Guild Bank.
 - `/bgs version` shows the installed addon version.
