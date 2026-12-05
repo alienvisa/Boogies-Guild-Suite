@@ -84,6 +84,7 @@ local function client(first, surname, guild)
     c.spy = {}
     env.LibStub("AceComm-3.0").RegisterComm(c.spy, "EVRSync2", function(_, text, channel, sender)
         local ok, m = c.codec:Deserialize(c.wire:DecodeForWoWAddonChannel(text))
+        if not ok and c.cutShort then return end
         assert(ok)
         c.got[#c.got + 1] = { m = m, channel = channel, from = sender, guild = c.guild }
     end)
@@ -189,6 +190,16 @@ assert(logged(anna, "whisper from Dan%-Lime  ·  not in the guild") == 2 and par
 assert(not anna.Comm:PeerCaps(dan.name) and not anna.Comm:WhisperName(dan.name))
 -- A member's whisper about another guild is not read either.
 forge(bob, anna, "WHISPER", { v = 2, g = "9", d = "memberGear", a = "request", p = {} })
+-- A long message missing its end: the log says it was cut short.
+do
+    local whole = bob.codec:Serialize({ v = 2, g = "7", d = "memberGear", a = "gear", p = { items = { 1, 2, 3 }, time = 5 } })
+    inbox[#inbox + 1] = { from = bob, guild = bob.guild, prefix = "EVRSync2", channel = "WHISPER", to = anna.full, forged = true,
+        text = string.char(4) .. bob.wire:EncodeForWoWAddonChannel(whole:sub(1, #whole - 6)) }
+    anna.cutShort = true
+    deliver()
+    anna.cutShort = nil
+    assert(logged(anna, "could not read: it arrived cut short: a part of it was lost on the way") == 1)
+end
 assert(logged(anna, "from Bob%-Lemon  ·  another guild") == 1)
 assert(anna.Comm:Supports(bob.name, "memberGear"))
 

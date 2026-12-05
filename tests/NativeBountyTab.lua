@@ -34,12 +34,9 @@ function hooksecurefunc(obj,key,callback)
     obj[key]=function(...) fn(...); callback(...) end
 end
 local b={Update=noop,Request=noop}
-function b.Build(page)
-    b.page=page
-    page.list,page.form=frame(page),frame(page)
-    page.List=noop
-    page.Compose=function(_,info) b.target=info end
-end
+local opened={}
+b.Window={Open=function(key,arg) opened[#opened+1]={key=key,arg=arg}; b.ShowBountyHost() end,
+    Attach=function(page) b.attached=(b.attached or 0)+1; b.bounty=page end}
 b.Crafting={BindGuild=noop,Build=function(p)
     p.List=noop
     p.ShowRecipe=function(_,id) b.recipe=id; return true end
@@ -79,34 +76,45 @@ function h:GetSelectedClubId() return self.id end
 function h:SelectClub(id) self:UpdateSelectedClubInfo(id) end
 h:UpdateSelectedClubInfo(5)
 event:OnEvent()
-assert(tab:IsShown() and tab.anchor==h.GuildInfoTab and not b.page)
+assert(tab:IsShown() and tab.anchor==h.GuildInfoTab and not b.crafts)
+-- The Bounty Board tab takes over the guild window, the communities list included.
 tab:SetFrameLevel(510)
 h.GuildDetailsFrame:SetFrameLevel(700)
 tab:OnClick()
-for _,part in ipairs({b.page,b.page.list,b.page.form}) do
-    assert(part:GetFrameStrata()=="DIALOG" and part:GetFrameLevel()>700)
-end
-assert(b.page:IsShown() and tab.checked and not h.GuildInfoTab.checked)
+assert(opened[1].key=="bounties" and opened[1].arg==nil and b.attached==1)
+assert(b.bounty:IsShown() and b.bounty.parent==h and b.bounty:GetFrameStrata()=="DIALOG" and b.bounty:GetFrameLevel()>700)
+assert(tab.checked and not craftTab.checked and not h.GuildInfoTab.checked)
+assert(not h.GuildDetailsFrame:IsShown() and not h.GuildLogButton:IsShown() and not h.CommunitiesControlFrame:IsShown())
+tab:OnClick()
+assert(b.bounty:IsShown() and b.attached==1 and #opened==2)
+-- Crafting Orders takes its place.
+assert(craftTab.anchor==tab and craftTab.Icon.id==132763)
+craftTab:OnClick()
+assert(b.crafts:GetFrameStrata()=="DIALOG" and b.crafts:GetFrameLevel()>700)
+assert(craftTab.checked and not tab.checked and b.crafts:IsShown() and not b.bounty:IsShown() and not h.GuildInfoTab.checked)
 assert(not h.GuildDetailsFrame:IsShown() and not h.GuildLogButton:IsShown() and not h.CommunitiesControlFrame:IsShown())
 h.GuildDetailsFrame:Show()
 assert(not h.GuildDetailsFrame:IsShown())
-assert(craftTab.anchor==tab and craftTab.Icon.id==132763)
-craftTab:OnClick()
-assert(craftTab.checked and not tab.checked and b.crafts:IsShown() and not b.page:IsShown())
-tab:OnClick()
-assert(tab.checked and not craftTab.checked and b.page:IsShown() and not b.crafts:IsShown())
 h:SetDisplayMode("roster")
 assert(h.CommunitiesControlFrame:IsShown() and not h.GuildLogButton:IsShown())
-assert(not b.page:IsShown() and not tab.checked)
-tab:OnClick()
+assert(not b.crafts:IsShown() and not craftTab.checked)
+craftTab:OnClick()
 h:SetDisplayMode("info")
-assert(not b.page:IsShown() and h.GuildInfoTab.checked and h.GuildDetailsFrame:IsShown() and h.GuildLogButton:IsShown())
+assert(not b.crafts:IsShown() and h.GuildInfoTab.checked and h.GuildDetailsFrame:IsShown() and h.GuildLogButton:IsShown())
 h.GuildPreferredPlaySettingsTab:Show()
 h:UpdateCommunitiesTabs()
 assert(tab.anchor==h.GuildPreferredPlaySettingsTab)
-tab:OnClick()
+craftTab:OnClick()
 h:UpdateSelectedClubInfo(9)
-assert(not b.page:IsShown() and not tab:IsShown())
+assert(not b.crafts:IsShown() and not tab:IsShown())
+-- /bgs, a bounty's chat link and Create bounty open the board.
+SlashCmdList.BOOGIESGUILDSUITE("")
+assert(opened[3].key=="bounties" and b.bounty:IsShown() and tab.checked and h:GetSelectedClubId()==5)
+SetItemRef("addon:BoogiesGuildSuite:bounty:anna lemon~5~mordrek","[Open]","LeftButton")
+assert(opened[4].key=="bounties" and opened[4].arg=="anna lemon~5~mordrek" and b.bounty:IsShown())
+-- Window.Close puts it away and gives the guild info back.
+b.HideBountyHost()
+assert(not b.bounty:IsShown() and not tab.checked and h.GuildDetailsFrame:IsShown())
 -- A recipe link clicked in chat opens the Crafting Orders page on that recipe; a modified click,
 -- another link, or a recipe outside the catalog does not.
 SetItemRef("spell:2329:0","[Elixir]","LeftButton")
@@ -120,7 +128,7 @@ SetItemRef("item:2329:0","[Elixir]","LeftButton")
 SetItemRef("spell:999:0","[Other]","LeftButton")
 assert(b.recipe==nil)
 -- An order link, or a click on its banner, opens that order, but not in combat.
-tab:OnClick()
+h:UpdateSelectedClubInfo(5)
 SetItemRef("addon:BoogiesGuildSuite:order:6B10C0A8B5A01","[View order]","LeftButton")
 assert(b.order=="6B10C0A8B5A01" and b.crafts:IsShown() and craftTab.checked and b.recipe==nil and not b.printed)
 b.order=nil
@@ -132,6 +140,18 @@ assert(b.order=="gone" and b.printed:find("no longer"))
 combat,b.order=true,nil
 b.ShowOrder("later")
 assert(b.order==nil and b.printed:find("combat"))
+-- Nor does the Bounty Board open in combat, unless it is up already.
+h:SetDisplayMode("roster")
+b.printed=nil
+SlashCmdList.BOOGIESGUILDSUITE("")
+assert(not b.bounty:IsShown() and b.printed:find("leave combat"))
+combat=false
+SlashCmdList.BOOGIESGUILDSUITE("")
+assert(b.bounty:IsShown())
+combat=true
+b.printed=nil
+SlashCmdList.BOOGIESGUILDSUITE("")
+assert(b.bounty:IsShown() and not b.printed)
 combat=false
 SlashCmdList.BOOGIESGUILDSUITE("banner")
 assert(b.previewed)

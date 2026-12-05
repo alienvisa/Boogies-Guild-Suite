@@ -22,7 +22,7 @@ local _, addon = ...
 -- A whisper that bounces ("no player named ...", as across some realms) is sent again on the
 -- guild channel, and that member gets guild messages for LEGACY_FOR seconds.
 --
--- Only the guild gets the guild's data (Network.lua sends the bounties shared with other guilds):
+-- Only the guild gets the guild's data:
 --   - A message goes out only under the guild the player is in, and is dropped under any other.
 --   - A whisper goes only to, and is read only from, a current member: one on the guild roster,
 --     or, until the roster has loaded, one heard on this guild's channel. A member who leaves or
@@ -369,6 +369,16 @@ local function decode(label, message, channel, sender, limit, whispers)
     return raw
 end
 
+-- Why a message could not be read, as the debug log says it. A long message travels in parts: when
+-- one is lost on the way, what arrives ends early, and reading it runs out of bytes.
+local function unreadable(ok, m)
+    if ok then return "not a message" end
+    if tostring(m):find("a nil value", 1, true) then
+        return "it arrived cut short: a part of it was lost on the way"
+    end
+    return tostring(m)
+end
+
 comm.RegisterComm(Comm, PREFIX, function(_, message, channel, sender)
     if not fromGuildmate(sender) then return end
     if channel == "WHISPER" and not isMember(owner(sender)) then
@@ -379,8 +389,8 @@ comm.RegisterComm(Comm, PREFIX, function(_, message, channel, sender)
     if not raw then return end
     local ok, m = codec:Deserialize(raw)
     if not ok or type(m) ~= "table" or type(m.v) ~= "number" or type(m.d) ~= "string" then
-        logSync("drop", "Sync", "from %s on %s  ·  %d bytes  ·  could not read (%s)", sender, channel, #message,
-            not ok and tostring(m) or "not a message")
+        logSync("drop", "Sync", "from %s on %s  ·  %d bytes  ·  could not read: %s", sender, channel, #message,
+            unreadable(ok, m))
         return
     end
     local spec = areas[m.d]
