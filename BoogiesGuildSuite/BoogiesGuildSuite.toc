@@ -32,7 +32,6 @@ Crafting\ProfSync.lua
 Crafting\CraftOrders.lua
 Crafting\Sync.lua
 Crafting\Delivery.lua
-Crafting\Page.lua
 Crafting\Banner.lua
 Bounty\Theme.lua
 Bounty\Banner.lua
@@ -46,6 +45,10 @@ Dungeons\Window.lua
 Dungeons\LeaderboardPage.lua
 Dungeons\InstancesPage.lua
 Dungeons\RecordsPage.lua
+Crafting\Window.lua
+Crafting\RecipesPage.lua
+Crafting\CraftersPage.lua
+Crafting\OrdersPage.lua
 GuildBank.lua
 GuildBankPage.lua
 GuildWindow.lua

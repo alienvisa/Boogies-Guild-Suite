@@ -418,14 +418,20 @@ end
 -- A scrolling list of pooled rows
 ----------------------------------------------------------------------
 -- build(row) makes a row's parts once; paint(row, item, selected) fills it. key(item) names an item
--- so the selection survives a refresh; click(item) when a row is chosen.
+-- so the selection survives a refresh; click(item) when a row is chosen. Only the rows in sight
+-- are drawn, so a long list (the recipe book) costs no more than a short one.
+local SEEN_ROWS = 24   -- rows drawn at least, while the list's height is not known yet
 function T.List(parent, rowHeight, build, paint, key, click)
     local scroll = T.Make("ScrollFrame", parent, "UIPanelScrollFrameTemplate")
     local child = CreateFrame("Frame", nil, scroll)
     child:SetSize(1, 1)
     scroll:SetScrollChild(child)
-    scroll:SetScript("OnSizeChanged", function(_, width) child:SetWidth(math.max(1, width or 1)) end)
     local list = { scroll = scroll, child = child, rows = {}, items = {} }
+    scroll:SetScript("OnSizeChanged", function(_, width)
+        child:SetWidth(math.max(1, width or 1))
+        list:Paint()
+    end)
+    if scroll.HookScript then scroll:HookScript("OnVerticalScroll", function() list:Paint() end) end
     list.empty = T.Text(child, 12, T.FADED)
     list.empty:SetPoint("TOPLEFT", 8, -10)
     local function row(i)
@@ -433,8 +439,6 @@ function T.List(parent, rowHeight, build, paint, key, click)
         if r then return r end
         r = CreateFrame("Button", nil, child)
         r:SetHeight(rowHeight)
-        r:SetPoint("TOPLEFT", 0, -(i - 1) * rowHeight)
-        r:SetPoint("TOPRIGHT", 0, -(i - 1) * rowHeight)
         local hover = T.Fill(r, "HIGHLIGHT", 0, T.INK, 0.07)
         hover:SetAllPoints()
         r.selected = T.Fill(r, "BACKGROUND", 1, T.RED, 0.10)
@@ -456,18 +460,27 @@ function T.List(parent, rowHeight, build, paint, key, click)
         return r
     end
     function list:Paint()
-        for i, item in ipairs(self.items) do
-            local r = row(i)
+        local n = #self.items
+        self.child:SetHeight(math.max(1, n * rowHeight))
+        local top = math.floor(math.max(0, self.scroll:GetVerticalScroll() or 0) / rowHeight)
+        top = math.min(top, math.max(0, n - 1))
+        local seen = math.max(SEEN_ROWS, math.ceil((self.scroll:GetHeight() or 0) / rowHeight) + 1)
+        local used = 0
+        for index = top + 1, math.min(n, top + seen) do
+            used = used + 1
+            local r, item = row(used), self.items[index]
             r.item = item
+            r:ClearAllPoints()
+            r:SetPoint("TOPLEFT", 0, -(index - 1) * rowHeight)
+            r:SetPoint("TOPRIGHT", 0, -(index - 1) * rowHeight)
             local on = self.selected ~= nil and key(item) == self.selected
             r.selected:SetShown(on)
             r.bar:SetShown(on)
             paint(r, item, on)
             r:Show()
         end
-        for i = #self.items + 1, #self.rows do self.rows[i]:Hide() end
-        self.child:SetHeight(math.max(1, #self.items * rowHeight))
-        self.empty:SetShown(#self.items == 0)
+        for i = used + 1, #self.rows do self.rows[i]:Hide() end
+        self.empty:SetShown(n == 0)
     end
     -- Shows `items`; `emptyText` when there are none.
     function list:SetItems(items, emptyText)

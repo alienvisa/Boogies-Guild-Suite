@@ -48,7 +48,7 @@ local function boot()
     }, { __index = _G })
     for _, file in ipairs({ "Debug", "Version", "Comm", "Repair", "Bounty", "Sync", "Crafting/Client",
         "Crafting/ProfCatalogForever", "Crafting/Professions", "Crafting/ProfDirectory", "Crafting/ProfSync",
-        "Crafting/CraftOrders", "Crafting/Sync", "Crafting/Page", "MemberGear" }) do
+        "Crafting/CraftOrders", "Crafting/Sync", "MemberGear" }) do
         setfenv(assert(loadfile("BoogiesGuildSuite/" .. file .. ".lua")), env)("BoogiesGuildSuite", s.c)
     end
     for _, event in ipairs({ "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD" }) do

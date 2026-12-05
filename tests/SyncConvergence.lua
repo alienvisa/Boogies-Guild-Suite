@@ -14,8 +14,7 @@ dofile("BoogiesGuildSuite/Libs/LibSerialize.lua")
 dofile("BoogiesGuildSuite/Libs/LibDeflate.lua")
 local STORM, CALM, LOSS, SEEDS = 240, 900, 0.2, 12
 local CURRENT = {"Debug","Version","Comm","Repair","Bounty","Sync","Crafting/Client","Crafting/ProfCatalogForever",
-    "Crafting/Professions","Crafting/ProfDirectory","Crafting/ProfSync","Crafting/CraftOrders","Crafting/Sync",
-    "Crafting/Page","MemberGear"}
+    "Crafting/Professions","Crafting/ProfDirectory","Crafting/ProfSync","Crafting/CraftOrders","Crafting/Sync","MemberGear"}
 local OLD = {Comm=false, Repair=false, Sync="../tests/legacy/Sync", ["Crafting/ProfSync"]="../tests/legacy/Crafting/ProfSync",
     ["Crafting/CraftOrders"]="../tests/legacy/Crafting/CraftOrders", ["Crafting/Sync"]="../tests/legacy/Crafting/Sync",
     MemberGear="../tests/legacy/MemberGear"}

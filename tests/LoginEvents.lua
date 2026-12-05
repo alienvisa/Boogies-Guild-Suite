@@ -46,7 +46,7 @@ local env = setmetatable({
 -- The files up to gear sync, in TOC order; the message format files when this branch has them.
 for _, file in ipairs({ "Debug", "Version", "Comm", "Repair", "Bounty", "Sync", "Crafting/Client",
     "Crafting/ProfCatalogForever", "Crafting/Professions", "Crafting/ProfDirectory", "Crafting/ProfSync",
-    "Crafting/CraftOrders", "Crafting/Sync", "Crafting/Page", "MemberGear" }) do
+    "Crafting/CraftOrders", "Crafting/Sync", "MemberGear" }) do
     local path = "BoogiesGuildSuite/" .. file .. ".lua"
     local exists = io.open(path)
     if exists then

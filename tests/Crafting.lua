@@ -29,7 +29,7 @@ local function client(first, surname)
         C_Timer={NewTicker=noop, After=function(delay,fn) pending[#pending+1]={at=now+delay,fn=fn} end},
     },{__index=_G})
     c.env=env
-    for _,file in ipairs({"Debug","Comm","Repair","Bounty","Crafting/Client","Crafting/ProfCatalogForever","Crafting/Professions","Crafting/ProfDirectory","Crafting/ProfSync","Crafting/CraftOrders","Crafting/Sync","Crafting/Page"}) do
+    for _,file in ipairs({"Debug","Comm","Repair","Bounty","Crafting/Client","Crafting/ProfCatalogForever","Crafting/Professions","Crafting/ProfDirectory","Crafting/ProfSync","Crafting/CraftOrders","Crafting/Sync"}) do
         local chunk=assert(loadfile("BoogiesGuildSuite/"..file..".lua"))
         setfenv(chunk,env)("BoogiesGuildSuite",c)
     end
