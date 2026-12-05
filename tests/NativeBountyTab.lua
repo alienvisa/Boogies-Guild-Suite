@@ -18,12 +18,12 @@ local function frame(parent)
     f.RegisterEvent,f.UnregisterEvent,f.ClearAllPoints=noop,noop,noop
     return f
 end
-local event,tab,craftTab
+local event,tab,craftTab,bankTab
 function CreateFrame(_,_,parent,template)
     local f=frame(parent)
     if not parent then event=f end
     if template=="CommunitiesFrameTabTemplate" then
-        if tab then craftTab=f else tab=f end
+        if craftTab then bankTab=f elseif tab then craftTab=f else tab=f end
         f.Icon={SetTexture=function(self,id) self.id=id end}
     end
     return f
@@ -46,6 +46,10 @@ end,Print=function(_,msg) b.printed=msg end,PreviewBanners=function() b.previewe
 Compat={RecipeFromLink=function(l) return tonumber(l:match("^spell:(%d+)")) end,
     OrderFromLink=function(l) return l:match("^addon:BoogiesGuildSuite:order:(.+)$") end},
 ProfCatalog={recipes={[2329]={}}}}
+b.GuildBank={Build=function(p)
+    p.Refresh=function() b.bankRefreshed=(b.bankRefreshed or 0)+1 end
+    b.bank=p
+end}
 SetItemRef=noop
 local combat=false
 InCombatLockdown=function() return combat end
@@ -95,6 +99,19 @@ assert(craftTab.checked and not tab.checked and b.crafts:IsShown() and not b.bou
 assert(not h.GuildDetailsFrame:IsShown() and not h.GuildLogButton:IsShown() and not h.CommunitiesControlFrame:IsShown())
 h.GuildDetailsFrame:Show()
 assert(not h.GuildDetailsFrame:IsShown())
+-- The Guild Bank, under Crafting Orders, takes its place beside the sidebar.
+assert(bankTab:IsShown() and bankTab.anchor==craftTab and bankTab.tooltip=="Guild Bank")
+bankTab:OnClick()
+assert(b.bank:IsShown() and b.bankRefreshed==1 and b.bank:GetFrameStrata()=="DIALOG" and b.bank:GetFrameLevel()>700)
+assert(bankTab.checked and not craftTab.checked and not tab.checked and not b.crafts:IsShown() and not h.GuildInfoTab.checked)
+assert(not h.GuildDetailsFrame:IsShown())
+bankTab:OnClick()
+assert(b.bankRefreshed==2)
+craftTab:OnClick()
+assert(b.crafts:IsShown() and not b.bank:IsShown() and not bankTab.checked)
+SlashCmdList.BOOGIESGUILDSUITE("bank")
+assert(b.bank:IsShown() and bankTab.checked and b.bankRefreshed==3)
+craftTab:OnClick()
 h:SetDisplayMode("roster")
 assert(h.CommunitiesControlFrame:IsShown() and not h.GuildLogButton:IsShown())
 assert(not b.crafts:IsShown() and not craftTab.checked)
@@ -106,7 +123,7 @@ h:UpdateCommunitiesTabs()
 assert(tab.anchor==h.GuildPreferredPlaySettingsTab)
 craftTab:OnClick()
 h:UpdateSelectedClubInfo(9)
-assert(not b.crafts:IsShown() and not tab:IsShown())
+assert(not b.crafts:IsShown() and not tab:IsShown() and not bankTab:IsShown())
 -- /bgs, a bounty's chat link and Create bounty open the board.
 SlashCmdList.BOOGIESGUILDSUITE("")
 assert(opened[3].key=="bounties" and b.bounty:IsShown() and tab.checked and h:GetSelectedClubId()==5)

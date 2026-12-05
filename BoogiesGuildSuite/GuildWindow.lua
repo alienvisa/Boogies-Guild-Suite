@@ -1,10 +1,10 @@
 local _, board = ...
 local log = board.Log or function() end
-local host, tab, page, craftTab, craftPage, bountyPage
+local host, tab, page, craftTab, craftPage, bountyPage, bankTab, bankPage
 local sides = {"ChatTab","RosterTab","GuildBenefitsTab","GuildInfoTab","GuildPreferredPlaySettingsTab"}
 -- These are the native children listed by Forever's GUILD_INFO display mode.
--- Crafting Orders owns the content area beside the communities sidebar; the Bounty Board
--- needs the room and covers the sidebar too. The side tabs stay visible to switch back.
+-- Crafting Orders and the Guild Bank own the content area beside the communities sidebar; the
+-- Bounty Board needs the room and covers the sidebar too. The side tabs stay visible to switch back.
 local infoChildren = {"GuildDetailsFrame","GuildLogButton","CommunitiesControlFrame"}
 local restoreShown = {}
 local function hideInfoChild(child)
@@ -13,9 +13,13 @@ local function hideInfoChild(child)
         child:Hide()
     end
 end
+local function boardShown()
+    return craftPage:IsShown() or bountyPage:IsShown() or bankPage:IsShown()
+end
 local function hideBoard()
     craftPage:Hide()
     bountyPage:Hide()
+    bankPage:Hide()
     for child in pairs(restoreShown) do
         if host:GetDisplayMode() == COMMUNITIES_FRAME_DISPLAY_MODES.GUILD_INFO then
             child:Show()
@@ -37,27 +41,31 @@ local function updateTabs()
     end
     tab:SetShown(last ~= nil)
     craftTab:SetShown(last ~= nil)
+    bankTab:SetShown(last ~= nil and board.GuildBank ~= nil)
     if last then
         tab:ClearAllPoints()
         tab:SetPoint("TOPLEFT",last,"BOTTOMLEFT",0,-20)
     else
         hideBoard()
     end
-    if craftPage:IsShown() or bountyPage:IsShown() then host.GuildInfoTab:SetChecked(false) end
+    if boardShown() then host.GuildInfoTab:SetChecked(false) end
     tab:SetChecked(bountyPage:IsShown())
     craftTab:SetChecked(craftPage:IsShown())
+    bankTab:SetChecked(bankPage:IsShown())
 end
 local function close()
-    if craftPage:IsShown() or bountyPage:IsShown() then
+    if boardShown() then
         hideBoard()
         host:UpdateCommunitiesTabs()
     end
 end
--- Opens Crafting Orders, or the Bounty Board when `which` is its page, in the guild window.
+-- Opens Crafting Orders, or the Bounty Board or the Guild Bank when `which` is its page, in the
+-- guild window.
 local function open(which)
     if not host or not guildSelected() then return end
     which = which or craftPage
     if which == bountyPage and not board.Window then return end
+    if which == bankPage and not (board.GuildBank and board.GuildBank.Build) then return end
     if host:GetDisplayMode() == COMMUNITIES_FRAME_DISPLAY_MODES.MINIMIZED then
         host.MaximizeMinimizeFrame.MaximizeButton:Click()
     end
@@ -73,13 +81,17 @@ local function open(which)
     if page == craftPage then
         board.Crafting.BindGuild()
         if not page.List then board.Crafting.Build(page) end
+    elseif page == bankPage then
+        if not page.Refresh then board.GuildBank.Build(page) end
     else
         board.Window.Attach(page)
     end
     page:Show()
-    log("Window", page == craftPage and "Opened Crafting Orders" or "Opened the Bounty Board")
+    log("Window", page == craftPage and "Opened Crafting Orders" or page == bankPage and "Opened the Guild Bank"
+        or "Opened the Bounty Board")
     for _, key in ipairs(infoChildren) do hideInfoChild(host[key]) end
     if page == craftPage then page:List() end
+    if page == bankPage then page:Refresh() end
     updateTabs()
 end
 -- Opens the Bounty Board, composing a bounty on `info` when given.
@@ -119,6 +131,7 @@ local function attach()
     host = CommunitiesFrame
     craftPage = makePage()
     bountyPage = makeBountyPage()
+    bankPage = makePage()
     page = craftPage
     tab = CreateFrame("CheckButton",nil,host,"CommunitiesFrameTabTemplate")
     tab.Icon:SetTexture("Interface\\AddOns\\BoogiesGuildSuite\\BountySkull")
@@ -134,6 +147,14 @@ local function attach()
     craftTab:SetScript("OnClick",function(self)
         RightSideTabMixin.OnClick(self)
         open()
+    end)
+    bankTab = CreateFrame("CheckButton",nil,host,"CommunitiesFrameTabTemplate")
+    bankTab.Icon:SetTexture("Interface\\Icons\\INV_Misc_Bag_10_Blue")
+    bankTab.tooltip = "Guild Bank"
+    bankTab:SetPoint("TOPLEFT",craftTab,"BOTTOMLEFT",0,-20)
+    bankTab:SetScript("OnClick",function(self)
+        RightSideTabMixin.OnClick(self)
+        open(bankPage)
     end)
     for _, key in ipairs(infoChildren) do
         host[key]:HookScript("OnShow",function(child)
@@ -204,6 +225,17 @@ local function showBoard(info, recipe, order, crafting)
         end
     end
 end
+-- Opens the Guild Bank page in the guild window.
+function board.ShowGuildBank()
+    if InCombatLockdown() or not IsInGuild() then return end
+    if not CommunitiesFrame or not CommunitiesFrame:IsShown() then ToggleGuildFrame() end
+    attach()
+    local id = C_Club.GetGuildClubId()
+    if host and host:IsShown() and id then
+        host:SelectClub(id)
+        open(bankPage)
+    end
+end
 -- Opens one craft order, from its banner or its chat link.
 function board.ShowOrder(id)
     if InCombatLockdown() then
@@ -243,6 +275,8 @@ SlashCmdList.BOOGIESGUILDSUITE = function(command)
         if board.BountyBanner then board.BountyBanner.Preview() end
     elseif word == "crafting" or word == "orders" then
         showBoard(nil, nil, nil, true)
+    elseif word == "bank" or word == "gbank" then
+        board.ShowGuildBank()
     elseif word == "options" then
         board.Options.Open()
     else

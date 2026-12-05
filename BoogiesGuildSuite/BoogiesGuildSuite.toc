@@ -41,6 +41,8 @@ Bounty\BountiesPage.lua
 Bounty\LeaderboardPage.lua
 Bounty\MemoryPage.lua
 Bounty\StandingPage.lua
+GuildBank.lua
+GuildBankPage.lua
 GuildWindow.lua
 MemberGear.lua
 MemberFlyout.lua
