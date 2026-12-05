@@ -2,33 +2,55 @@
 
 # Boogie's Guild Suite
 
-A guild addon for WoW Forever, for any guild. It adds a Bounty Board, Crafting Orders and member profiles to the standard Guild & Communities window.
+A guild addon for WoW Forever, for any guild. It adds a Bounty Board, Crafting Orders, a Guild Bank you can browse from anywhere, and member profiles to the standard Guild & Communities window.
 
 It was called EVIL Rises, and also replaces Zug and The Zugs. Your saved bounties, orders and options are taken over when it first loads, and an old copy that still runs is switched off.
 
 ## Bounty Board
 
-Select the skull icon below the built-in tabs on the right of the guild window, or type `/bgs`.
+Select the skull icon below the built-in tabs on the right of the guild window, or type `/bgs`. The board has two parchment panels, a list on the left and the chosen entry on the right, with tabs below: **Bounties**, **Leaderboard** and **Memory** on the left, **Shame** and **Kudos** on the right, and an options cog between them.
 
-Choose **Post a bounty** and enter a character name, use your current target, or right-click a player portrait and choose **Create bounty**. Choose a faction, select **Kill on sight**, **Camp**, or both, and set the gold, silver, and copper reward. Add a reason if you want to tell the story.
+Everything on the board stays inside your guild.
 
-Every bounty shows who posted it and for which guild. Whisper the poster to agree on completion and payment. Posters withdraw their own listings once settled. Open listings expire seven days after posting.
+### Bounties
 
-### Bounties of other guilds
+Choose **Post a bounty** and enter a character name, use your current target, or right-click a player portrait and choose **Create bounty**. Choose a faction, select **Kill on sight**, **Camp**, or both, and set the gold, silver, and copper reward. Add a reason if you want to tell the story. Filter the list to **Open** bounties, your own (**Mine**), or **Fulfilled** ones. Open bounties run out seven days after posting, and posters can withdraw their own.
 
-Bounties are shared with the other guilds of your faction on your realm that run the addon, and theirs appear on your board. The **All guilds** button switches to your guild's only. Untick **Share with other guilds** when posting to keep a bounty inside your guild. Bounties posted before this version stay inside the guild.
+Each bounty shows as a wanted poster: the reward, who posted it, who added gold to it, where its target was last seen, and your own record against them.
 
-The game gives addons no channel that reaches strangers, so guilds find each other by meeting: when members of two guilds come near each other or group up, they swap bounties by whisper and pass them on to their guildmates. From then on they keep in touch by whisper wherever they are. A bounty reaches a guild yours has not met yet once members of the two meet.
+- **Add gold** puts some of your gold toward a guildmate's open bounty. **Take back** withdraws it while the bounty is still open.
+- **Last seen** shows where a guildmate last spotted the target. **Map** puts a waypoint there and opens the map.
+- **Whisper** opens a whisper to the poster.
 
-Only shared bounties cross between guilds: the target, faction, class, reward, reason, kind and time, with the poster's name and guild. Nothing crosses between factions. Each guild speaks for itself, but the game cannot prove which guild a stranger belongs to. The addon limits what that allows: a character speaks for one guild at a time, a character in sight must be in the guild they name, what a poster said themselves outranks any copy, and made-up guilds cannot push out those that several players speak for. A forged listing is still possible, so agree on payment with the poster before relying on a listing. To leave the exchange, open **Options > AddOns > Boogie's Guild Suite** and untick **Exchange bounties with other guilds**. Your new bounties then stay in your guild, and any you had shared are withdrawn from other guilds the next time they sync. Ticking it again does not share those again.
+A bounty is fulfilled by itself when a guildmate gets the killing blow on its target in world PvP. The poster is crossed out, and banners tell the killer whom to collect from and tell the poster and each backer what they owe. **Payments** lists who has paid: payers choose **Mark paid**, and the killer confirms with **Got it**. At a mailbox you're reminded of anything you still owe for bounties fulfilled in the last two weeks. Gold changes hands in the game as usual: the addon only keeps track.
+
+### Leaderboard and Memory
+
+**Leaderboard** ranks guildmates by the bounties they fulfilled and the gold those earned them, this week or all time, with their world PvP kills and deaths. Select a member for their record and recent bounties.
+
+**Memory** is your own world PvP record: every enemy player you met in a fight, and how often each side won. Filter it to those who killed you or those you killed, see your totals, nemesis and latest fights, or select an enemy for your record against them and a button to post a bounty on them.
+
+### Shame and Kudos
+
+The guild's lists of players of your own faction: shamed for something bad, or given kudos for something good, each with the reason and who said it. When you group with someone on either list, a chat message tells you.
+
+### Bounty banners
+
+A wanted-poster banner shows when you fulfill a bounty, when a guildmate fulfills one of yours, and when an enemy player with a bounty comes into sight. Left-click it to open that bounty, or right-click to dismiss it. In **Options > AddOns > Boogie's Guild Suite** you can move the banner and set its size and how long it stays on screen, have it also tell you in chat, and choose whether to share where you spot wanted players.
 
 ## Crafting Orders
 
-Select the crate beneath the Bounty Board. Search **Recipes** by name or profession, filter by guild coverage, or select a member under **Crafters** to browse what they know. Open a recipe for its materials and source. For recipes that produce an item, choose a quantity, who supplies materials, an optional tip, and either a specific crafter or the whole guild.
+Select the crate beneath the Bounty Board, or type `/bgs crafting`. Search **Recipes** by name or profession, filter by guild coverage, or select a member under **Crafters** to browse what they know. Open a recipe for its materials and source. For recipes that produce an item, choose a quantity, who supplies materials, an optional tip, and either a specific crafter or the whole guild.
 
 Under **Orders**, switch between your requests, orders assigned to you, and open requests you can craft. Accept or decline a request, record materials, and mark delivery complete.
 
 A banner at the top of the screen tells you when a guildmate asks you to craft something, and when an order of yours is completed, with a reminder of the tip you promised. Left-click it to open the order or right-click to dismiss it. Chat messages about orders carry a **[View order]** link. Type `/bgs banner` to preview the banners. To move them, open **Options > AddOns > Boogie's Guild Suite** (or type `/bgs options`) and choose **Move banner**.
+
+## Guild Bank
+
+Select the bag beneath Crafting Orders, or type `/bgs bank`, to browse the guild bank from anywhere. Whenever a guildmate running the addon opens a guild vault, what it holds is shared with the guild, so the page shows each tab as it was last seen, with who saw it and when, and the bank's gold.
+
+You see only the tabs your character may open at the vault, so open the guild vault once on each character first. Search by item name to highlight matches on the tab shown and count them on the other tabs. Hover over an item for its tooltip, shift-click to link it in chat, or ctrl-click to try it on.
 
 ## Member profiles
 
@@ -36,15 +58,17 @@ Left-click a guildmate in the member list to open their native details card and 
 
 ## Sync
 
-Guildmates running the addon sync automatically at login, every 60 seconds, and when they open the guild window. If you missed a bounty or its withdrawal while offline, your board can catch up when the author is back online. Guildmates still on EVIL Rises keep syncing until they update.
+Guildmates running the addon sync automatically at login, every 60 seconds, and when they open the guild window. If you missed something while offline, your copy catches up from the guildmates online, who pass on the records of members who are away. Guildmates still on EVIL Rises keep syncing until they update.
 
-Guild data stays in your guild; only shared bounties go further, as above. Messages go out on guild chat's addon channel or by whisper to a guildmate on the current roster, and anything from outside the guild or meant for another guild is ignored. Each guild's records are kept apart: someone who leaves gets nothing more, and when you change guilds only your own character's data is shared with the new one.
+Nothing leaves your guild. Messages go out on guild chat's addon channel or by whisper to a guildmate on the current roster, and anything from outside the guild is ignored. Each guild's records are kept apart: someone who leaves gets nothing more, and when you change guilds only your own character's data is shared with the new one.
 
 If a guildmate runs a newer version than you, a reminder to update appears in your chat window, then again every 30 minutes until you update. Only you see it.
 
 ## Commands
 
 - `/bgs` or `/boogie` opens the guild window on the Bounty Board.
+- `/bgs crafting` opens Crafting Orders.
+- `/bgs bank` opens the Guild Bank.
 - `/bgs version` shows the installed addon version.
 - `/bgs options` opens the addon's page in the game's options.
 - `/bgs banner` previews the crafting banners.
