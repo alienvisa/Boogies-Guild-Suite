@@ -396,6 +396,60 @@ function Professions:ApplyList(key, line, h, recipes, extra)
 end
 
 ----------------------------------------------------------------------
+-- Passing on the records of crafters who are offline (ProfSync, Repair.Relay)
+----------------------------------------------------------------------
+-- A revision as a crafter stamps it: a whole number of seconds, not ahead of this clock by much.
+function Professions.Stamp(t)
+    if int(t, 1, 4294967295) and t <= GetServerTime() + 300 then return t end
+end
+
+-- Every complete record held, as the relay passes it on: { [key] = { rev, p = summary, l = { [line]
+-- = { r = recipe IDs, x = extra IDs } } } }. Only one a crafter stamped, every list of it held.
+-- The player's own goes by when it last changed.
+function Professions:Sheets()
+    local out, own = {}, self.OwnKey()
+    for key, rec in pairs(craft.db.professions or {}) do
+        local rev = rec.src == "addon" and (key == own and rec.ts or rec.rev)
+        if type(rev) == "number" then
+            local p, l, whole = {}, {}, true
+            for line, e in pairs(rec.profs) do
+                if not e.recipes then whole = false break end
+                p[line] = { r = e.rank, m = e.max, s = e.spec, h = e.h, n = e.n }
+                l[line] = { r = e.recipes, x = e.extra or {} }
+            end
+            if whole and next(p) then out[key] = { rev = rev, p = p, l = l } end
+        end
+    end
+    return out
+end
+
+-- A crafter's record, passed on by a guildmate: stored when newer than the one held and every list
+-- matches its hash. True when it was.
+function Professions:ImportSheet(key, sheet)
+    local db = craft.db and craft.db.professions
+    if not db or key == self.OwnKey() or type(sheet) ~= "table" or type(sheet.p) ~= "table"
+        or type(sheet.l) ~= "table" then return false end
+    local rev = self.Stamp(sheet.rev)
+    local held = db[key]
+    if not rev or (held and held.src == "addon" and (held.rev or 0) >= rev) then return false end
+    -- Every list first: a record is taken whole or not at all.
+    for line, s in pairs(sheet.p) do
+        local l = sheet.l[line]
+        if type(s) ~= "table" or type(l) ~= "table" then return false end
+        local recipes, extra = self.IdList(l.r or {}, self.MAX_RECIPES), self.IdList(l.x or {}, self.MAX_EXTRA)
+        if not recipes or not extra or self.Hash(recipes, extra) ~= s.h then return false end
+    end
+    local need = self:ApplySummary(key, sheet.p)
+    if not need then return false end
+    for _, line in ipairs(need) do
+        local l = sheet.l[line]
+        self:ApplyList(key, line, sheet.p[line].h, l.r, l.x)
+    end
+    db[key].rev = rev
+    return true
+end
+
+----------------------------------------------------------------------
 -- Legacy adapter
 ----------------------------------------------------------------------
 function Professions:Changed(key)

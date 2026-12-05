@@ -1,10 +1,11 @@
 local _, board = ...
 local log = board.Log or function() end
-local host, tab, page, craftTab, craftPage, bountyPage, bankTab, bankPage
+local host, tab, page, craftTab, craftPage, bountyPage, bankTab, bankPage, dungeonTab, dungeonPage
 local sides = {"ChatTab","RosterTab","GuildBenefitsTab","GuildInfoTab","GuildPreferredPlaySettingsTab"}
 -- These are the native children listed by Forever's GUILD_INFO display mode.
 -- Crafting Orders and the Guild Bank own the content area beside the communities sidebar; the
--- Bounty Board needs the room and covers the sidebar too. The side tabs stay visible to switch back.
+-- Dungeons & Raids board and the Bounty Board need the room and cover the sidebar too. The side
+-- tabs stay visible to switch back.
 local infoChildren = {"GuildDetailsFrame","GuildLogButton","CommunitiesControlFrame"}
 local restoreShown = {}
 local function hideInfoChild(child)
@@ -14,12 +15,13 @@ local function hideInfoChild(child)
     end
 end
 local function boardShown()
-    return craftPage:IsShown() or bountyPage:IsShown() or bankPage:IsShown()
+    return craftPage:IsShown() or bountyPage:IsShown() or bankPage:IsShown() or dungeonPage:IsShown()
 end
 local function hideBoard()
     craftPage:Hide()
     bountyPage:Hide()
     bankPage:Hide()
+    dungeonPage:Hide()
     for child in pairs(restoreShown) do
         if host:GetDisplayMode() == COMMUNITIES_FRAME_DISPLAY_MODES.GUILD_INFO then
             child:Show()
@@ -39,17 +41,26 @@ local function updateTabs()
             if side and side:IsShown() then last = side end
         end
     end
+    local dungeons = board.Dungeons ~= nil
+    dungeonTab:SetShown(last ~= nil and dungeons)
     tab:SetShown(last ~= nil)
     craftTab:SetShown(last ~= nil)
     bankTab:SetShown(last ~= nil and board.GuildBank ~= nil)
     if last then
-        tab:ClearAllPoints()
-        tab:SetPoint("TOPLEFT",last,"BOTTOMLEFT",0,-20)
+        -- Dungeons & Raids first, the Bounty Board beneath it.
+        local top = dungeons and dungeonTab or tab
+        top:ClearAllPoints()
+        top:SetPoint("TOPLEFT",last,"BOTTOMLEFT",0,-20)
+        if dungeons then
+            tab:ClearAllPoints()
+            tab:SetPoint("TOPLEFT",dungeonTab,"BOTTOMLEFT",0,-20)
+        end
     else
         hideBoard()
     end
     if boardShown() then host.GuildInfoTab:SetChecked(false) end
     tab:SetChecked(bountyPage:IsShown())
+    dungeonTab:SetChecked(dungeonPage:IsShown())
     craftTab:SetChecked(craftPage:IsShown())
     bankTab:SetChecked(bankPage:IsShown())
 end
@@ -59,13 +70,14 @@ local function close()
         host:UpdateCommunitiesTabs()
     end
 end
--- Opens Crafting Orders, or the Bounty Board or the Guild Bank when `which` is its page, in the
--- guild window.
+-- Opens Crafting Orders, or the Bounty Board, the Dungeons & Raids board or the Guild Bank when
+-- `which` is its page, in the guild window.
 local function open(which)
     if not host or not guildSelected() then return end
     which = which or craftPage
     if which == bountyPage and not board.Window then return end
     if which == bankPage and not (board.GuildBank and board.GuildBank.Build) then return end
+    if which == dungeonPage and not board.Dungeons then return end
     if host:GetDisplayMode() == COMMUNITIES_FRAME_DISPLAY_MODES.MINIMIZED then
         host.MaximizeMinimizeFrame.MaximizeButton:Click()
     end
@@ -83,12 +95,14 @@ local function open(which)
         if not page.List then board.Crafting.Build(page) end
     elseif page == bankPage then
         if not page.Refresh then board.GuildBank.Build(page) end
+    elseif page == dungeonPage then
+        board.Dungeons.Attach(page)
     else
         board.Window.Attach(page)
     end
     page:Show()
     log("Window", page == craftPage and "Opened Crafting Orders" or page == bankPage and "Opened the Guild Bank"
-        or "Opened the Bounty Board")
+        or page == dungeonPage and "Opened Dungeons & Raids" or "Opened the Bounty Board")
     for _, key in ipairs(infoChildren) do hideInfoChild(host[key]) end
     if page == craftPage then page:List() end
     if page == bankPage then page:Refresh() end
@@ -132,6 +146,7 @@ local function attach()
     craftPage = makePage()
     bountyPage = makeBountyPage()
     bankPage = makePage()
+    dungeonPage = makeBountyPage()
     page = craftPage
     tab = CreateFrame("CheckButton",nil,host,"CommunitiesFrameTabTemplate")
     tab.Icon:SetTexture("Interface\\AddOns\\BoogiesGuildSuite\\BountySkull")
@@ -155,6 +170,13 @@ local function attach()
     bankTab:SetScript("OnClick",function(self)
         RightSideTabMixin.OnClick(self)
         open(bankPage)
+    end)
+    dungeonTab = CreateFrame("CheckButton",nil,host,"CommunitiesFrameTabTemplate")
+    dungeonTab.Icon:SetTexture("Interface\\Icons\\INV_Misc_Head_Dragon_01")
+    dungeonTab.tooltip = "Dungeons & Raids"
+    dungeonTab:SetScript("OnClick",function(self)
+        RightSideTabMixin.OnClick(self)
+        if board.Dungeons then board.Dungeons.Open() end
     end)
     for _, key in ipairs(infoChildren) do
         host[key]:HookScript("OnShow",function(child)
@@ -201,6 +223,28 @@ function board.ShowBountyHost()
 end
 function board.HideBountyHost()
     if bountyPage and bountyPage:IsShown() then close() end
+end
+-- The same for the Dungeons & Raids board (Dungeons/Window.lua).
+function board.ShowDungeonHost()
+    if dungeonPage and dungeonPage:IsShown() then return true end
+    if InCombatLockdown() then
+        board.Crafting:Print("Dungeons & Raids can be opened once you leave combat.")
+        return false
+    end
+    if not IsInGuild() then
+        board.Crafting:Print("Dungeons & Raids opens in the guild window: join a guild to use it.")
+        return false
+    end
+    if not CommunitiesFrame or not CommunitiesFrame:IsShown() then ToggleGuildFrame() end
+    attach()
+    local id = C_Club.GetGuildClubId()
+    if not (host and host:IsShown() and id) then return false end
+    host:SelectClub(id)
+    open(dungeonPage)
+    return dungeonPage:IsShown()
+end
+function board.HideDungeonHost()
+    if dungeonPage and dungeonPage:IsShown() then close() end
 end
 -- Opens the Bounty Board (composing for `info` when given), or with `recipe` or `order` that recipe
 -- or craft order on the Crafting Orders page.
@@ -277,6 +321,8 @@ SlashCmdList.BOOGIESGUILDSUITE = function(command)
         showBoard(nil, nil, nil, true)
     elseif word == "bank" or word == "gbank" then
         board.ShowGuildBank()
+    elseif (word == "dungeons" or word == "raids" or word == "progress") and board.Dungeons then
+        board.Dungeons.Open(word == "raids" and "raids" or nil)
     elseif word == "options" then
         board.Options.Open()
     else

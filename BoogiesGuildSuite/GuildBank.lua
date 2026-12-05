@@ -21,11 +21,14 @@ local log, logSync = board.Log or noop, board.LogSync or noop
 -- guildmates answer with what they hold ("revs", by one or two members, each waiting a moment and
 -- keeping quiet when one heard meanwhile covers theirs), and a member behind asks one of them
 -- ("get"), who sends those tabs ("tab", "money"). A fresh look at the vault goes to the guild at once.
+-- That one message can be lost on the way, so every ANNOUNCE seconds whoever saw a tab (or the gold)
+-- that is still the newest says so ("revs" of those only), and a member behind asks them for it.
 ----------------------------------------------------------------------
 local AREA, VERSION = "guildBank", 1
 local MAX_TABS, SLOTS, MAX_ITEMS = 8, 98, 98
 local ASK_TIMES, GATHER, REVS_WAIT, AHEAD = 3, 3, 4, 60
 local QUERY_GAP, QUERY_WAIT, SHARE_AGAIN = 0.6, 3, 600
+local ANNOUNCE = 300
 
 local Bank = { AREA = AREA, VERSION = VERSION, MAX_TABS = MAX_TABS, SLOTS = SLOTS }
 board.GuildBank = Bank
@@ -197,6 +200,19 @@ local function revs()
     if type(data.money) == "table" and type(data.money.at) == "number" then out.m, any = data.money.at, true end
     return any and out or nil
 end
+-- What the player saw themselves and still holds as the newest: { t, m } as revs() gives, or nil.
+local function seenByMe()
+    local data = Bank.Data()
+    if not data then return end
+    local out, any, who = { t = {} }, false, me()
+    for i, t in pairs(data.tabs) do
+        if type(i) == "number" and type(t) == "table" and type(t.at) == "number" and t.by == who then out.t[i], any = t.at, true end
+    end
+    local m = data.money
+    if type(m) == "table" and type(m.at) == "number" and m.by == who then out.m, any = m.at, true end
+    return any and out or nil
+end
+Bank.SeenByMe = seenByMe
 local function covers(theirs, mine)
     for i, at in pairs(mine.t) do
         if (tonumber(theirs.t[i]) or 0) < at then return false end
@@ -281,8 +297,13 @@ local function receive(kind, payload, sender, info)
     end
 end
 if board.Comm then
-    board.Comm:Register(AREA, { label = "Bank", priority = "BULK", maxBytes = 32000, version = VERSION, handle = receive })
+    board.Comm:Register(AREA, { label = "Bank", priority = "BULK", maxBytes = 32000, version = VERSION, defer = true,
+        handle = receive })
 end
+C_Timer.NewTicker(ANNOUNCE, function()
+    local mine = seenByMe()
+    if mine then send("revs", mine) end
+end)
 
 ----------------------------------------------------------------------
 -- At the vault

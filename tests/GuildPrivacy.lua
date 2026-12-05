@@ -82,12 +82,17 @@ local function client(first, surname, guild)
     -- Everything that reaches this client, whole.
     c.codec, c.wire = env.LibStub("EVRFeatures-LibSerialize"), env.LibStub("LibDeflate")
     c.spy = {}
-    env.LibStub("AceComm-3.0").RegisterComm(c.spy, "EVRSync2", function(_, text, channel, sender)
-        local ok, m = c.codec:Deserialize(c.wire:DecodeForWoWAddonChannel(text))
-        if not ok and c.cutShort then return end
-        assert(ok)
-        c.got[#c.got + 1] = { m = m, channel = channel, from = sender, guild = c.guild }
-    end)
+    -- Compressed or not (Comm.lua sends a long message compressed to copies that read it).
+    for _, prefix in ipairs({ "EVRSync2", "EVRSyncZ" }) do
+        env.LibStub("AceComm-3.0").RegisterComm(c.spy, prefix, function(_, text, channel, sender)
+            local raw = c.wire:DecodeForWoWAddonChannel(text)
+            if raw and prefix == "EVRSyncZ" then raw = c.wire:DecompressDeflate(raw) end
+            local ok, m = c.codec:Deserialize(raw)
+            if not ok and c.cutShort then return end
+            assert(ok)
+            c.got[#c.got + 1] = { m = m, channel = channel, from = sender, guild = c.guild }
+        end)
+    end
     everyone[#everyone + 1] = c
     return c
 end
@@ -100,7 +105,8 @@ local function deliver()
             if p.channel == "GUILD" and p.guild and c.guild == p.guild or p.channel == "WHISPER" and p.to == c.full then
                 found = true
                 -- The one rule this file is about.
-                assert(not (p.channel == "WHISPER" and p.prefix == "EVRSync2" and not p.forged) or c.guild == p.guild,
+                assert(not (p.channel == "WHISPER" and (p.prefix == "EVRSync2" or p.prefix == "EVRSyncZ") and not p.forged)
+                    or c.guild == p.guild,
                     p.from.name .. " whispered " .. c.name .. " of another guild")
                 fire(c, "CHAT_MSG_ADDON", p.prefix, p.text, p.channel, p.from.full)
             end
@@ -308,10 +314,11 @@ mark, sentMark = #dan.got, #sent
 anna.gear[16] = "|cff00ff00|Hitem:999:0|h[Axe]|h|r"
 assert(anna.Comm:Send("test", "old", big(4)))
 assert(anna.Comm:Send("bounty", "sheet", anna.Records()[anna.name]))
-local queue = anna.env.ChatThrottleLib.Prio.BULK.ByName.EVRSync2
+-- Long, they wait compressed.
+local queue = anna.env.ChatThrottleLib.Prio.BULK.ByName.EVRSyncZ
 assert(#queue > 5)
 local checked = queue[1].f
-assert(anna.Comm:Send("test", "again", {}) and queue[1].f == checked, "checked once")
+assert(anna.Comm:Send("test", "again", big(5)) and queue[1].f == checked, "checked once")
 -- An older copy was heard: messages to it wait in the queue too.
 local text = string.char(4) .. bob.wire:EncodeForWoWAddonChannel(bob.codec:Serialize("7", "hello", false, "0.9.0"))
 fire(anna, "CHAT_MSG_ADDON", "EVRBounty1", text, "GUILD", bob.full)

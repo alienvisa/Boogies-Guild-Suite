@@ -61,8 +61,10 @@ end
 local a,b,c=client("First","Lemon"),client("Second","Lemon"),client("Third","Lemon")
 local everyone={a,b,c}
 local function decoded(packet)
-    if packet[1]~="EVRSync2" then return nil end
-    local ok,m=codec:Deserialize(wire:DecodeForWoWAddonChannel(packet[2]))
+    if packet[1]~="EVRSync2" and packet[1]~="EVRSyncZ" then return nil end
+    local raw=wire:DecodeForWoWAddonChannel(packet[2])
+    if packet[1]=="EVRSyncZ" then raw=wire:DecompressDeflate(raw) end
+    local ok,m=codec:Deserialize(raw)
     return ok and m or nil
 end
 -- Delivers every message (a whisper to its target only), except those `lost` returns true for
@@ -242,4 +244,31 @@ now=now+99
 assert(not asker:Want(b.name,"x",2))
 now=now+1
 assert(asker:Want(b.name,"x",2))
-print("Area repair: gear and Bounty sheets come back from summaries, messages for one member go by whisper, bounced whispers fall back to the guild channel, asking pauses after its limit.")
+
+-- A crafter who is offline: whoever holds their professions and gear passes them on to a guildmate
+-- who logs in after they left, recipes and all.
+local held=a.Crafting.Professions:Get(b.name)
+assert(held.rev==b.Crafting.Professions:Get(b.name).ts, "a summary carries the crafter's own revision")
+for i,p in ipairs(everyone) do if p==b then table.remove(everyone,i) break end end
+now=now+60
+local d=client("Fourth","Lemon")
+everyone[#everyone+1]=d
+mark=#sent+1
+deliver()
+local got=d.Crafting.Professions:Get(b.name)
+assert(got and got.src=="addon" and got.profs[171] and got.profs[171].h==own.h, "an offline crafter's professions are passed on")
+assert(#got.profs[171].recipes==1 and got.profs[171].recipes[1]==2329 and got.rev==held.rev)
+assert(d.Crafting.Professions:CraftersOf(2329)[1]==b.name, "their recipes count for orders")
+assert(d.Profile.Get(b.name) and d.Profile.Get(b.name).time==a.Profile.Get(b.name).time, "an offline guildmate's gear is passed on")
+assert(d.Profile.Get(b.name).items[16]=="item:123:0")
+-- One or two answer a login, not everyone.
+assert(count(mark,"prof","digest")<=2 and count(mark,G,"digest")<=2)
+assert(count(mark,"prof","relay")>=1 and count(mark,G,"relay")>=1)
+-- A relay is checked as the crafter's own list is: one whose recipes do not match its hash is dropped.
+local P=c.Crafting.Professions
+assert(not P:ImportSheet("Fifth Lemon",{rev=now,p={[171]={r=1,m=75,h=own.h,n=1}},l={[171]={r={2330},x={}}}}))
+assert(not P:Get("Fifth Lemon"))
+assert(P:ImportSheet("Fifth Lemon",{rev=now,p={[171]={r=1,m=75,h=own.h,n=1}},l={[171]={r={2329},x={}}}}))
+assert(not P:ImportSheet("Fifth Lemon",{rev=now,p={[171]={r=1,m=75,h=own.h,n=1}},l={[171]={r={2329},x={}}}}), "not older or the same")
+assert(not P:ImportSheet(c.name,{rev=now+1,p={},l={}}), "never the player's own")
+print("Area repair: gear and Bounty sheets come back from summaries, messages for one member go by whisper, bounced whispers fall back to the guild channel, asking pauses after its limit, offline crafters' professions and gear are passed on.")
