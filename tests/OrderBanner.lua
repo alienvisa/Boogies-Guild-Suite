@@ -39,13 +39,14 @@ C_Timer = { After = function(d, fn) timers[#timers + 1] = { at = now + d, fn = f
 local orders, opened, known = {}, {}, {}
 local O = {
     Get = function(_, id) return orders[id] end, StateOf = function(o) return o.st end, MyKey = function() return "Me" end,
-    ItemName = function(id) return "recipe " .. id end, NameText = function(k) return "<" .. k .. ">" end,
+    ItemName = function(id) return "recipe " .. id end, NameOf = function(k) return "<" .. k .. ">" end,
     Rows = function() return {} end,
 }
 local addon = {
     Crafting = { CraftOrders = O, Finite = function(v) return tonumber(v) end, Compat = { IsSecret = function() return false end, Coins = function(c) return c .. "c" end, GetItemInfo = function(id) return known[id] end } },
     ShowOrder = function(id) opened[#opened + 1] = id end,
 }
+assert(loadfile("BoogiesGuildSuite/Bounty/Theme.lua"))("BoogiesGuildSuite", addon)
 assert(loadfile("BoogiesGuildSuite/Crafting/Banner.lua"))("BoogiesGuildSuite", addon)
 local function banner() for _, w in ipairs(frames) do if w.kind == "Button" then return w end end end
 local function shown() local f = banner() return f ~= nil and f.shown end
@@ -82,7 +83,7 @@ request("r1", { tip = 30 })
 assert(not shown())
 pass(1.2)
 local f = banner()
-assert(shown() and f.title.text == "Crafting Request" and f.item.text:find("recipe 7") and f.item.text:find("x2"))
+assert(shown() and f.title.text == "CRAFTING REQUEST" and f.item.text:find("recipe 7") and f.item.text:find("x2"))
 assert(f.who.text:find("<Asker>") and f.who.text:find("brings the materials") and f.note.text:find("Tip: 30c"))
 known[7] = "Winter Boots"                        -- the client loads the item's name
 f.scripts.OnEvent(f, "GET_ITEM_INFO_RECEIVED")
@@ -132,7 +133,7 @@ assert(not shown())
 -- A completed order, with the tip it promised.
 done("d1")
 pass(1.5)
-assert(shown() and f.title.text:find("Completed") and f.who.text:find("<Smith> finished") and f.note.text:find("pay your promised tip: 50c"))
+assert(shown() and f.title.text:find("COMPLETED") and f.who.text:find("<Smith> finished") and f.note.text:find("pay your promised tip: 50c"))
 click("LeftButton")
 assert(opened[2] == "d1")
 local paid = done("d2")
@@ -208,10 +209,10 @@ assert(not shown())
 -- The preview shows both, with no order placed.
 addon.Crafting.PreviewBanners()
 pass(1.5)
-assert(shown() and f.title.text == "Crafting Request")
+assert(shown() and f.title.text == "CRAFTING REQUEST")
 click("RightButton")
 pass(1)
-assert(shown() and f.title.text:find("Completed"))
+assert(shown() and f.title.text:find("COMPLETED"))
 click("RightButton")
 pass(1)
 
@@ -228,11 +229,11 @@ request("v1")
 pass(1.5)
 assert(shown() and f.item.text:find("Winter Boots"))
 craft.MoveBanner(true)                           -- with a banner up: it waits for its turn again
-assert(craft.BannerMoving() and shown() and f.title.text == "Crafting Banner" and f.alpha == 1 and changes == 1)
+assert(craft.BannerMoving() and shown() and f.title.text == "CRAFTING BANNER" and f.alpha == 1 and changes == 1)
 assert(f.strata == "FULLSCREEN_DIALOG" and f.drag == "LeftButton" and f.hint.text:find("Drag"))
 request("v2")
 pass(10)
-assert(shown() and f.title.text == "Crafting Banner")
+assert(shown() and f.title.text == "CRAFTING BANNER")
 local before_click = #opened
 click("LeftButton")
 assert(craft.BannerMoving() and #opened == before_click, "a click does not open anything")
@@ -244,7 +245,7 @@ assert(not f.moving and setting.x == 240 and setting.y == 160 and at("CENTER", 2
 click("RightButton")
 assert(not craft.BannerMoving() and not shown() and f.strata == "DIALOG" and f.drag == nil)
 pass(1)
-assert(shown() and f.title.text == "Crafting Request" and f.hint.text:find("Left%-click") and at("CENTER", 240, 160))
+assert(shown() and f.title.text == "CRAFTING REQUEST" and f.hint.text:find("Left%-click") and at("CENTER", 240, 160))
 click("LeftButton")
 assert(opened[#opened] == "v1")
 pass(1)

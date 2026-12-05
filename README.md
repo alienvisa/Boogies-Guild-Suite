@@ -52,9 +52,9 @@ A wanted-poster banner shows when you fulfill a bounty, when a guildmate fulfill
 
 ## Crafting Orders
 
-Select the crate beneath the Bounty Board, or type `/bgs crafting`. Search **Recipes** by name or profession, filter by guild coverage, or select a member under **Crafters** to browse what they know. Open a recipe for its materials and source. For recipes that produce an item, choose a quantity, who supplies materials, an optional tip, and either a specific crafter or the whole guild.
+Select the crate beneath the Bounty Board, or type `/bgs crafting`. Crafting Orders is a board like the Bounty Board, with **Recipes**, **Crafters** and **Orders** tabs below it: a list on the left, and the one you choose on the right. Search **Recipes** by name or profession and filter by guild coverage; a recipe shows its reagents, its source and who can craft it. Under **Crafters**, choose a member to browse what they know and order from them. To order a recipe that produces an item, choose **Place an order**, then a quantity, who supplies the materials, an optional tip, and either a specific crafter or the whole guild.
 
-Under **Orders**, switch between your requests, orders assigned to you, and open requests you can craft. Accept or decline a request, record materials, and mark delivery complete.
+Under **Orders**, switch between your orders, orders for you to craft, open orders you can craft, and every running order in the guild. An order shows its steps and whose turn it is. Accept or decline a request, record materials, mark delivery complete, or change or withdraw an order of your own.
 
 A banner at the top of the screen tells you when a guildmate asks you to craft something, and when an order of yours is completed, with a reminder of the tip you promised. Left-click it to open the order or right-click to dismiss it. Chat messages about orders carry a **[View order]** link. Type `/bgs banner` to preview the banners. To move them, open **Options > AddOns > Boogie's Guild Suite** (or type `/bgs options`) and choose **Move banner**.
 

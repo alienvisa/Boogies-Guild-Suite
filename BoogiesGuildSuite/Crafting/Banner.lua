@@ -12,39 +12,35 @@ local log = addon.Log or function() end
 -- The options page moves it: a stand-in is dragged to its place, kept in the "banner" setting as
 -- the offset of its center from the screen's.
 --
--- Colors and textures are the guild's approved theme (0.2.11): brass rim, bronze layer, charcoal
--- rock, gold title on the dark strip.
+-- It looks like the boards and the bounty banners (Bounty/Theme.lua): parchment in a brass rim,
+-- the title in red Morpheus, ink text, and the item's icon framed in its quality's color. The
+-- theme loads after this file; the banner is built when it first shows.
 ----------------------------------------------------------------------
 local HOLD, FADE_IN, FADE_OUT = 5, 0.25, 1
 local LINGER = 1.5      -- seconds it stays after the pointer leaves
 local SETTLE = 1        -- seconds before it shows: the item's name and a traded tip arrive meanwhile
 local GAP = 0.4         -- seconds between two banners
 local MAX_WAITING = 5
-local WIDTH, HEIGHT = 370, 104
-local THEME = {
-    brass = { 0.67, 0.48, 0.23 }, bronze = { 0.42, 0.32, 0.19 }, window = { 0.135, 0.132, 0.106 },
-    strip = { 0.045, 0.035, 0.025 }, rim = { 0.86, 0.72, 0.48 }, gold = { 0.94, 0.78, 0.39 },
-}
-local GOLD, GRAY, GREEN = "ffffd100", "ff9d9d9d", "ff5fe05f"
+local WIDTH, HEIGHT = 380, 104
+local AMBER = { 0.62, 0.40, 0.04 }
 
-local frame, current, age, paused, moving, dragging
+local T, frame, current, age, paused, moving, dragging
 local HINT = "Left-click to open the order  ·  Right-click to dismiss"
 local queue = {}
-local function color(hex, s) return "|c" .. hex .. s .. "|r" end
-local function fill(parent, layer, level, inset, c)
-    local t = parent:CreateTexture(nil, layer, nil, level)
-    t:SetPoint("TOPLEFT", inset, -inset)
-    t:SetPoint("BOTTOMRIGHT", -inset, inset)
-    t:SetColorTexture(c[1], c[2], c[3], 1)
-    return t
-end
-local function label(font, x, y)
-    local f = frame:CreateFontString(nil, "OVERLAY", font)
+local function color(c, s) return T.Color(c, s) end
+local function label(size, c, x, y)
+    local f = T.Text(frame, size, c)
     f:SetPoint("TOPLEFT", x, y)
-    f:SetPoint("TOPRIGHT", -14, y)
-    f:SetJustifyH("LEFT")
-    f:SetWordWrap(false)
+    f:SetPoint("RIGHT", -14, 0)
     return f
+end
+-- The icon's frame in the item's quality color, ink for common items.
+local function rim(quality)
+    local c = quality and quality >= 2 and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
+    for _, edge in ipairs(frame.rim) do
+        if c and c.r then edge:SetColorTexture(c.r, c.g, c.b, 1)
+        else edge:SetColorTexture(T.INK[1], T.INK[2], T.INK[3], 0.9) end
+    end
 end
 
 -- What the banner says about its order.
@@ -52,22 +48,22 @@ local function paint()
     local o = current.o
     local done = current.kind == "done"
     frame.hint:SetText(HINT)
-    frame.title:SetText(done and "Crafting Order Completed" or "Crafting Request")
+    frame.title:SetText(done and "CRAFTING ORDER COMPLETED" or "CRAFTING REQUEST")
     local name, _, quality, _, _, _, _, _, _, icon = Compat.GetItemInfo(o.item)
-    local c = quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
     name = name or O.ItemName(o.item)
     frame.icon:SetTexture(icon or (C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(o.item)) or 134400)
-    frame.item:SetText((c and c.hex and (c.hex .. name .. "|r") or name) .. (o.n > 1 and color(GRAY, "  x" .. o.n) or ""))
+    rim(quality)
+    frame.item:SetText(name .. (o.n > 1 and color(T.FADED, "  x" .. o.n) or ""))
     local tip = (o.tip or 0) > 0 and Compat.Coins(o.tip)
     if done then
-        frame.who:SetText(o.cr and (O.NameText(o.cr) .. " finished your order.") or "Your order is finished.")
-        frame.note:SetText(not tip and color(GRAY, "No tip was promised.")
-            or o.paid and color(GREEN, "Tip paid: " .. tip)
-            or color(GOLD, "Remember to pay your promised tip: " .. tip))
+        frame.who:SetText(o.cr and (O.NameOf(o.cr) .. " finished your order.") or "Your order is finished.")
+        frame.note:SetText(not tip and color(T.FADED, "No tip was promised.")
+            or o.paid and color(T.GREEN, "Tip paid: " .. tip)
+            or color(AMBER, "Remember to pay your promised tip: " .. tip))
     else
-        frame.who:SetText(O.NameText(o.who) .. (o.mode == "own" and " asks for this, with your materials."
+        frame.who:SetText(O.NameOf(o.who) .. (o.mode == "own" and " asks for this, with your materials."
             or " asks for this, and brings the materials."))
-        frame.note:SetText(tip and color(GOLD, "Tip: " .. tip) or color(GRAY, "No tip"))
+        frame.note:SetText(tip and color(AMBER, "Tip: " .. tip) or color(T.FADED, "No tip"))
     end
 end
 
@@ -137,60 +133,47 @@ local function drop()
 end
 
 local function build()
+    T = addon.Theme
     frame = CreateFrame("Button", nil, UIParent)
     frame:SetSize(WIDTH, HEIGHT)
     position()
     frame:SetFrameStrata("DIALOG")
     frame:SetClampedToScreen(true)
     frame:Hide()
-    fill(frame, "BACKGROUND", -8, 0, THEME.brass)
-    fill(frame, "BACKGROUND", -7, 1, THEME.bronze)
-    fill(frame, "BACKGROUND", -6, 3, THEME.window)
-    local grain = fill(frame, "BACKGROUND", -5, 3, THEME.window)
-    grain:SetTexture("Interface\\FrameGeneral\\UI-Background-Rock", "REPEAT", "REPEAT")
-    grain:SetHorizTile(true)
-    grain:SetVertTile(true)
-    grain:SetVertexColor(0.87, 0.81, 0.72, 0.88)
-    local ok, rim = pcall(CreateFrame, "Frame", nil, frame, "BackdropTemplate")
-    if ok and rim and rim.SetBackdrop then
-        rim:SetFrameLevel(frame:GetFrameLevel())
-        rim:SetPoint("TOPLEFT", 1, -1)
-        rim:SetPoint("BOTTOMRIGHT", -1, 1)
-        rim:SetBackdrop({ edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border", edgeSize = 14 })
-        rim:SetBackdropBorderColor(THEME.rim[1], THEME.rim[2], THEME.rim[3], 1)
-    end
+    local back = T.Fill(frame, "BACKGROUND", -8, { 0.16, 0.10, 0.05 })
+    back:SetAllPoints()
+    local paper = frame:CreateTexture(nil, "BACKGROUND", nil, -7)
+    paper:SetPoint("TOPLEFT", 2, -2)
+    paper:SetPoint("BOTTOMRIGHT", -2, 2)
+    paper:SetTexture(T.PARCHMENT)
+    T.Brass(frame, 14)
+    -- The crate of the guild window's tab, faint in the corner, as the bounty banner has its splat.
+    local crate = frame:CreateTexture(nil, "BORDER")
+    crate:SetTexture(132763)
+    crate:SetSize(64, 64)
+    crate:SetPoint("RIGHT", -10, 2)
+    crate:SetDesaturated(true)
+    crate:SetVertexColor(0.55, 0.42, 0.28, 0.22)
 
-    -- The dark title strip with a bronze rule beneath it.
-    local strip = frame:CreateTexture(nil, "BORDER")
-    strip:SetPoint("TOPLEFT", 5, -5)
-    strip:SetPoint("TOPRIGHT", -5, -5)
-    strip:SetHeight(21)
-    strip:SetColorTexture(THEME.strip[1], THEME.strip[2], THEME.strip[3], 0.85)
-    local rule = frame:CreateTexture(nil, "ARTWORK")
-    rule:SetPoint("TOPLEFT", strip, "BOTTOMLEFT")
-    rule:SetPoint("TOPRIGHT", strip, "BOTTOMRIGHT")
-    rule:SetHeight(1)
-    rule:SetColorTexture(THEME.bronze[1], THEME.bronze[2], THEME.bronze[3], 1)
-    frame.title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    frame.title:SetPoint("CENTER", strip, "CENTER")
-    frame.title:SetTextColor(THEME.gold[1], THEME.gold[2], THEME.gold[3])
-
-    local edge = frame:CreateTexture(nil, "ARTWORK")
-    edge:SetSize(46, 46)
-    edge:SetPoint("TOPLEFT", 13, -34)
-    edge:SetColorTexture(THEME.brass[1], THEME.brass[2], THEME.brass[3], 1)
-    frame.icon = frame:CreateTexture(nil, "OVERLAY")
-    frame.icon:SetSize(44, 44)
-    frame.icon:SetPoint("CENTER", edge, "CENTER")
-    frame.item = label("GameFontHighlightLarge", 70, -33)
-    frame.who = label("GameFontHighlight", 70, -51)
-    frame.note = label("GameFontNormal", 70, -66)
-    frame.hint = label("GameFontDisableSmall", 14, -86)
+    local edge = CreateFrame("Frame", nil, frame)
+    edge:SetSize(56, 56)
+    edge:SetPoint("LEFT", 18, 4)
+    frame.icon = edge:CreateTexture(nil, "ARTWORK")
+    frame.icon:SetPoint("TOPLEFT", 1, -1)
+    frame.icon:SetPoint("BOTTOMRIGHT", -1, 1)
+    frame.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    frame.rim = T.Rim(edge, T.INK, 0.9, "OVERLAY")
+    frame.title = T.Text(frame, 15, T.RED, true)
+    frame.title:SetPoint("TOPLEFT", 90, -12)
+    frame.title:SetPoint("RIGHT", -14, 0)
+    frame.item = label(14, T.INK, 90, -32)
+    frame.who = label(12, T.INK, 90, -51)
+    frame.note = label(12, T.INK, 90, -68)
+    frame.hint = T.Text(frame, 9, T.FADED)
+    frame.hint:SetPoint("BOTTOM", 0, 9)
     frame.hint:SetJustifyH("CENTER")
-    local glow = frame:CreateTexture(nil, "HIGHLIGHT")
-    glow:SetPoint("TOPLEFT", 3, -3)
-    glow:SetPoint("BOTTOMRIGHT", -3, 3)
-    glow:SetColorTexture(1, 0.83, 0.49, 0.10)
+    local glow = T.Fill(frame, "HIGHLIGHT", 0, { 1, 0.9, 0.6 }, 0.10)
+    glow:SetAllPoints()
 
     frame:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     frame:SetMovable(true)
@@ -270,8 +253,9 @@ function craft.MoveBanner(on)
             table.insert(queue, 1, current)
             current = nil
         end
-        frame.title:SetText("Crafting Banner")
+        frame.title:SetText("CRAFTING BANNER")
         frame.icon:SetTexture(132763)
+        rim(nil)
         frame.item:SetText("Drag me into place")
         frame.who:SetText("Crafting banners will appear here.")
         frame.note:SetText("")

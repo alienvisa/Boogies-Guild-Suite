@@ -37,12 +37,17 @@ local b={Update=noop,Request=noop}
 local opened={}
 b.Window={Open=function(key,arg) opened[#opened+1]={key=key,arg=arg}; b.ShowBountyHost() end,
     Attach=function(page) b.attached=(b.attached or 0)+1; b.bounty=page end}
-b.Crafting={BindGuild=noop,Build=function(p)
-    p.List=noop
-    p.ShowRecipe=function(_,id) b.recipe=id; return true end
-    p.ShowOrder=function(_,id) b.order=id; return id~="gone" end
-    b.crafts=p
-end,Print=function(_,msg) b.printed=msg end,PreviewBanners=function() b.previewed=true end,
+-- The Crafting Orders board, as Crafting/Window.lua makes it: Open brings its page up through
+-- ShowCraftHost, then shows the recipe or order asked for.
+local board={Attach=function(p) b.crafts=p end,Open=function(key,arg)
+    if not b.ShowCraftHost() then return end
+    if key=="recipes" then b.recipe=arg
+    elseif key=="orders" then
+        b.order=arg
+        if arg=="gone" then b.Crafting:Print("That order is no longer listed.") end
+    end
+end}
+b.Crafting={BindGuild=noop,Board=board,Print=function(_,msg) b.printed=msg end,PreviewBanners=function() b.previewed=true end,
 Compat={RecipeFromLink=function(l) return tonumber(l:match("^spell:(%d+)")) end,
     OrderFromLink=function(l) return l:match("^addon:BoogiesGuildSuite:order:(.+)$") end},
 ProfCatalog={recipes={[2329]={}}}}
@@ -111,6 +116,7 @@ assert(not h.GuildDetailsFrame:IsShown() and not h.GuildLogButton:IsShown() and 
 h.GuildDetailsFrame:Show()
 assert(not h.GuildDetailsFrame:IsShown())
 -- The Guild Bank, under Crafting Orders, takes its place beside the sidebar.
+assert(b.crafts.parent==h)
 assert(bankTab:IsShown() and bankTab.anchor==craftTab and bankTab.tooltip=="Guild Bank")
 bankTab:OnClick()
 assert(b.bank:IsShown() and b.bankRefreshed==1 and b.bank:GetFrameStrata()=="DIALOG" and b.bank:GetFrameLevel()>700)

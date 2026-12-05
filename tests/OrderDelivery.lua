@@ -8,7 +8,7 @@ dofile("BoogiesGuildSuite/Libs/LibDeflate.lua")
 local codec, wire = LibStub("EVRFeatures-LibSerialize"), LibStub("LibDeflate")
 local now, packets, pending = 2000000, {}, {}
 local FILES = { "Debug", "Version", "Comm", "Repair", "Bounty", "Sync", "Crafting/Client", "Crafting/ProfCatalogForever",
-    "Crafting/Professions", "Crafting/ProfDirectory", "Crafting/ProfSync", "Crafting/CraftOrders", "Crafting/Sync", "Crafting/Page" }
+    "Crafting/Professions", "Crafting/ProfDirectory", "Crafting/ProfSync", "Crafting/CraftOrders", "Crafting/Sync" }
 local function link(id) return "|cffffffff|Hitem:" .. id .. ":0|h[Item]|h|r" end
 local function client(first, surname)
     local c = { name = first .. " " .. surname, frames = {}, said = {}, mine = {}, theirs = {}, mail = {}, bags = {} }

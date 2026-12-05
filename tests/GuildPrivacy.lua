@@ -6,7 +6,7 @@ local function noop() end
 local FILES = { "Libs/LibStub", "Libs/CallbackHandler-1.0", "Libs/ChatThrottleLib", "Libs/AceComm-3.0",
     "Libs/LibSerialize", "Libs/LibDeflate", "Debug", "Version", "Comm", "Repair", "Bounty", "Sync",
     "Crafting/Client", "Crafting/ProfCatalogForever", "Crafting/Professions", "Crafting/ProfDirectory",
-    "Crafting/ProfSync", "Crafting/CraftOrders", "Crafting/Sync", "Crafting/Page", "MemberGear" }
+    "Crafting/ProfSync", "Crafting/CraftOrders", "Crafting/Sync", "MemberGear" }
 local now, timers, inbox, everyone, sent = 2000000, {}, {}, {}, {}
 local NOT_FOUND = "No player named '%s' is currently playing."
 
