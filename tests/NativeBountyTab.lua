@@ -18,12 +18,12 @@ local function frame(parent)
     f.RegisterEvent,f.UnregisterEvent,f.ClearAllPoints=noop,noop,noop
     return f
 end
-local event,tab,craftTab,bankTab
+local event,tab,craftTab,bankTab,dungeonTab
 function CreateFrame(_,_,parent,template)
     local f=frame(parent)
     if not parent then event=f end
     if template=="CommunitiesFrameTabTemplate" then
-        if craftTab then bankTab=f elseif tab then craftTab=f else tab=f end
+        if bankTab then dungeonTab=f elseif craftTab then bankTab=f elseif tab then craftTab=f else tab=f end
         f.Icon={SetTexture=function(self,id) self.id=id end}
     end
     return f
@@ -46,6 +46,7 @@ end,Print=function(_,msg) b.printed=msg end,PreviewBanners=function() b.previewe
 Compat={RecipeFromLink=function(l) return tonumber(l:match("^spell:(%d+)")) end,
     OrderFromLink=function(l) return l:match("^addon:BoogiesGuildSuite:order:(.+)$") end},
 ProfCatalog={recipes={[2329]={}}}}
+b.Dungeons={Attach=function(p) b.dungeons=p end,Open=function(key) b.dungeonKey=key; b.ShowDungeonHost() end}
 b.GuildBank={Build=function(p)
     p.Refresh=function() b.bankRefreshed=(b.bankRefreshed or 0)+1 end
     b.bank=p
@@ -80,7 +81,17 @@ function h:GetSelectedClubId() return self.id end
 function h:SelectClub(id) self:UpdateSelectedClubInfo(id) end
 h:UpdateSelectedClubInfo(5)
 event:OnEvent()
-assert(tab:IsShown() and tab.anchor==h.GuildInfoTab and not b.crafts)
+assert(tab:IsShown() and dungeonTab:IsShown() and dungeonTab.anchor==h.GuildInfoTab and tab.anchor==dungeonTab and not b.crafts)
+assert(dungeonTab.tooltip=="Dungeons & Raids")
+-- Dungeons & Raids, above the Bounty Board, takes over the guild window too.
+dungeonTab:OnClick()
+assert(b.dungeons:IsShown() and b.dungeons.parent==h and b.dungeons:GetFrameStrata()=="DIALOG")
+assert(dungeonTab.checked and not tab.checked and not craftTab.checked and not h.GuildInfoTab.checked)
+assert(not h.GuildDetailsFrame:IsShown())
+SlashCmdList.BOOGIESGUILDSUITE("raids")
+assert(b.dungeonKey=="raids" and b.dungeons:IsShown())
+b.HideDungeonHost()
+assert(not b.dungeons:IsShown() and not dungeonTab.checked and h.GuildDetailsFrame:IsShown())
 -- The Bounty Board tab takes over the guild window, the communities list included.
 tab:SetFrameLevel(510)
 h.GuildDetailsFrame:SetFrameLevel(700)
@@ -120,10 +131,10 @@ h:SetDisplayMode("info")
 assert(not b.crafts:IsShown() and h.GuildInfoTab.checked and h.GuildDetailsFrame:IsShown() and h.GuildLogButton:IsShown())
 h.GuildPreferredPlaySettingsTab:Show()
 h:UpdateCommunitiesTabs()
-assert(tab.anchor==h.GuildPreferredPlaySettingsTab)
+assert(dungeonTab.anchor==h.GuildPreferredPlaySettingsTab and tab.anchor==dungeonTab)
 craftTab:OnClick()
 h:UpdateSelectedClubInfo(9)
-assert(not b.crafts:IsShown() and not tab:IsShown() and not bankTab:IsShown())
+assert(not b.crafts:IsShown() and not tab:IsShown() and not bankTab:IsShown() and not dungeonTab:IsShown())
 -- /bgs, a bounty's chat link and Create bounty open the board.
 SlashCmdList.BOOGIESGUILDSUITE("")
 assert(opened[3].key=="bounties" and b.bounty:IsShown() and tab.checked and h:GetSelectedClubId()==5)

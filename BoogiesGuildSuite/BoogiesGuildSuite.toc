@@ -41,6 +41,11 @@ Bounty\BountiesPage.lua
 Bounty\LeaderboardPage.lua
 Bounty\MemoryPage.lua
 Bounty\StandingPage.lua
+Dungeons\Progress.lua
+Dungeons\Window.lua
+Dungeons\LeaderboardPage.lua
+Dungeons\InstancesPage.lua
+Dungeons\RecordsPage.lua
 GuildBank.lua
 GuildBankPage.lua
 GuildWindow.lua

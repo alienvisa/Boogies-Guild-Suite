@@ -4,7 +4,7 @@ local profile = {}
 addon.Profile = profile
 local domain = "memberGear"
 local log = addon.Log or function() end
-local probe, display, ownOutfit, due, lastGuild, previous, schedule, reloadPending
+local probe, display, ownOutfit, due, lastGuild, previous, schedule, reloadPending, hello
 -- Coins change in bursts while looting or vending, so a funds-only change waits longer
 -- before it goes to the guild. Gear changes and requests still go out within a second.
 local GEAR_DELAY, MONEY_DELAY = 0.7, 30
@@ -184,7 +184,10 @@ end
 -- Sharing carried gold was switched on or off: guildmates get a snapshot with or without it.
 function profile.FundsChanged() schedule(false) end
 -- Crafting sync bound a guild: share this character's snapshot with it.
-function profile.GuildBound() schedule(false) end
+function profile.GuildBound()
+    schedule(false)
+    hello()
+end
 function profile.Get(key)
     local data=store()
     return data and data[key]
@@ -234,6 +237,79 @@ function profile.EachPreview(fn)
         if not (data and data[key]) then fn(key,profile.Preview(key)) end
     end
 end
+-- A snapshot as a guildmate sent it, checked field by field: the record to store, or nil and why not.
+local function cleanGear(p)
+    if type(p)~="table" or type(p.items)~="table" or type(p.time)~="number"
+        or not (p.time>0 and p.time<=GetServerTime()+300) or p.time%1~=0 then return nil,"invalid time or items" end
+    if p.display~=nil and (type(p.display)~="number" or not (p.display>=1 and p.display<=2147483647) or p.display%1~=0) then return nil,"invalid model" end
+    if p.copper~=nil and (type(p.copper)~="number" or not (p.copper>=0 and p.copper<=9007199254740991) or p.copper%1~=0) then return nil,"invalid funds" end
+    if p.race~=nil and (type(p.race)~="number" or not (p.race>=1 and p.race<=1000) or p.race%1~=0) then return nil,"invalid race" end
+    if p.sex~=nil and p.sex~=0 and p.sex~=1 then return nil,"invalid sex" end
+    local mog
+    if p.mog~=nil then
+        if type(p.mog)~="table" then return nil,"invalid outfit" end
+        mog={}
+        for slot,t in pairs(p.mog) do
+            if type(slot)~="number" or slot%1~=0 or slot<1 or slot>19 or type(t)~="table" then return nil,"invalid outfit" end
+            for i=1,3 do
+                local v=t[i]
+                if type(v)~="number" or v<0 or v>2147483647 or v%1~=0 then return nil,"invalid outfit" end
+            end
+            mog[slot]={t[1],t[2],t[3]}
+        end
+    end
+    local items={}
+    for slot,item in pairs(p.items) do
+        if type(slot)~="number" or slot%1~=0 or slot<1 or slot>19 or type(item)~="string"
+            or #item>768 or not item:match("^item:%d+[%d:%-]*$") then return nil,"invalid item" end
+        items[slot]=item
+    end
+    return {time=p.time,display=p.display,items=items,copper=p.copper,race=p.race,sex=p.sex,mog=mog}
+end
+-- A guildmate who is offline cannot answer for their snapshot, so whoever holds it passes it on
+-- (Repair.Relay): a "hello" at login is answered with a digest of the snapshots held, and a member
+-- behind asks for those. Only between copies on version 2 (Crafting/Sync.lua) or newer.
+local relay=addon.Repair.Relay({area=domain,version=2,
+    send=function(kind,payload,target) craft.SyncService:Publish(domain,kind,payload,{target=target,newOnly=true}) end,
+    sheets=function()
+        local data=store()
+        if not data then return nil end
+        local out={}
+        for key,snap in pairs(data) do
+            if type(snap)=="table" and type(snap.time)=="number" then out[key]={rev=snap.time,g=snap} end
+        end
+        return out
+    end,
+    import=function(key,sheet)
+        local data=store()
+        local rec=data and cleanGear(sheet.g)
+        if not rec or rec.time~=sheet.rev or (data[key] and data[key].time>=rec.time) then return false end
+        data[key]=rec
+        return true
+    end,
+    stored=function(key,from)
+        log("Gear","Stored %s's gear, passed on by %s",key,from)
+        if profile.Refresh then profile.Refresh(key) end
+    end,
+    -- A guildmate holds this character's snapshot at a newer time than its own (saved data lost):
+    -- put its own out above it.
+    reissue=function(rev)
+        local data=store()
+        local own=data and data[addon.Owner()]
+        if not own then return end
+        own.time=math.max(GetServerTime(),rev+1)
+        log("Gear","Own snapshot put out again above time %d heard of it",rev)
+        craft.SyncService:Publish(domain,"gear",own)
+    end})
+local helloSent
+function hello()
+    local guild=addon.GuildID()
+    if not guild or helloSent==guild then return end
+    helloSent=guild
+    C_Timer.After(1+math.random(),function()
+        if addon.GuildID()==guild and craft.guild==guild then craft.SyncService:Publish(domain,"hello",{},{newOnly=true}) end
+    end)
+end
 local requests={}
 function profile.Request(key)
     if key==addon.Owner() then update(false);return end
@@ -246,6 +322,11 @@ function profile.Request(key)
 end
 craft.SyncService:On(domain,function(env,sender)
     local key=addon.Owner(sender)
+    if relay:Heard(env.act,env.data,sender) then return end
+    if env.act=="hello" then
+        relay:Hello()
+        return
+    end
     if env.act=="request" then
         log("Gear","%s asked for this character's gear",key)
         answers:Add(sender)
@@ -264,35 +345,12 @@ craft.SyncService:On(domain,function(env,sender)
         return
     end
     if not data or env.act~="gear" then return end
-    if type(p.items)~="table" or type(p.time)~="number"
-        or not (p.time>0 and p.time<=GetServerTime()+300) or p.time%1~=0 then return ignore("invalid time or items") end
-    if data[key] and data[key].time>=p.time then return ignore("not newer than the one held") end
-    if p.display~=nil and (type(p.display)~="number" or not (p.display>=1 and p.display<=2147483647) or p.display%1~=0) then return ignore("invalid model") end
-    if p.copper~=nil and (type(p.copper)~="number" or not (p.copper>=0 and p.copper<=9007199254740991) or p.copper%1~=0) then return ignore("invalid funds") end
-    if p.race~=nil and (type(p.race)~="number" or not (p.race>=1 and p.race<=1000) or p.race%1~=0) then return ignore("invalid race") end
-    if p.sex~=nil and p.sex~=0 and p.sex~=1 then return ignore("invalid sex") end
-    local mog
-    if p.mog~=nil then
-        if type(p.mog)~="table" then return ignore("invalid outfit") end
-        mog={}
-        for slot,t in pairs(p.mog) do
-            if type(slot)~="number" or slot%1~=0 or slot<1 or slot>19 or type(t)~="table" then return ignore("invalid outfit") end
-            for i=1,3 do
-                local v=t[i]
-                if type(v)~="number" or v<0 or v>2147483647 or v%1~=0 then return ignore("invalid outfit") end
-            end
-            mog[slot]={t[1],t[2],t[3]}
-        end
-    end
-    local items={}
-    for slot,item in pairs(p.items) do
-        if type(slot)~="number" or slot%1~=0 or slot<1 or slot>19 or type(item)~="string"
-            or #item>768 or not item:match("^item:%d+[%d:%-]*$") then return ignore("invalid item") end
-        items[slot]=item
-    end
-    data[key]={time=p.time,display=p.display,items=items,copper=p.copper,race=p.race,sex=p.sex,mog=mog}
-    log("Gear","Stored %s's gear: %d outfit slots, race %s, sex %s",key,outfitSlots(mog),p.race or "not shared",
-        p.sex or "not shared")
+    local rec,why=cleanGear(p)
+    if not rec then return ignore(why) end
+    if data[key] and data[key].time>=rec.time then return ignore("not newer than the one held") end
+    data[key]=rec
+    log("Gear","Stored %s's gear: %d outfit slots, race %s, sex %s",key,outfitSlots(rec.mog),rec.race or "not shared",
+        rec.sex or "not shared")
     if profile.Refresh then profile.Refresh(key) end
 end)
 C_Timer.NewTicker(SUMMARY_EVERY,summarize)

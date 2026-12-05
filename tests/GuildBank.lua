@@ -20,7 +20,7 @@ local function vault()
     } }
 end
 local function client(first, surname)
-    local c = { guild = 7, name = first .. " " .. surname, chat = {}, handlers = {}, vault = nil, loaded = {}, queried = {} }
+    local c = { guild = 7, name = first .. " " .. surname, chat = {}, handlers = {}, vault = nil, loaded = {}, queried = {}, tickers = {} }
     local comm, prefixes = {}, {}
     function comm.RegisterComm(_, prefix, callback) prefixes[prefix] = callback end
     c.receive = function(prefix, ...) if prefixes[prefix] then prefixes[prefix](prefix, ...) end end
@@ -50,7 +50,8 @@ local function client(first, surname)
         IsInGuild = function() return c.guild ~= nil end, GetGuildInfo = function() return "Lemons" end,
         GetRealmName = function() return "Forever" end, C_Club = { GetGuildClubId = function() return c.guild end },
         DEFAULT_CHAT_FRAME = { AddMessage = function(_, text) c.chat[#c.chat + 1] = text end },
-        C_Timer = { NewTicker = noop, After = function(delay, fn) timers[#timers + 1] = { at = now + delay, fn = fn } end },
+        C_Timer = { NewTicker = function(every, fn) c.tickers[#c.tickers + 1] = { every = every, fn = fn } end,
+            After = function(delay, fn) timers[#timers + 1] = { at = now + delay, fn = fn } end },
         BoogiesGuildSuiteDB = {},
         -- The vault: a tab's slots read only once the client asked for that tab.
         GetNumGuildBankTabs = function() return c.vault and #c.vault.tabs or 0 end,
@@ -79,6 +80,7 @@ local function client(first, surname)
 end
 local a, b = client("First", "Lemon"), client("Second", "Lemon")
 local clients = { a, b }
+local lost   -- function(packet, receiver): true for a message lost on its way
 local function run(seconds)
     local stop = now + (seconds or 0)
     repeat
@@ -87,7 +89,8 @@ local function run(seconds)
             busy = true
             local packet = table.remove(packets, 1)
             for _, c in ipairs(clients) do
-                if c.name ~= packet[4] and (not packet.to or packet.to:gsub("-", " ") == c.name) then c.receive(unpack(packet)) end
+                if c.name ~= packet[4] and (not packet.to or packet.to:gsub("-", " ") == c.name)
+                    and not (lost and lost(packet, c)) then c.receive(unpack(packet)) end
             end
         end
         table.sort(timers, function(x, y) return x.at < y.at end)
@@ -199,6 +202,31 @@ assert(not c.GuildBank.ImportTab(9, { at = now, by = "x", items = {} }))
 c.guild = 8
 assert(not next(c.GuildBank.Data().tabs))
 c.guild = 7
+
+-- A fresh look at the vault lost on its way: whoever saw it says so every few minutes, and a
+-- guildmate behind asks them for it. Only what they saw themselves, and still the newest.
+now = now + 60
+a.vault.tabs[1].items[1] = { "|cffffffff|Hitem:2589:0:0:0|h[Linen Cloth]|h|r", 7, 1 }
+lost = function(packet, receiver) return receiver == c and packet[4] == a.name end
+a.fire("GUILDBANKFRAME_OPENED")
+run(10)
+a.fire("GUILDBANKFRAME_CLOSED")
+lost = nil
+local fresh = a.env.BoogiesGuildSuiteDB.bank["7"].tabs[1]
+assert(b.env.BoogiesGuildSuiteDB.bank["7"].tabs[1].at == fresh.at and copy.tabs[1].at < fresh.at)
+local mine = a.GuildBank.SeenByMe()
+assert(mine.t[1] and mine.t[2] and mine.m and not mine.t[3], "only what First saw (not Officers, Second saw it), and still the newest")
+assert(not c.GuildBank.SeenByMe(), "Third never went to the vault")
+for _, t in ipairs(a.tickers) do if t.every == 300 then t.fn() end end
+run(10)
+assert(copy.tabs[1].at == fresh.at and copy.tabs[1].items[1].n == 7, "the next announcement repairs it")
+-- Back as it was, for the page below.
+now = now + 60
+a.vault.tabs[1].items[1] = { "|cffffffff|Hitem:2589:0:0:0:0:0:0:0|h[Linen Cloth]|h|r", 20, 1 }
+a.fire("GUILDBANKFRAME_OPENED")
+run(10)
+a.fire("GUILDBANKFRAME_CLOSED")
+assert(copy.tabs[1].items[1].n == 20)
 
 ----------------------------------------------------------------------
 -- The page

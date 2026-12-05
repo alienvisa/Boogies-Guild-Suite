@@ -31,6 +31,22 @@ local _, addon = ...
 --   - A message still queued when the player leaves the guild, or its target does, is not sent.
 --     Nor is a new one for a member who left.
 --
+-- The server takes about thirty whispers a minute from one client, each part of a long message
+-- counting as one, and refuses the rest with "You are doing that too fast" (WoW: Forever; seen by
+-- GuildOS). So whispers spend from a bucket: WHISPER_BURST parts back to back after a quiet spell,
+-- then one every WHISPER_EVERY seconds. A message the bucket cannot pay for goes on the guild
+-- channel with `to` instead, at once. The error itself doubles the wait (up to WHISPER_MAX_EVERY)
+-- and empties the bucket; each WHISPER_RECOVER seconds without it halves the wait again.
+--
+-- A message longer than one part goes compressed, on ZPREFIX, to copies that say they read it
+-- (capability "z"): by whisper when its member does, on the guild channel when every guildmate
+-- heard within COMPRESS_PEERS_FOR seconds does. A copy that does not misses nothing for long: the
+-- repair loop asks again, and the answer goes by whisper, as it reads it.
+--
+-- An area may ask (`defer`) that its messages be handled out of combat and a few each frame, as
+-- many arrive at once at login: what waits is handled in the order it came, FRAME_BUDGET
+-- milliseconds of it a frame.
+--
 -- Copies from before this format (0.9.0 and older) listen only on the old prefixes. Every
 -- message also goes out in the old format for STARTUP_LEGACY seconds after login, long enough
 -- to hear any older copy online (they send a profession summary every 10 minutes), and for
@@ -47,6 +63,7 @@ local version, noteVersion = addon.Version or noop, addon.NoteVersion or noop
 local PROTOCOL = 2
 -- The prefixes kept their names when EVIL Rises became this addon: copies of it still sync.
 local PREFIX = "EVRSync2"
+local ZPREFIX = "EVRSyncZ"
 local MAX_BYTES = 96000
 -- The old prefixes, the area names their messages map to, and their old size limits.
 local LEGACY = {
@@ -54,8 +71,10 @@ local LEGACY = {
     crafts = { prefix = "EVRCrafts1", maxBytes = 96000 },
 }
 
-local Comm = { PROTOCOL = PROTOCOL, PREFIX = PREFIX, STARTUP_LEGACY = 900, LEGACY_FOR = 3600, CAPS_EVERY = 600,
-    BOUNCE_WITHIN = 15, ROSTER_EVERY = 15 }
+local Comm = { PROTOCOL = PROTOCOL, PREFIX = PREFIX, ZPREFIX = ZPREFIX, STARTUP_LEGACY = 900, LEGACY_FOR = 3600,
+    CAPS_EVERY = 600, BOUNCE_WITHIN = 15, ROSTER_EVERY = 15,
+    WHISPER_BURST = 4, WHISPER_EVERY = 4, WHISPER_MAX_EVERY = 64, WHISPER_RECOVER = 60,
+    COMPRESS_PEERS_FOR = 3600, FRAME_BUDGET = 8 }
 addon.Comm = Comm
 
 local areas = {}   -- [area] = { label, priority, maxBytes, legacy, version, handle }
@@ -122,18 +141,20 @@ end
 -- spec = { label = debug log category, priority = "BULK"|"NORMAL"|"ALERT", maxBytes = largest
 -- message accepted, legacy = "bounty"|"crafts" for areas that existed before this format,
 -- version = this area's capability number (1 by default), handle = function(action, payload,
--- sender, info) where info = { target = the member it was for, or nil; bytes = its size } }
+-- sender, info) where info = { target = the member it was for, or nil; bytes = its size },
+-- defer = true to have it handled out of combat, a few each frame (see the top of this file) }
 function Comm:Register(area, spec)
     areas[area] = {
         label = spec.label or area, priority = spec.priority or "NORMAL",
         maxBytes = math.min(spec.maxBytes or MAX_BYTES, MAX_BYTES), legacy = spec.legacy,
-        version = spec.version or 1, handle = spec.handle,
+        version = spec.version or 1, handle = spec.handle, defer = spec.defer,
     }
 end
 
 function Comm:Caps()
     local caps = {}
     for area, spec in pairs(areas) do caps[area] = spec.version end
+    caps.z = 1   -- reads compressed messages
     return caps
 end
 
@@ -218,7 +239,8 @@ local ONE_PART = 254
 local atBulk = {}   -- [prefix .. "	" .. area] = messages of that area at BULK not yet sent
 local function lane(prefix, area, spec, text)
     if spec.priority == "BULK" then return "BULK" end
-    local key = prefix .. "	" .. area
+    -- Compressed or not, an area's new-format messages keep their order.
+    local key = (prefix == ZPREFIX and PREFIX or prefix) .. "	" .. area
     if #text <= ONE_PART and not atBulk[key] then return spec.priority end
     atBulk[key] = (atBulk[key] or 0) + 1
     -- Called as each part goes out; the last part has sent the whole length.
@@ -228,6 +250,64 @@ local function lane(prefix, area, spec, text)
         atBulk[key] = n > 0 and n or nil
     end
 end
+
+-- The whisper bucket (see the top of this file), in parts.
+local bucket = { at = nil, every = nil, stepAt = 0 }
+local function clock() return GetTime and GetTime() or GetServerTime() end
+local function fill(t)
+    bucket.every = bucket.every or Comm.WHISPER_EVERY
+    if not bucket.at then bucket.at, bucket.tokens = t, Comm.WHISPER_BURST end
+    while bucket.every > Comm.WHISPER_EVERY and t - bucket.stepAt >= Comm.WHISPER_RECOVER do
+        bucket.every = math.max(Comm.WHISPER_EVERY, bucket.every / 2)
+        bucket.stepAt = bucket.stepAt + Comm.WHISPER_RECOVER
+    end
+    bucket.tokens = math.min(Comm.WHISPER_BURST, bucket.tokens + (t - bucket.at) / bucket.every)
+    bucket.at = t
+end
+local function partsOf(n) return n <= 255 and 1 or math.ceil(n / 254) end
+-- Whether a whisper of `parts` parts may go now; takes them when so. One long message may leave the
+-- bucket in debt, which the next ones wait out.
+local function mayWhisper(parts)
+    fill(clock())
+    if bucket.tokens < 1 then return false end
+    bucket.tokens = bucket.tokens - parts
+    return true
+end
+-- The server said "You are doing that too fast": wait twice as long between whispers for a while.
+function Comm:Throttled()
+    local t = clock()
+    fill(t)
+    bucket.every = math.min(self.WHISPER_MAX_EVERY, bucket.every * 2)
+    bucket.tokens, bucket.stepAt = 0, t
+    logSync("drop", "Sync", "the server refused whispers as too fast  ·  one every %d seconds now", bucket.every)
+end
+-- Seconds between whispers now, and the parts that may go at once (tests, the debug log).
+function Comm:WhisperPace()
+    fill(clock())
+    return bucket.every, bucket.tokens
+end
+
+-- Whether every guildmate heard within COMPRESS_PEERS_FOR seconds reads compressed messages.
+local function guildReadsZ()
+    local guild, now = guildID(), GetServerTime()
+    for key, peer in pairs(peers) do
+        if peer.guild == guild and not gone[key] and now - peer.at <= Comm.COMPRESS_PEERS_FOR
+            and not (peer.caps and peer.caps.z) then return false end
+    end
+    return true
+end
+-- `message` as it goes on the wire, and its prefix: compressed on ZPREFIX when `z` and it is longer
+-- than one part and comes out shorter, as it is on PREFIX otherwise.
+local function pack(message, z)
+    local raw = codec:Serialize(message)
+    local plain = wire:EncodeForWoWAddonChannel(raw)
+    if z and #plain > ONE_PART then
+        local packed = wire:EncodeForWoWAddonChannel(wire:CompressDeflate(raw))
+        if #packed < #plain then return packed, ZPREFIX end
+    end
+    return plain, PREFIX
+end
+Comm.Pack = pack
 
 -- Sends one message to the guild. options = { target = the member it is for, newOnly = true for
 -- an action older copies do not know, so no old-format copy is sent }. Returns the new-format
@@ -244,27 +324,36 @@ function Comm:Send(area, action, payload, options)
         local key = owner(target)
         -- Capabilities go along now and then: a guildmate who never hears this copy on the guild
         -- channel learns from them that it may whisper back.
-        if now - (capsWhispered[key] or 0) >= self.CAPS_EVERY then
+        local capsAt = capsWhispered[key]
+        if now - (capsAt or 0) >= self.CAPS_EVERY then
             message.c, capsWhispered[key] = self:Caps(), now
         end
-        local encoded = wire:EncodeForWoWAddonChannel(codec:Serialize(message))
-        local priority, sent = lane(PREFIX, area, spec, encoded)
-        comm:SendCommMessage(PREFIX, encoded, "WHISPER", whisper, priority, sent)
-        guardQueued(PREFIX, priority, guild, key)
-        local list = whispered[key] or {}
-        whispered[key] = list
-        while list[1] and now - list[1].at > self.BOUNCE_WITHIN do table.remove(list, 1) end
-        list[#list + 1] = { area = area, action = action, payload = payload, options = options, at = now }
-        return #encoded
+        local encoded, prefix = pack(message, self:Supports(target, "z"))
+        if not mayWhisper(partsOf(#encoded)) then
+            -- Too many whispers lately: this one goes on the guild channel, addressed.
+            message.c, capsWhispered[key] = nil, capsAt
+            whisper = nil
+            logSync("out", spec.label, "%s %s  ·  whispers spent for now, on the guild channel to %s", area, action, key)
+        end
+        if whisper then
+            local priority, sent = lane(prefix, area, spec, encoded)
+            comm:SendCommMessage(prefix, encoded, "WHISPER", whisper, priority, sent)
+            guardQueued(prefix, priority, guild, key)
+            local list = whispered[key] or {}
+            whispered[key] = list
+            while list[1] and now - list[1].at > self.BOUNCE_WITHIN do table.remove(list, 1) end
+            list[#list + 1] = { area = area, action = action, payload = payload, options = options, at = now }
+            return #encoded
+        end
     end
     -- Capabilities go on guild messages, where every guildmate hears them.
     if capsDue or not capsSentAt or now - capsSentAt >= self.CAPS_EVERY then
         message.c, capsSentAt, capsDue = self:Caps(), now, nil
     end
-    local encoded = wire:EncodeForWoWAddonChannel(codec:Serialize(message))
-    local priority, sent = lane(PREFIX, area, spec, encoded)
-    comm:SendCommMessage(PREFIX, encoded, "GUILD", nil, priority, sent)
-    guardQueued(PREFIX, priority, guild)
+    local encoded, prefix = pack(message, guildReadsZ())
+    local priority, sent = lane(prefix, area, spec, encoded)
+    comm:SendCommMessage(prefix, encoded, "GUILD", nil, priority, sent)
+    guardQueued(prefix, priority, guild)
     local legacy = spec.legacy and LEGACY[spec.legacy]
     if legacy and not (options and options.newOnly) and self:SendsLegacy() then
         -- The old fields in their old order, then PROTOCOL: older copies ignore the extra value,
@@ -327,6 +416,44 @@ local function hear(sender, caps, member)
     end
 end
 
+-- Messages of `defer` areas waiting to be handled, in the order they came (see the top of this file).
+local waiting, frameAt, frameSpent, stepping = {}, nil, 0, false
+local function fighting() return InCombatLockdown and InCombatLockdown() or false end
+-- Whether this frame's time for waiting messages is used up (there is no clock off the game).
+local function frameFull()
+    if not debugprofilestop then return false end
+    local t = GetTime and GetTime()
+    if t ~= frameAt then frameAt, frameSpent = t, 0 end
+    return frameSpent >= Comm.FRAME_BUDGET
+end
+local function handle(item)
+    local started = debugprofilestop and debugprofilestop()
+    -- Still in the guild it came in.
+    if guildID() == item[1] then item[2].handle(item[3], item[4], item[5], item[6]) end
+    if started then frameSpent = frameSpent + (debugprofilestop() - started) end
+end
+local step
+step = function()
+    stepping = false
+    while waiting[1] and not fighting() and not frameFull() do handle(table.remove(waiting, 1)) end
+    if waiting[1] then
+        stepping = true
+        -- In combat, look again in a second; otherwise next frame.
+        C_Timer.After(fighting() and 1 or 0, step)
+    end
+end
+function Comm.Defer(guild, spec, action, payload, sender, info)
+    local item = { guild, spec, action, payload, sender, info }
+    if not waiting[1] and not fighting() and not frameFull() then return handle(item) end
+    waiting[#waiting + 1] = item
+    if not stepping then
+        stepping = true
+        C_Timer.After(fighting() and 1 or 0, step)
+    end
+end
+-- How many messages wait to be handled (tests, the debug log).
+function Comm:Waiting() return #waiting end
+
 -- Checks shared by both formats, then the area's handler.
 local function dispatch(label, area, action, payload, sender, target, bytes, guild, theirs, caps, channel)
     if not guild or guild ~= guildID() then
@@ -346,7 +473,11 @@ local function dispatch(label, area, action, payload, sender, target, bytes, gui
         logSync("drop", spec.label, "from %s  ·  %d bytes  ·  too large", sender, bytes)
         return
     end
-    spec.handle(action, payload, sender, { target = target, bytes = bytes, channel = channel })
+    -- One for another member, on the guild channel (as when whispers are spent): only theirs.
+    if target ~= nil and owner(target) ~= owner() then return end
+    local info = { target = target, bytes = bytes, channel = channel }
+    if spec.defer then return Comm.Defer(guild, spec, action, payload, sender, info) end
+    spec.handle(action, payload, sender, info)
 end
 
 -- Own messages come back on the guild channel, and a sender must be a named player.
@@ -355,15 +486,21 @@ local function fromGuildmate(sender)
     return from and from ~= owner()
 end
 
-local function decode(label, message, channel, sender, limit, whispers)
+local function decode(label, message, channel, sender, limit, whispers, compressed)
     if not (channel == "GUILD" or (whispers and channel == "WHISPER")) or #message > limit then
         logSync("drop", label, "from %s on %s  ·  %d bytes  ·  not the guild channel or too large",
             sender, channel, #message)
         return nil
     end
     local raw = wire:DecodeForWoWAddonChannel(message)
+    if raw and compressed then raw = wire:DecompressDeflate(raw) end
     if not raw then
         logSync("drop", label, "from %s  ·  could not decode", sender)
+        return nil
+    end
+    -- Compressed, what it unpacks to counts against the limit too.
+    if #raw > MAX_BYTES then
+        logSync("drop", label, "from %s  ·  %d bytes unpacked  ·  too large", sender, #raw)
         return nil
     end
     return raw
@@ -379,13 +516,13 @@ local function unreadable(ok, m)
     return tostring(m)
 end
 
-comm.RegisterComm(Comm, PREFIX, function(_, message, channel, sender)
+local function receive(message, channel, sender, compressed)
     if not fromGuildmate(sender) then return end
     if channel == "WHISPER" and not isMember(owner(sender)) then
         logSync("drop", "Sync", "whisper from %s  ·  not in the guild", sender)
         return
     end
-    local raw = decode("Sync", message, channel, sender, MAX_BYTES, true)
+    local raw = decode("Sync", message, channel, sender, MAX_BYTES, true, compressed)
     if not raw then return end
     local ok, m = codec:Deserialize(raw)
     if not ok or type(m) ~= "table" or type(m.v) ~= "number" or type(m.d) ~= "string" then
@@ -402,8 +539,10 @@ comm.RegisterComm(Comm, PREFIX, function(_, message, channel, sender)
     -- A whisper is for this member whatever it says.
     local target = m.to
     if channel == "WHISPER" then target = owner() end
-    dispatch(label, m.d, m.a, m.p, sender, target, #message, m.g, m.ver, m.c, channel)
-end)
+    dispatch(label, m.d, m.a, m.p, sender, target, compressed and #raw or #message, m.g, m.ver, m.c, channel)
+end
+comm.RegisterComm(Comm, PREFIX, function(_, message, channel, sender) receive(message, channel, sender) end)
+comm.RegisterComm(Comm, ZPREFIX, function(_, message, channel, sender) receive(message, channel, sender, true) end)
 
 -- The old formats, from copies before this one. A message marked as a copy came from a newer
 -- client, which sent the same message in the new format too.
@@ -462,7 +601,14 @@ end
 Comm.GuardQueued, Comm.Named, Comm.Secret = guardQueued, named, secret
 local events = CreateFrame("Frame")
 events:RegisterEvent("CHAT_MSG_SYSTEM")
-events:SetScript("OnEvent", function(_, _, text)
+pcall(events.RegisterEvent, events, "UI_ERROR_MESSAGE")
+events:SetScript("OnEvent", function(_, event, text, message)
+    if event == "UI_ERROR_MESSAGE" then
+        -- (errorType, message) now, (message) on older clients.
+        local throttle = ERR_GENERIC_THROTTLE
+        if throttle and (text == throttle or message == throttle) then Comm:Throttled() end
+        return
+    end
     if type(text) ~= "string" or secret(text) then return end
     -- "No player named '%s' is currently playing.": the whisper to that name bounced.
     local name = named(text, ERR_CHAT_PLAYER_NOT_FOUND_S)

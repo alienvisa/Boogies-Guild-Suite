@@ -7,7 +7,11 @@ local AREAS = { prof="Professions", craftorder="Orders", memberGear="Gear" }
 -- Order actions race (two crafters accepting at once), so they do not wait behind recipe lists and
 -- gear. An area's capability number goes up when it learns actions older copies do not know.
 local PRIORITY = { craftorder="NORMAL" }
-local VERSION = { craftorder=3 }
+-- prof and memberGear 2: they pass on the records of guildmates who are offline (Repair.Relay).
+local VERSION = { craftorder=3, prof=2, memberGear=2 }
+-- Recipe lists (sorted and hashed) and gear come by the dozen at login: handled out of combat, a few
+-- each frame (Comm.lua). Orders are not: a crafter is waiting on them.
+local DEFER = { prof=true, memberGear=true }
 local function count(t) return type(t)=="table" and #t or 0 end
 -- A message as the debug log names it: its area, action and the detail that tells two apart.
 local function describe(domain, act, data)
@@ -25,6 +29,14 @@ local function describe(domain, act, data)
             detail=" ("..count(data.l).." orders)"
         elseif domain=="craftorder" and data.id then
             detail=" (order "..tostring(data.id)..(data.item and (", item "..tostring(data.item)) or "")..")"
+        elseif act=="digest" and type(data.r)=="table" then
+            local n=0
+            for _ in pairs(data.r) do n=n+1 end
+            detail=" ("..n.." held)"
+        elseif act=="fetch" then
+            detail=" ("..count(data).." asked for)"
+        elseif act=="relay" then
+            detail=" (of "..tostring(data.a)..")"
         elseif domain=="memberGear" and act=="gear" and type(data.items)=="table" then
             local n=0
             for _ in pairs(data.items) do n=n+1 end
@@ -59,7 +71,7 @@ local function receive(domain)
 end
 local function register(domain)
     addon.Comm:Register(domain,{label="Craft",priority=PRIORITY[domain] or "BULK",maxBytes=96000,legacy="crafts",
-        version=VERSION[domain],handle=receive(domain)})
+        version=VERSION[domain],defer=DEFER[domain],handle=receive(domain)})
 end
 -- The areas older copies send on the crafting prefix, known before any module asks for them.
 for domain in pairs(AREAS) do register(domain) end
