@@ -67,14 +67,18 @@ def validate_archive(archive, tag):
     return Package(archive, int(interfaces[0]), changelog, checksum)
 
 
+# The source TOC carries CurseForge's version token, which its packager replaces with the tag.
+VERSION_TOKEN = b"@project-version@"
+
+
 def stamp_toc(original, tag):
     stamped, replacements = re.subn(
-        rb"(?m)^## Version: [0-9]+\.[0-9]+\.[0-9]+(?=\r?$)",
+        rb"(?m)^## Version: " + re.escape(VERSION_TOKEN) + rb"(?=\r?$)",
         f"## Version: {tag[1:]}".encode("ascii"),
         original,
     )
     if replacements != 1:
-        raise ValueError("Expected one numeric version in BoogiesGuildSuite.toc")
+        raise ValueError("Expected one ## Version: @project-version@ line in BoogiesGuildSuite.toc")
     return stamped
 
 

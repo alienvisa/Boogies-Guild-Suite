@@ -11,27 +11,37 @@ local _, addon = ...
 local FIRST_DELAY, REMIND_EVERY = 10, 30 * 60
 local log = addon.Log or function() end
 
--- { major, minor, patch } for a version such as "0.8.1", or nil. Each part is at most three
--- digits, so a guildmate cannot claim a version that keeps everyone else out of date for good.
+-- { major, minor, patch, pre = true for a beta or alpha } for a version such as "0.8.1" or
+-- "0.9.0-beta.2", or nil. Each number is at most three digits, so a guildmate cannot claim a
+-- version that keeps everyone else out of date for good.
 local function parse(v)
     if type(v) ~= "string" then return nil end
-    local a, b, c = v:match("^(%d%d?%d?)%.(%d%d?%d?)%.(%d%d?%d?)$")
+    local a, b, c, rest = v:match("^(%d%d?%d?)%.(%d%d?%d?)%.(%d%d?%d?)(.*)$")
     if not a then return nil end
-    return { tonumber(a), tonumber(b), tonumber(c) }
+    local pre = rest ~= "" or nil
+    if pre and not (rest:match("^%-beta%.%d%d?%d?$") or rest:match("^%-alpha%.%d%d?%d?$")) then return nil end
+    return { tonumber(a), tonumber(b), tonumber(c), pre = pre }
 end
 
+-- A release is newer than the betas and alphas that led to it.
 local function newer(x, y)
     for i = 1, 3 do
         if x[i] ~= y[i] then return x[i] > y[i] end
     end
-    return false
+    return y.pre == true and not x.pre
 end
 
 local own
--- This copy's version from the TOC, or nil when the client does not say.
+-- This copy's version from the TOC, without the tag's "v" (CurseForge's packager writes the tag,
+-- such as v0.9.0), or nil when the client does not say or the copy was not packaged (the TOC still
+-- holds the packager's token).
 function addon.Version()
     if own == nil then
         own = C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata("BoogiesGuildSuite", "Version") or false
+        if type(own) == "string" then
+            own = own:gsub("^v(%d)", "%1")
+            if own:find("@", 1, true) then own = false end
+        end
     end
     return own or nil
 end
@@ -48,7 +58,8 @@ end
 -- A guildmate's message said which version they run.
 function addon.NoteVersion(sender, version)
     local seen, mine = parse(version), parse(addon.Version())
-    if not (seen and mine and newer(seen, mine)) then return end
+    -- Betas and alphas are opt-in: only a release is worth a reminder.
+    if not (seen and mine and not seen.pre and newer(seen, mine)) then return end
     if latest and not newer(seen, parse(latest)) then return end
     latest = version
     log("Version", "%s runs Boogie's Guild Suite %s, newer than this copy (%s)", tostring(sender), version, addon.Version())

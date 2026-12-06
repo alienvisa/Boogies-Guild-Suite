@@ -43,7 +43,7 @@ class GitHub:
             "-f", f"ref=refs/tags/{tag}", "-f", f"sha={sha}",
         )
 
-    def create_draft(self, tag, source, changelog):
+    def create_draft(self, tag, source, changelog, prerelease=False):
         return json.loads(self.command(
             "api", f"repos/{self.repository}/releases", "--method", "POST", "--input", "-",
             payload={
@@ -52,6 +52,8 @@ class GitHub:
                 "name": f"Boogie's Guild Suite {tag}",
                 "body": changelog,
                 "draft": True,
+                # Betas and alphas are prereleases, so GitHub never shows one as the latest.
+                "prerelease": prerelease,
             },
         ))
 
@@ -63,12 +65,11 @@ class GitHub:
 
 class GitHubRelease:
     def __init__(self, github, entry):
-        if entry["prerelease"]:
-            raise ValueError(f"{entry['tag_name']} is a prerelease")
         self.github = github
         self.id = entry["id"]
         self.tag = entry["tag_name"]
         self.is_draft = entry["draft"]
+        self.prerelease = entry["prerelease"]
         self.assets = {asset["name"]: asset for asset in entry["assets"]}
 
     def download(self, name, directory):

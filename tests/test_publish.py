@@ -30,8 +30,14 @@ class PublishTests(unittest.TestCase):
             published.upload(Mock(name="release.json"))
         github.command.assert_not_called()
 
-    def test_prereleases_are_refused(self):
-        with self.assertRaisesRegex(ValueError, "prerelease"):
-            publish_release.GitHubRelease(Mock(), {
-                "id": 42, "tag_name": "v0.4.5", "draft": True, "prerelease": True, "assets": [],
-            })
+    def test_betas_and_alphas_are_prereleases(self):
+        github = Mock()
+        beta = publish_release.GitHubRelease(github, {
+            "id": 42, "tag_name": "v0.4.5-beta.1", "draft": True, "prerelease": True, "assets": [],
+        })
+        self.assertTrue(beta.prerelease)
+        github.command.return_value = '{"id": 43}'
+        publish_release.GitHub.create_draft(github, "v0.4.5-beta.1", "sha", "notes", True)
+        self.assertTrue(github.command.call_args.kwargs["payload"]["prerelease"])
+        publish_release.GitHub.create_draft(github, "v0.4.5", "sha", "notes")
+        self.assertFalse(github.command.call_args.kwargs["payload"]["prerelease"])
