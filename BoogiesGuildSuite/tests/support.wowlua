@@ -361,3 +361,27 @@ export function pick(dropdown: any, caption: string)
     mock.click(entry)
     mock.nextFrame()
 end
+
+-- The guildmate announces a profession `line` at `rank` with `recipes`, then answers the player's
+-- request for the list: the player stores it.
+export function offerRecipes(mate: Mate, line: number, rank: number, recipes: number[])
+    local P = addon.Crafting.Professions
+    local h = P.Hash(recipes, {})
+    send(mate, "prof", "sum", { p = { [line] = { r = rank, m = rank, h = h, n = #recipes } } })
+    mock.waitUntil(function()
+        for _, m in ipairs(only(sent(), "prof", "req")) do
+            if m.target == mate.sender or m.m.to == mate.name or m.m.to == mate.sender then return true end
+        end
+        return nil
+    end, "the player asks for the recipe list")
+    send(mate, "prof", "list", { l = line, h = h, r = recipes, x = {} }, { to = me() })
+    mock.nextFrame()
+end
+
+-- The player is now in another guild, with club ID `id` (the emulated client keeps one club ID
+-- for every guild): PLAYER_GUILD_UPDATE tells the addon.
+export function switchGuild(id: number)
+    mock.fake("C_Club.GetGuildClubId", function() return id end)
+    mock.fireEvent("PLAYER_GUILD_UPDATE", "player")
+    mock.nextFrame()
+end
