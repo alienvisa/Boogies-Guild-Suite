@@ -2,7 +2,7 @@
   <img src="art/bgs-wordmark.png" alt="BGS: Boogie's Guild Suite" width="520">
 </p>
 
-# Boogie's Guild Suite
+# 
 
 A guild addon for WoW Forever, for any guild. It adds a Dungeons & Raids leaderboard, a Bounty Board, Crafting Orders, a Guild Bank you can browse from anywhere, and member profiles to the standard Guild & Communities window.
 
