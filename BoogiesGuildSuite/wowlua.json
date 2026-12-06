@@ -2,7 +2,7 @@
   "$schema": "https://raw.githubusercontent.com/DomenikIrrgang/wowlua/main/schema/wowlua-0.1.json",
   "package": {
     "name": "boogies-guild-suite",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "authors": [
       "Boogie"
     ],
