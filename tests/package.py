@@ -48,6 +48,7 @@ class PackageTests(unittest.TestCase):
             with ZipFile(package.archive) as archive:
                 self.assertIn(b"## Version: 0.4.5", archive.read("BoogiesGuildSuite/BoogiesGuildSuite.toc"))
                 self.assertNotIn("BoogiesGuildSuite/Future.lua", archive.namelist())
+                self.assertNotIn("BoogiesGuildSuite/wowlua.json", archive.namelist())
                 for name in archive.namelist():
                     self.assertTrue(name.startswith("BoogiesGuildSuite/"), name)
                     self.assertFalse(

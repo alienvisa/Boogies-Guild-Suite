@@ -1,0 +1,115 @@
+{
+  "$schema": "https://raw.githubusercontent.com/DomenikIrrgang/wowlua/main/schema/wowlua-0.1.json",
+  "package": {
+    "name": "boogies-guild-suite",
+    "version": "1.0.0",
+    "authors": [
+      "Boogie"
+    ],
+    "wowlua": "^0.13"
+  },
+  "addon": {
+    "title": "Boogie's Guild Suite",
+    "notes": "Bounties, crafting orders and member profiles inside Guild & Communities, for any guild.",
+    "icon-texture": "Interface\\AddOns\\BoogiesGuildSuite\\Logo",
+    "saved-variables": [
+      "BoogiesGuildSuiteDB",
+      "BoogiesGuildSuiteBounties",
+      "BoogiesGuildSuiteCrafting"
+    ],
+    "toc-extra": {
+      "AllowLoadGameType": "camelot"
+    }
+  },
+  "flavors": {
+    "camelot": {}
+  },
+  "addon-dependencies": {
+    "optional": [
+      "EVILRises",
+      "ZugAndTheZugs"
+    ]
+  },
+  "build": {
+    "src": ".",
+    "assets": [
+      "BountySkull.tga",
+      "Logo.tga",
+      "THIRD-PARTY.txt",
+      "Textures/**/*.{tga,blp,png,jpg,jpeg,ogg,mp3,wav,ttf,otf}"
+    ],
+    "load-order": [
+      "Libs/LibStub.lua",
+      "Libs/CallbackHandler-1.0.lua",
+      "Libs/ChatThrottleLib.lua",
+      "Libs/AceComm-3.0.lua",
+      "Libs/LibSerialize.lua",
+      "Libs/LibDeflate.lua",
+      "Debug.lua",
+      "Migrate.lua",
+      "Version.lua",
+      "Comm.lua",
+      "Repair.lua",
+      "Bounty.lua",
+      "Sync.lua",
+      "Bounty/Ledger.lua",
+      "Bounty/PvP.lua",
+      "Bounty/Hunt.lua",
+      "Crafting/Client.lua",
+      "Crafting/ProfCatalogForever.lua",
+      "Crafting/Professions.lua",
+      "Crafting/ProfDirectory.lua",
+      "Crafting/ProfSync.lua",
+      "Crafting/CraftOrders.lua",
+      "Crafting/Sync.lua",
+      "Crafting/Delivery.lua",
+      "Crafting/Banner.lua",
+      "Bounty/Theme.lua",
+      "Bounty/Banner.lua",
+      "Bounty/Window.lua",
+      "Bounty/BountiesPage.lua",
+      "Bounty/LeaderboardPage.lua",
+      "Bounty/MemoryPage.lua",
+      "Bounty/StandingPage.lua",
+      "Dungeons/Progress.lua",
+      "Dungeons/Window.lua",
+      "Dungeons/LeaderboardPage.lua",
+      "Dungeons/InstancesPage.lua",
+      "Dungeons/RecordsPage.lua",
+      "Crafting/Window.lua",
+      "Crafting/RecipesPage.lua",
+      "Crafting/CraftersPage.lua",
+      "Crafting/OrdersPage.lua",
+      "GuildBank.lua",
+      "GuildBankPage.lua",
+      "GuildWindow.lua",
+      "MemberGear.lua",
+      "MemberFlyout.lua",
+      "Options.lua"
+    ]
+  },
+  "test": {
+    "blizzard-ui": true
+  },
+  "compat": {
+    "packager-keywords": false,
+    "line-endings": "crlf"
+  },
+  "profiles": {
+    "release": {
+      "bundle": false,
+      "minify": "none",
+      "optimize": {
+        "inline": false,
+        "cache-globals": "off",
+        "dead-code": false,
+        "constants": false,
+        "cache-fields": false,
+        "cache-upvalues": false,
+        "numeric-loops": false,
+        "table-insert": false,
+        "hoist-closures": false
+      }
+    }
+  }
+}
