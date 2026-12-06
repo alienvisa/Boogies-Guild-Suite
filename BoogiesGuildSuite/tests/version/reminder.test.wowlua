@@ -1,0 +1,53 @@
+-- The update reminder: a newer version heard in sync is named once after 10 seconds, then every
+-- 30 minutes, and forged versions are ignored (tests/VersionReminder.lua in plain Lua).
+import test, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "../support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ lifecycle = "manual", timeout = 4000 })
+
+local function reminders(): string[]
+    local out: string[] = {}
+    for _, line in ipairs(mock.printed()) do
+        if line:find("is out, and you have", 1, true) then out[#out + 1] = line end
+    end
+    return out
+end
+
+local function post(mate: s.Mate)
+    local now = GetServerTime()
+    s.send(mate, "bounty", "sheet", { rev = now, posts = {
+        { target = "Target " .. mate.name, faction = "Horde", reward = "1c", copper = 100, reason = "", mode = "kos", time = now },
+    } })
+end
+
+@test("the newest version is named once after 10 seconds, then every 30 minutes")
+local function remindsOnce()
+    s.version("0.7.4")
+    mock.login()
+    s.freshGuild()
+    post(s.guildmate("Old", "Lemon", { ver = "0.8.1" }))
+    post(s.guildmate("New", "Lemon", { ver = "0.9.0" }))
+    post(s.guildmate("Same", "Lemon", { ver = "0.7.4" }))
+    expect(#reminders()).toBe(0)
+    mock.waitSeconds(11)
+    local said = reminders()
+    expect(#said).toBe(1)
+    expect(said[1]).toContain("version 0.9.0 is out, and you have 0.7.4")
+    expect(s.logged("New.Lemon runs Boogie's Guild Suite 0.9.0, newer than this copy %(0.7.4%)")).toBe(1)
+
+    -- A second sighting does not start another timer, and forged versions are ignored.
+    addon.NoteVersion("Forger Lemon", "99999999999999999999.0.0")
+    addon.NoteVersion("Forger Lemon", "1.0")
+    addon.NoteVersion("Forger Lemon", "1000.0.0")
+    addon.NoteVersion("Forger Lemon", {})
+    post(s.guildmate("Again", "Lemon", { ver = "0.9.0" }))
+    mock.advanceTime(1790)
+    expect(#reminders()).toBe(1)
+    mock.advanceTime(20)
+    expect(#reminders()).toBe(2)
+    expect(reminders()[2]).toContain("version 0.9.0 is out")
+end

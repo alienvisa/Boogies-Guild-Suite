@@ -223,3 +223,32 @@ end
 export function pass(sec: number)
     mock.waitSeconds(sec)
 end
+
+-- How many lines of the debug log match `pattern` (a Lua pattern).
+export function logged(pattern: string): number
+    local n = 0
+    for _, line in ipairs(addon.DebugLog.Lines()) do
+        if line:find(pattern) then
+            n = n + 1
+        end
+    end
+    return n
+end
+
+-- The player knows Alchemy at 150 (and the recipe 2329), as the plain-Lua tests had it. Call
+-- before logging in.
+export function alchemist()
+    mock.fake("GetProfessions", function() return 1 end)
+    mock.fake("GetProfessionInfo", function() return "Alchemy", nil, 150, 150, nil, nil, 171 end)
+    local known = IsPlayerSpell
+    mock.fake("IsPlayerSpell", function(id: any) return id == 2329 or known(id) end)
+end
+
+-- The addon's version as its TOC says it (C_AddOns.GetAddOnMetadata). Call before logging in.
+export function version(v: string)
+    local real = C_AddOns.GetAddOnMetadata
+    mock.fake("C_AddOns.GetAddOnMetadata", function(name: any, field: any)
+        if name == "BoogiesGuildSuite" and field == "Version" then return v end
+        return real(name, field)
+    end)
+end

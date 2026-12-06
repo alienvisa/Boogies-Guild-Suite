@@ -1,0 +1,24 @@
+-- Crafting and gear sync start at login on WoW Forever, whose client has no CLUBS_LOADED event,
+-- before the Crafting Orders tab is ever opened (tests/LoginEvents.lua in plain Lua).
+import test, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "../support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ lifecycle = "manual", timeout = 300 })
+
+@test("crafting and gear sync bind at login and share at once")
+local function bindsAtLogin()
+    s.alchemist()
+    expect(addon.Crafting.guild).toBeNil()
+    mock.login()
+    mock.waitSeconds(60)
+    expect(addon.Crafting.guild).toBe(s.guildID())
+    expect(s.logged("%[Guild%]  Crafting and gear sync bound to guild " .. s.guildID())).toBe(1)
+    expect(s.logged("%[Craft Out%]  Professions sum")).toBeGreaterThan(0)
+    expect(s.logged("%[Craft Out%]  Orders ask")).toBeGreaterThan(0)
+    expect(s.logged("%[Gear%]  Sharing own snapshot")).toBeGreaterThan(0)
+    expect(mock.errors()).toEqual({})
+end

@@ -1,0 +1,22 @@
+-- A copy from source, whose TOC still has the packager's token, has no version and is never
+-- reminded (tests/VersionReminder.lua in plain Lua).
+import test, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "../support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ lifecycle = "manual", timeout = 60 })
+
+@test("an unpackaged copy has no version and is never reminded")
+local function unpackaged()
+    s.version("@project-version@")
+    mock.login()
+    expect(addon.Version()).toBeNil()
+    addon.NoteVersion("Release Lemon", "9.0.0")
+    mock.waitSeconds(15)
+    for _, line in ipairs(mock.printed()) do
+        expect(line).never.toContain("is out, and you have")
+    end
+end

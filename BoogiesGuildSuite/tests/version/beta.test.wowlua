@@ -1,0 +1,35 @@
+-- A beta, as CurseForge writes its tag into the TOC: only a release newer than it is worth a
+-- reminder (tests/VersionReminder.lua in plain Lua).
+import test, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "../support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ lifecycle = "manual", timeout = 60 })
+
+local function reminders(): string[]
+    local out: string[] = {}
+    for _, line in ipairs(mock.printed()) do
+        if line:find("is out, and you have", 1, true) then out[#out + 1] = line end
+    end
+    return out
+end
+
+@test("a beta is reminded of its release only, never of other betas or alphas")
+local function beta()
+    s.version("v0.9.1-beta.2")
+    mock.login()
+    expect(addon.Version()).toBe("0.9.1-beta.2")
+    addon.NoteVersion("Release Lemon", "0.9.0")
+    addon.NoteVersion("Alpha Lemon", "0.9.1-alpha.1")
+    addon.NoteVersion("Beta Lemon", "0.9.2-beta.1")
+    mock.waitSeconds(15)
+    expect(#reminders()).toBe(0)
+    addon.NoteVersion("Release Lemon", "0.9.1")
+    mock.waitSeconds(11)
+    local said = reminders()
+    expect(#said).toBe(1)
+    expect(said[1]).toContain("version 0.9.1 is out, and you have 0.9.1-beta.2")
+end
