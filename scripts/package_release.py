@@ -16,8 +16,6 @@ PACKAGER_URL = (
     "01e8631a69c69d7654c788d152630d5fed9e3812/release.sh"
 )
 TOC = Path("BoogiesGuildSuite/BoogiesGuildSuite.toc")
-# Holds the saved data of the addon's old name until it is taken over (Migrate.lua).
-OLD_DATA = {"EVILRises/", "EVILRises/EVILRises.toc"}
 
 
 @dataclass(frozen=True)
@@ -41,12 +39,10 @@ def validate_archive(archive, tag):
     with ZipFile(archive) as package:
         names = set(package.namelist())
         if package.testzip() or any(
-            not (name.startswith("BoogiesGuildSuite/") or name in OLD_DATA) or ".." in name.split("/")
+            not name.startswith("BoogiesGuildSuite/") or ".." in name.split("/")
             for name in names
         ):
             raise ValueError("The ZIP must contain one intact BoogiesGuildSuite addon folder")
-        if "EVILRises/EVILRises.toc" not in names:
-            raise ValueError("The ZIP must carry the old addon's saved data")
         manifest = package.read(TOC.as_posix()).decode("utf-8").splitlines()
         manifest_text = "\n".join(manifest)
         if re.findall(r"^## Version: (.+)$", manifest_text, re.MULTILINE) != [tag[1:]]:

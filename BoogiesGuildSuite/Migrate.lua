@@ -4,9 +4,9 @@ local log = function(...) if addon.Log then addon.Log(...) end end
 -- Boogie's Guild Suite - data from the addons it replaces
 --
 -- EVIL Rises and Zug and The Zugs became this addon. Their saved bounties, crafting data and
--- options are taken over once each, when this addon first loads. The release ZIP replaces the
--- EVILRises folder with an empty addon that only holds its saved data and is loaded here, on
--- demand. A copy of either that still runs would do everything twice, so it is switched off.
+-- options are taken over once each, when this addon first loads: an old copy that is still
+-- installed is loaded here for its saved data. A copy of either that still runs would do
+-- everything twice, so it is switched off.
 ----------------------------------------------------------------------
 local OLD = {
     { name = "EVILRises", title = "EVIL Rises", slash = "EVILRISES" },

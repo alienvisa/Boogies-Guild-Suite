@@ -2,7 +2,6 @@ package-as: BoogiesGuildSuite
 
 move-folders:
   BoogiesGuildSuite/BoogiesGuildSuite: BoogiesGuildSuite
-  BoogiesGuildSuite/EVILRises: EVILRises
 
 ignore:
   - .github
