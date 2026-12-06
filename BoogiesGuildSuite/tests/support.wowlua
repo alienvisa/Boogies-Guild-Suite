@@ -24,7 +24,7 @@ end
 -- The player leads a guild of their own with no other members yet, and what the joining sent is
 -- forgotten.
 export function freshGuild(name: string?)
-    mock.joinGuild({ name = name ?? "EVIL", members = {} })
+    mock.joinGuild({ name = name ?? "Zug and the Zugs", members = {} })
     mock.waitSeconds(2)
     seen = #mock.sentAddonMessages()
 end

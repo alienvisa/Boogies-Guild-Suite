@@ -35,7 +35,7 @@ local function client(first, surname)
             if unit == "NPC" then return (c.npc or ""):match("^(%S+) (%S+)$") end
             return first, surname
         end,
-        IsInGuild = function() return true end, GetGuildInfo = function() return "EVIL" end,
+        IsInGuild = function() return true end, GetGuildInfo = function() return "Zug and the Zugs" end,
         GetRealmName = function() return "Forever" end, C_Club = { GetGuildClubId = function() return 7 end },
         C_AddOns = { GetAddOnMetadata = function() return "0.13.0" end },
         GetProfessions = function() if first == "Second" then return 1 end end,

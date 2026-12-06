@@ -18,7 +18,7 @@ local function client(first, surname)
     local env=setmetatable({
         LibStub=function(name) if name=="AceComm-3.0" then return comm end return LibStub(name) end,
         GetServerTime=function() return now end, UnitFullName=function() return first,surname end,
-        IsInGuild=function() return c.guild~=nil end, GetGuildInfo=function() return "EVIL" end,
+        IsInGuild=function() return c.guild~=nil end, GetGuildInfo=function() return "Zug and the Zugs" end,
         GetRealmName=function() return "Forever" end, C_Club={GetGuildClubId=function() return c.guild end},
         GetProfessions=function() if first=="Second" then return 1 end end,
         GetProfessionInfo=function() return "Alchemy",nil,150,150,nil,nil,171 end,

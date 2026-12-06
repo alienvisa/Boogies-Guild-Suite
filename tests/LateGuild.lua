@@ -31,7 +31,7 @@ local function boot()
         LibStub = function(name) if name == "AceComm-3.0" then return comm end return LibStub(name) end,
         CreateFrame = frame,
         GetServerTime = function() return s.now end, UnitFullName = function() return "First", "Lemon" end,
-        IsInGuild = function() return true end, GetGuildInfo = function() return "EVIL" end,
+        IsInGuild = function() return true end, GetGuildInfo = function() return "Zug and the Zugs" end,
         GetRealmName = function() return "Forever" end, C_Club = { GetGuildClubId = function() return s.club end },
         C_AddOns = { GetAddOnMetadata = function() return "0.10.0" end },
         GetProfessions = function() return 1 end,
