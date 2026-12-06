@@ -5,23 +5,21 @@ local Bank = board.GuildBank
 --
 -- In the guild window under Crafting Orders: the guild bank's tabs as they were last seen at a
 -- guild vault (GuildBank.lua), the bank's gold, who saw each tab and when. A search marks the items
--- whose name matches, on the tab shown, and counts them on the other tabs' buttons.
+-- whose name matches, on the tab shown, and counts them on the other tabs.
+--
+-- It looks like the boards (Bounty/Theme.lua): dark wood in a brass rim around one parchment
+-- panel, with the bank's tabs hanging below as the boards' tabs do. The slots are laid out as the
+-- vault lays them out, seven columns of two by seven, scaled to fill the room there is.
 ----------------------------------------------------------------------
--- Drawn as the guild vault draws it (Blizzard_GuildBankUI), with the game's own art: the vault's
--- red lining and seven columns of two by seven slots, with the tabs as a row of buttons along the
--- top and who saw the tab last on a banner along the bottom. The lining fills the page; the slots
--- keep the vault's proportions, scaled to fill what room is left.
-local ART = "Interface\\GuildBankFrame\\"
 local COLUMNS, ROWS, SIZE = 14, 7, 37
-local COLUMN_W, COLUMN_H, COLUMN_GAP = 100, 311, 3
-local GRID_W = 7 * COLUMN_W + 6 * COLUMN_GAP
-local TAB_H, TAB_GAP, TAB_PAD = 22, 4, 24
-local BAR, BAND = 32, 28              -- the room for the tabs above the slots, the banner below
-local RED = 24 / 344                  -- the share of the lining's height its red band shows red
-local HEADER, FOOTER, MARGIN = 40, 24, 12
+local PAIR_GAP, ROW_GAP, COLUMN_GAP = 4, 4, 14
+local GRID_W = 7 * (2 * SIZE + PAIR_GAP) + 6 * COLUMN_GAP
+local GRID_H = ROWS * SIZE + (ROWS - 1) * ROW_GAP
+local EDGE, TOP, BOTTOM = 8, 76, 28       -- the panel's inset; the room above and below the slots
+local TAB_GAP, TAB_PAD, TAB_MIN, TAB_MAX = 4, 28, 72, 140
 local BORDER = "Interface\\Common\\WhiteIconFrame"
 local QUESTION = "Interface\\Icons\\INV_Misc_QuestionMark"
-local RING = "Interface\\Buttons\\UI-Quickslot2"
+local FOUND = "ff8fe070"                  -- a search's count on a tab, light on the dark wood
 
 local function ago(t)
     local T = board.Theme
@@ -57,153 +55,73 @@ local function qualityColor(q)
     if c and q >= 2 then return c.r, c.g, c.b end
 end
 
-local function text(parent, font, r, g, b)
-    local fs = parent:CreateFontString(nil, "OVERLAY", font or "GameFontHighlight")
-    if r then fs:SetTextColor(r, g, b) end
-    fs:SetJustifyH("LEFT")
-    return fs
-end
-
--- The banner the vault puts its tab's name on: two ends and a middle that stretches.
-local function banner(parent)
-    local mid = parent:CreateTexture(nil, "ARTWORK")
-    mid:SetTexture(ART .. "UI-TabNameBorder")
-    mid:SetTexCoord(0.0625, 0.546875, 0, 0.5625)
-    mid:SetSize(10, 18)
-    local left = parent:CreateTexture(nil, "ARTWORK")
-    left:SetTexture(ART .. "UI-TabNameBorder")
-    left:SetTexCoord(0, 0.0625, 0, 0.5625)
-    left:SetSize(8, 18)
-    left:SetPoint("RIGHT", mid, "LEFT")
-    local right = parent:CreateTexture(nil, "ARTWORK")
-    right:SetTexture(ART .. "UI-TabNameBorder")
-    right:SetTexCoord(0.546875, 0.609375, 0, 0.5625)
-    right:SetSize(8, 18)
-    right:SetPoint("LEFT", mid, "RIGHT")
-    return mid
-end
-
 function Bank.Build(page)
+    local T = board.Theme
     local selected
-    local title = text(page, "GameFontNormalLarge")
-    title:SetPoint("TOPLEFT", 16, -14)
+    T.Wood(page, 0)
+    T.Brass(page, 14)
+    local panel = T.Panel(page)
+    panel:SetPoint("TOPLEFT", EDGE, -EDGE)
+    panel:SetPoint("BOTTOMRIGHT", -EDGE, EDGE)
+
+    local title = T.Text(panel, 22, T.RED, true)
+    title:SetPoint("TOPLEFT", T.HEADING_X, -14)
     title:SetText("Guild Bank")
-
-    local search = CreateFrame("EditBox", nil, page, "SearchBoxTemplate")
-    search:SetSize(170, 20)
-    search:SetPoint("TOPRIGHT", -14, -12)
-    search:SetAutoFocus(false)
-    search:SetMaxLetters(40)
-
-    -- The vault's red lining fills the page; the slots, the banners and the tabs on it keep the
-    -- vault's proportions, scaled by fit() to the room there is.
-    local vault = CreateFrame("Frame", nil, page)
-    vault:SetPoint("TOPLEFT", MARGIN, -HEADER)
-    vault:SetPoint("BOTTOMRIGHT", -MARGIN, FOOTER)
-    -- Cut from the vault's two halves: the left one from its top left corner, the right one from
-    -- 512 across and 11 down.
-    local lining = vault:CreateTexture(nil, "BACKGROUND")
-    lining:SetTexture(ART .. "UI-GuildBankFrame-Left")
-    lining:SetTexCoord(24 / 512, 1, 40 / 512, 384 / 512)
-    lining:SetPoint("TOPLEFT")
-    lining:SetPoint("BOTTOMLEFT")
-    lining:SetWidth(488)
-    local liningRight = vault:CreateTexture(nil, "BACKGROUND")
-    liningRight:SetTexture(ART .. "UI-GuildBankFrame-Right")
-    liningRight:SetTexCoord(0, 242 / 512, 29 / 512, 373 / 512)
-    liningRight:SetPoint("TOPLEFT", lining, "TOPRIGHT")
-    liningRight:SetPoint("BOTTOMRIGHT")
-
-    -- Who saw the tab last, on a banner along the bottom.
-    local bottom = CreateFrame("Frame", nil, vault)
-    bottom:SetSize(1, 1)
-    bottom:SetPoint("BOTTOM", 0, 5)
-    local seenPlate = banner(bottom)
-    seenPlate:SetPoint("BOTTOM")
-    local seen = text(bottom, "GameFontHighlightSmall")
-    seen:SetPoint("CENTER", seenPlate, "CENTER", 0, 1)
-
-    -- The tabs: a row of buttons along the top, from the left, each with its tab's name. The chosen one is lit; on
-    -- a search, the others count what they hold that matches, or go dark if nothing does.
-    local band = CreateFrame("Frame", nil, vault)
-    band:SetPoint("TOPLEFT")
-    band:SetPoint("TOPRIGHT")
-    band:SetHeight(BAR)
-    local row = CreateFrame("Frame", nil, band)
-    row:SetSize(1, TAB_H)
-    row:SetPoint("LEFT", 6, 0)
-    local tabs = {}
-    for i = 1, Bank.MAX_TABS do
-        local b = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
-        b:SetSize(80, TAB_H)
-        -- The name in the middle of the button, however wide it is.
-        local label = b.GetFontString and b:GetFontString()
-        if label then
-            label:ClearAllPoints()
-            label:SetPoint("CENTER")
-            label:SetJustifyH("CENTER")
-        end
-        if i == 1 then
-            b:SetPoint("LEFT")
-        else
-            b:SetPoint("LEFT", tabs[i - 1], "RIGHT", TAB_GAP, 0)
-        end
-        b.dim = b:CreateTexture(nil, "OVERLAY")
-        b.dim:SetPoint("TOPLEFT", 2, -2)
-        b.dim:SetPoint("BOTTOMRIGHT", -2, 2)
-        b.dim:SetColorTexture(0, 0, 0, 0.6)
-        b.dim:Hide()
-        b:SetScript("OnClick", function(self)
-            selected = self.index
-            page:Refresh()
-        end)
-        b:SetScript("OnEnter", function(self)
-            if not self.tab then return end
-            GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-            GameTooltip:SetText(self.tab.name or ("Tab " .. self.index))
-            GameTooltip:AddLine("Seen by " .. self.tab.by .. ", " .. ago(self.tab.at), 0.8, 0.8, 0.8)
-            GameTooltip:Show()
-        end)
-        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
-        tabs[i] = b
+    local search, native = T.Make("EditBox", panel, "SearchBoxTemplate")
+    if native then
+        search:SetSize(170, 20)
+        search:SetAutoFocus(false)
+        search:SetMaxLetters(40)
+    else
+        search = T.Edit(panel, 170, 40)
     end
+    search:SetPoint("TOPRIGHT", -16, -16)
 
-    -- The slots: seven columns of two by seven, on the vault's column art, filled column by column
-    -- as the vault fills them.
-    local area = CreateFrame("Frame", nil, vault)
-    area:SetPoint("TOPLEFT", 0, -BAR)
-    area:SetPoint("BOTTOMRIGHT", 0, BAND)
+    -- The tab shown and who saw it last; the bank's gold across from them.
+    local tabName = T.Text(panel, 14, T.RED, true)
+    tabName:SetPoint("TOPLEFT", 18, -48)
+    local seen = T.Text(panel, 11, T.FADED)
+    seen:SetPoint("LEFT", tabName, "RIGHT", 10, -1)
+    local money = T.Text(panel, 12, T.INK)
+    money:SetPoint("TOPRIGHT", -18, -50)
+    money:SetJustifyH("RIGHT")
+    local moneyLabel = T.Text(panel, 10, T.FADED)
+    moneyLabel:SetPoint("RIGHT", money, "LEFT", -8, 0)
+    moneyLabel:SetText("BANK GOLD")
+    local rule = T.Rule(panel, T.FADED, 0.5)
+    rule:SetPoint("TOPLEFT", 12, -70)
+    rule:SetPoint("TOPRIGHT", -12, -70)
+
+    -- The slots: seven columns of two by seven, filled column by column as the vault fills them.
+    local area = CreateFrame("Frame", nil, panel)
+    area:SetPoint("TOPLEFT", 12, -TOP)
+    area:SetPoint("BOTTOMRIGHT", -12, BOTTOM)
     local grid = CreateFrame("Frame", nil, area)
     grid:SetPoint("CENTER")
-    grid:SetSize(GRID_W, COLUMN_H)
-    for c = 1, COLUMNS / 2 do
-        local art = grid:CreateTexture(nil, "BORDER")
-        art:SetTexture(ART .. "UI-GuildBankFrame-Slots")
-        art:SetTexCoord(0, 0.78125, 0, 0.607421875)
-        art:SetSize(COLUMN_W, COLUMN_H)
-        art:SetPoint("TOPLEFT", (c - 1) * (COLUMN_W + COLUMN_GAP), 0)
-    end
+    grid:SetSize(GRID_W, GRID_H)
     local slots = {}
     for s = 1, COLUMNS * ROWS do
         local column, row = math.floor((s - 1) / ROWS), (s - 1) % ROWS
         local pair, side = math.floor(column / 2), column % 2
         local b = CreateFrame("Button", nil, grid)
         b:SetSize(SIZE, SIZE)
-        b:SetPoint("TOPLEFT", pair * (COLUMN_W + COLUMN_GAP) + 7 + side * (SIZE + 12), -3 - row * (SIZE + 7))
-        b.icon = b:CreateTexture(nil, "BORDER")
-        b.icon:SetAllPoints()
-        b.ring = b:CreateTexture(nil, "ARTWORK")
-        b.ring:SetTexture(RING)
-        b.ring:SetSize(64, 64)
-        b.ring:SetPoint("CENTER", 0, -1)
+        b:SetPoint("TOPLEFT", pair * (2 * SIZE + PAIR_GAP + COLUMN_GAP) + side * (SIZE + PAIR_GAP),
+            -row * (SIZE + ROW_GAP))
+        local well = T.Fill(b, "BACKGROUND", 0, { 0.13, 0.09, 0.05 }, 0.85)
+        well:SetAllPoints()
+        T.Rim(b, T.INK, 0.7)
+        b.icon = b:CreateTexture(nil, "ARTWORK")
+        b.icon:SetPoint("TOPLEFT", 2, -2)
+        b.icon:SetPoint("BOTTOMRIGHT", -2, 2)
+        b.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
         b.border = b:CreateTexture(nil, "OVERLAY")
         b.border:SetTexture(BORDER)
         b.border:SetAllPoints()
         b.dim = b:CreateTexture(nil, "OVERLAY", nil, 1)
         b.dim:SetAllPoints()
-        b.dim:SetColorTexture(0, 0, 0, 0.8)
-        b.count = text(b, "NumberFontNormal")
-        b.count:SetPoint("BOTTOMRIGHT", -5, 2)
+        b.dim:SetColorTexture(0.10, 0.07, 0.04, 0.8)
+        b.count = b:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
+        b.count:SetPoint("BOTTOMRIGHT", -3, 3)
         b.count:SetJustifyH("RIGHT")
         b:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
         b:SetScript("OnEnter", function(self)
@@ -229,44 +147,57 @@ function Bank.Build(page)
         slots[s] = b
     end
 
-    local empty = text(vault, "GameFontHighlight")
+    local empty = T.Para(panel, 13, T.FADED, 460)
     empty:SetPoint("CENTER", 0, 0)
     empty:SetJustifyH("CENTER")
-    empty:SetWidth(460)
-    -- Along the bottom of the page: where this comes from, and the bank's gold, as the vault shows it.
-    local money = text(page, "GameFontHighlight")
-    money:SetPoint("BOTTOMRIGHT", -16, 8)
-    money:SetJustifyH("RIGHT")
-    local note = text(page, "GameFontDisableSmall")
-    note:SetPoint("BOTTOMLEFT", 16, 8)
-    note:SetPoint("RIGHT", money, "LEFT", -12, 0)
-    note:SetWordWrap(false)
+    local note = T.Text(panel, 10, T.FADED)
+    note:SetPoint("BOTTOMLEFT", 18, 10)
     note:SetText("As last seen at a guild vault. Only the tabs you may open there show.")
 
-    -- Scales the slots to fill the lining between the tabs and the banner.
+    -- The bank's tabs, hanging below the page as the boards' tabs do. The chosen one is lit; on a
+    -- search, the others count what they hold that matches, or go dark if nothing does.
+    local tabs = {}
+    for i = 1, Bank.MAX_TABS do
+        local b = T.Tab(page, "")
+        b.dim = T.Fill(b, "OVERLAY", 2, { 0, 0, 0 }, 0.5)
+        b.dim:SetPoint("TOPLEFT", 3, -3)
+        b.dim:SetPoint("BOTTOMRIGHT", -3, 3)
+        b.dim:Hide()
+        b:SetScript("OnClick", function(self)
+            selected = self.index
+            page:Refresh()
+        end)
+        b:SetScript("OnEnter", function(self)
+            if not self.tab then return end
+            GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+            GameTooltip:SetText(self.tab.name or ("Tab " .. self.index))
+            GameTooltip:AddLine("Seen by " .. self.tab.by .. ", " .. ago(self.tab.at), 0.8, 0.8, 0.8)
+            GameTooltip:Show()
+        end)
+        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        tabs[i] = b
+    end
+    -- Sizes the tabs to their names, narrower if they would run past the page, left to right.
+    local function sizeTabs(count)
+        local room = (page:GetWidth() or 0) - 28
+        local most = count > 0 and room > 0 and (room - (count - 1) * TAB_GAP) / count or TAB_MAX
+        local x = 14
+        for n, b in ipairs(tabs) do
+            local width = b.label:GetStringWidth()
+            width = math.min(math.max(TAB_MIN, (width or 0) + TAB_PAD), TAB_MAX, most)
+            b:SetWidth(width)
+            b:ClearAllPoints()
+            b:SetPoint("TOPLEFT", page, "BOTTOMLEFT", x, 4)
+            if n <= count then x = x + width + TAB_GAP end
+        end
+    end
+
+    -- Scales the slots to fill the panel between the header and the note.
     local function fit()
         local w, h = page:GetWidth(), page:GetHeight()
         if not (w and h and w > 0 and h > 0) then return end
-        local scale = math.min((w - 2 * MARGIN - 12) / GRID_W, (h - HEADER - FOOTER - BAR - BAND) / COLUMN_H)
+        local scale = math.min((w - 2 * EDGE - 40) / GRID_W, (h - 2 * EDGE - TOP - BOTTOM - 8) / GRID_H)
         grid:SetScale(math.max(0.4, math.min(1.5, scale)))
-        band:SetHeight(math.max(TAB_H, (h - HEADER - FOOTER) * RED))
-        lining:SetWidth((w - 2 * MARGIN) * 488 / 730)
-    end
-    -- Sizes the tab buttons to their names, narrower if they would run off the lining.
-    local function sizeTabs(count)
-        local room = (page:GetWidth() or 0) - 2 * MARGIN - 12
-        local most = count > 0 and room > 0 and (room - (count - 1) * TAB_GAP) / count or nil
-        local total = 0
-        for n, b in ipairs(tabs) do
-            local label = b.GetFontString and b:GetFontString()
-            local width = label and label:GetStringWidth()
-            if width then
-                width = math.min(width + TAB_PAD, most or math.huge)
-                b:SetWidth(width)
-                if n <= count then total = total + width + (n > 1 and TAB_GAP or 0) end
-            end
-        end
-        if total > 0 then row:SetWidth(total) end
     end
     page:HookScript("OnSizeChanged", fit)
 
@@ -281,6 +212,7 @@ function Bank.Build(page)
         local list, visited = Bank.Visible()
         local m = Bank.Money()
         money:SetText(m and coins(m.c) or "")
+        moneyLabel:SetShown(m ~= nil)
         local query = (search:GetText() or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
         local shown
         fit()
@@ -297,16 +229,12 @@ function Bank.Build(page)
                     end
                 end
                 local label = entry.tab.name or ("Tab " .. entry.index)
-                b:SetText(found > 0 and (label .. " |cff40ff40(" .. found .. ")|r") or label)
+                b.label:SetText(found > 0 and (label .. " |c" .. FOUND .. "(" .. found .. ")|r") or label)
                 b.dim:SetShown(query ~= "" and found == 0)
             end
         end
         if not shown and list[1] then shown, selected = list[1], list[1].index end
-        for _, b in ipairs(tabs) do
-            local chosen = shown ~= nil and b.index == shown.index
-            if chosen then b:LockHighlight() else b:UnlockHighlight() end
-            b:SetNormalFontObject(chosen and "GameFontHighlight" or "GameFontNormal")
-        end
+        for _, b in ipairs(tabs) do b:Select(shown ~= nil and b.index == shown.index) end
         sizeTabs(#list)
         local bySlot = {}
         for _, item in ipairs(shown and shown.tab.items or {}) do bySlot[item.s] = item end
@@ -322,10 +250,8 @@ function Bank.Build(page)
             if r then b.border:SetVertexColor(r, g, bl) end
             if item then b.icon:SetTexture(icon(item.i)) end
         end
+        tabName:SetText(shown and (shown.tab.name or ("Tab " .. shown.index)) or "")
         seen:SetText(shown and ("Seen by " .. shown.tab.by .. ", " .. ago(shown.tab.at)) or "")
-        bottom:SetShown(shown ~= nil)
-        local seenW = seen:GetStringWidth()
-        if seenW then seenPlate:SetWidth(seenW + 16) end
         empty:SetShown(shown == nil)
         if not visited then
             empty:SetText("Open the guild vault once on this character. The guild bank then shows here, from anywhere: the tabs you may open there.")

@@ -20,7 +20,7 @@ end
 local function build(left, right)
     local page = { filter = "all" }
     local heading = T.Text(left, 22, T.RED, true)
-    heading:SetPoint("TOPLEFT", 16, -14)
+    heading:SetPoint("TOPLEFT", T.HEADING_X, -14)
     heading:SetText("Memory")
     local filters = T.Filters(left, { { "all", "All" }, { "killers", "Killed me" }, { "victims", "I killed" } }, function(key)
         page.filter = key

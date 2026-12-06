@@ -19,8 +19,8 @@ local T = board.Theme
 -- board.ShowBountyHost brings that page up). /bgs, the guild window's Bounty Board tab and the
 -- banners open it; the guild window's other tabs, or closing it, put it away.
 ----------------------------------------------------------------------
-local SPLIT, EDGE, GAP, TAB_W, TAB_H = 372, 8, 8, 104, 28
-local IDLE = { 0.80, 0.70, 0.52 }
+local SPLIT, EDGE, GAP = 372, 8, 8
+local TAB_W, TAB_H = T.TAB_W, T.TAB_H
 
 function board.NewBoard(spec)
     local W = { pages = {}, defs = {} }
@@ -32,20 +32,7 @@ function board.NewBoard(spec)
     function W.Register(key, def) W.defs[key] = def end
 
     local function tab(def, key)
-        local b = CreateFrame("Button", nil, frame)
-        b:SetSize(TAB_W, TAB_H)
-        T.Wood(b, 0)
-        T.Brass(b, 12)
-        b.glow = T.Fill(b, "ARTWORK", 0, T.GOLD, 0.85)
-        b.glow:SetPoint("TOPLEFT", 4, -3)
-        b.glow:SetPoint("TOPRIGHT", -4, -3)
-        b.glow:SetHeight(2)
-        b.label = T.Text(b, 12, IDLE)
-        b.label:SetPoint("CENTER", 0, -1)
-        b.label:SetJustifyH("CENTER")
-        b.label:SetText(def.label)
-        local hover = T.Fill(b, "HIGHLIGHT", 0, { 1, 0.9, 0.6 }, 0.08)
-        hover:SetAllPoints()
+        local b = T.Tab(frame, def.label)
         b:SetScript("OnClick", function() W.Show(key) end)
         return b
     end
@@ -130,10 +117,7 @@ function board.NewBoard(spec)
             local on = p == page
             p.left:SetShown(on)
             p.right:SetShown(on)
-            p.tab.glow:SetShown(on)
-            local c = on and T.GOLD or IDLE
-            p.tab.label:SetTextColor(c[1], c[2], c[3])
-            p.tab:SetFrameLevel(frame:GetFrameLevel() + (on and 3 or 1))
+            p.tab:Select(on)
             if on then current = k end
         end
         if not frame:IsShown() then frame:Show() end

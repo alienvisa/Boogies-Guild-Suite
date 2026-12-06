@@ -3,11 +3,32 @@ local log = board.Log or function() end
 local host, tab, page, craftTab, craftPage, bountyPage, bankTab, bankPage, dungeonTab, dungeonPage
 local sides = {"ChatTab","RosterTab","GuildBenefitsTab","GuildInfoTab","GuildPreferredPlaySettingsTab"}
 -- These are the native children listed by Forever's GUILD_INFO display mode.
--- The Guild Bank owns the content area beside the communities sidebar; the boards (Crafting
--- Orders, Dungeons & Raids and the Bounty Board) need the room and cover the sidebar too. The side
--- tabs stay visible to switch back.
+-- The boards (Crafting Orders, Dungeons & Raids and the Bounty Board) and the Guild Bank need the
+-- room and cover the communities sidebar too. The side tabs stay visible to switch back.
 local infoChildren = {"GuildDetailsFrame","GuildLogButton","CommunitiesControlFrame"}
 local restoreShown = {}
+-- The window's own corner, the guild's emblem in its metal ring, and the metal edge it belongs to
+-- draw over the window's content. The pages go above the window, so these are raised above the page
+-- while one shows, and put back when it hides.
+local CORNER = {"PortraitOverlay","PortraitContainer","NineSlice"}
+local raised = {}
+local function raiseCorner(level)
+    for i, key in ipairs(CORNER) do
+        local f = host[key]
+        if type(f) == "table" and f.SetFrameStrata then
+            if not raised[f] then raised[f] = { f:GetFrameStrata(), f:GetFrameLevel() } end
+            f:SetFrameStrata("DIALOG")
+            f:SetFrameLevel(level + i)
+        end
+    end
+end
+local function lowerCorner()
+    for f, was in pairs(raised) do
+        f:SetFrameStrata(was[1])
+        f:SetFrameLevel(was[2])
+        raised[f] = nil
+    end
+end
 local function hideInfoChild(child)
     if child:IsShown() then
         restoreShown[child] = true
@@ -22,6 +43,7 @@ local function hideBoard()
     bountyPage:Hide()
     bankPage:Hide()
     dungeonPage:Hide()
+    lowerCorner()
     for child in pairs(restoreShown) do
         if host:GetDisplayMode() == COMMUNITIES_FRAME_DISPLAY_MODES.GUILD_INFO then
             child:Show()
@@ -90,6 +112,7 @@ local function open(which)
     page:SetFrameStrata("DIALOG")
     page:SetFrameLevel(math.max(tab:GetFrameLevel(),host.GuildInfoTab:GetFrameLevel(),
         host.GuildDetailsFrame:GetFrameLevel()) + 1)
+    raiseCorner(page:GetFrameLevel() + 10)
     if page == craftPage then
         board.Crafting.BindGuild()
         board.Crafting.Board.Attach(page)
@@ -116,22 +139,9 @@ local function openBounties(info)
     if info then board.Window.Open("bounties", { compose = info }) else board.Window.Open("bounties") end
 end
 board.OpenBounties = openBounties
-local function makePage()
-    local page = CreateFrame("Frame",nil,host)
-    page:SetPoint("TOPLEFT",host.CommunitiesList,"TOPRIGHT",5,0)
-    page:SetPoint("BOTTOMRIGHT",host,"BOTTOMRIGHT",-5,4)
-    -- Own the background directly so an inset skin cannot add a foreground shade.
-    local base = page:CreateTexture(nil,"BACKGROUND",nil,-8)
-    base:SetAllPoints()
-    base:SetColorTexture(0.10,0.10,0.10,1)
-    page:EnableMouse(true)
-    page:SetClipsChildren(true)
-    page:Hide()
-    return page
-end
 -- A board's page: the whole inside of the guild window, sidebar included. It does not clip: its
 -- tabs hang below the window.
-local function makeBountyPage()
+local function makeBoardPage()
     local page = CreateFrame("Frame",nil,host)
     page:SetPoint("TOPLEFT",host.CommunitiesList,"TOPLEFT",0,0)
     page:SetPoint("BOTTOMRIGHT",host,"BOTTOMRIGHT",-5,4)
@@ -142,10 +152,10 @@ end
 local function attach()
     if host or not CommunitiesFrame then return end
     host = CommunitiesFrame
-    craftPage = makeBountyPage()
-    bountyPage = makeBountyPage()
-    bankPage = makePage()
-    dungeonPage = makeBountyPage()
+    craftPage = makeBoardPage()
+    bountyPage = makeBoardPage()
+    bankPage = makeBoardPage()
+    dungeonPage = makeBoardPage()
     page = craftPage
     tab = CreateFrame("CheckButton",nil,host,"CommunitiesFrameTabTemplate")
     tab.Icon:SetTexture("Interface\\AddOns\\BoogiesGuildSuite\\BountySkull")

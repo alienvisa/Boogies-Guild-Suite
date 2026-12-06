@@ -21,7 +21,7 @@ local function build(kind, left, right)
     local K = KINDS[kind]
     local page = { filter = "all" }
     local heading = T.Text(left, 22, K.color, true)
-    heading:SetPoint("TOPLEFT", 16, -14)
+    heading:SetPoint("TOPLEFT", T.HEADING_X, -14)
     heading:SetText(K.heading)
     local add = T.Button(left, K.add, 120, function() page:Compose() end)
     add:SetPoint("TOPRIGHT", -14, -14)

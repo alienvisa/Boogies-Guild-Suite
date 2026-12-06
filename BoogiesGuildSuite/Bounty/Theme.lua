@@ -26,6 +26,9 @@ T.GOLD = { 1, 0.82, 0.30 }
 T.WOOD = { 0.36, 0.25, 0.15 }
 T.BRASS = { 0.80, 0.64, 0.36 }
 T.MEDALS = { { 1, 0.80, 0.25 }, { 0.80, 0.82, 0.86 }, { 0.80, 0.48, 0.24 } }
+-- Where a left panel's heading starts: clear of the guild window's emblem, which sits over the
+-- board's top-left corner (GuildWindow.lua raises it above the boards).
+T.HEADING_X = 64
 
 -- A frame from a client template, or a plain one when the client lacks it.
 function T.Make(kind, parent, template)
@@ -163,6 +166,34 @@ end
 ----------------------------------------------------------------------
 -- Controls
 ----------------------------------------------------------------------
+-- A tab hanging below a board: dark wood in a brass rim, its caption lit gold and a gold line
+-- along its top when chosen. tab:Select(on) lights it and lifts it over its neighbours.
+T.TAB_W, T.TAB_H = 104, 28
+local TAB_IDLE = { 0.80, 0.70, 0.52 }
+function T.Tab(parent, caption, width)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetSize(width or T.TAB_W, T.TAB_H)
+    T.Wood(b, 0)
+    T.Brass(b, 12)
+    b.glow = T.Fill(b, "ARTWORK", 0, T.GOLD, 0.85)
+    b.glow:SetPoint("TOPLEFT", 4, -3)
+    b.glow:SetPoint("TOPRIGHT", -4, -3)
+    b.glow:SetHeight(2)
+    b.label = T.Text(b, 12, TAB_IDLE)
+    b.label:SetPoint("CENTER", 0, -1)
+    b.label:SetJustifyH("CENTER")
+    b.label:SetText(caption or "")
+    local hover = T.Fill(b, "HIGHLIGHT", 0, { 1, 0.9, 0.6 }, 0.08)
+    hover:SetAllPoints()
+    function b:Select(on)
+        self.glow:SetShown(on)
+        local c = on and T.GOLD or TAB_IDLE
+        self.label:SetTextColor(c[1], c[2], c[3])
+        self:SetFrameLevel(parent:GetFrameLevel() + (on and 3 or 1))
+    end
+    return b
+end
+
 -- A red button, as the client draws them.
 function T.Button(parent, caption, width, click)
     local b = T.Make("Button", parent, "UIPanelButtonTemplate")

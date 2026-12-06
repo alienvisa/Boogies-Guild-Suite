@@ -69,7 +69,7 @@ RightSideTabMixin={OnClick=noop}
 assert(loadfile("BoogiesGuildSuite/GuildWindow.lua"))("BoogiesGuildSuite",b)
 local h=frame()
 CommunitiesFrame=h
-for _,key in ipairs({"GuildDetailsFrame","GuildLogButton","CommunitiesControlFrame","CommunitiesList","ChatTab","RosterTab","GuildBenefitsTab","GuildInfoTab","GuildPreferredPlaySettingsTab"}) do h[key]=frame(h) end
+for _,key in ipairs({"PortraitOverlay","NineSlice","GuildDetailsFrame","GuildLogButton","CommunitiesControlFrame","CommunitiesList","ChatTab","RosterTab","GuildBenefitsTab","GuildInfoTab","GuildPreferredPlaySettingsTab"}) do h[key]=frame(h) end
 h.GuildPreferredPlaySettingsTab:Hide()
 function h:GetDisplayMode() return self.mode end
 function h:UpdateCommunitiesTabs() self.GuildInfoTab:SetChecked(self.mode=="info") end
@@ -89,14 +89,20 @@ event:OnEvent()
 assert(tab:IsShown() and dungeonTab:IsShown() and dungeonTab.anchor==h.GuildInfoTab and tab.anchor==dungeonTab and not b.crafts)
 assert(dungeonTab.tooltip=="Dungeons & Raids")
 -- Dungeons & Raids, above the Bounty Board, takes over the guild window too.
+h.NineSlice:SetFrameLevel(500)
 dungeonTab:OnClick()
 assert(b.dungeons:IsShown() and b.dungeons.parent==h and b.dungeons:GetFrameStrata()=="DIALOG")
 assert(dungeonTab.checked and not tab.checked and not craftTab.checked and not h.GuildInfoTab.checked)
 assert(not h.GuildDetailsFrame:IsShown())
+-- The guild's emblem and the window's metal ring stay over the board, and go back when it hides.
+for _,key in ipairs({"PortraitOverlay","NineSlice"}) do
+    assert(h[key]:GetFrameStrata()=="DIALOG" and h[key]:GetFrameLevel()>b.dungeons:GetFrameLevel(), key)
+end
 SlashCmdList.BOOGIESGUILDSUITE("raids")
 assert(b.dungeonKey=="raids" and b.dungeons:IsShown())
 b.HideDungeonHost()
 assert(not b.dungeons:IsShown() and not dungeonTab.checked and h.GuildDetailsFrame:IsShown())
+assert(h.NineSlice:GetFrameStrata()=="MEDIUM" and h.NineSlice:GetFrameLevel()==500)
 -- The Bounty Board tab takes over the guild window, the communities list included.
 tab:SetFrameLevel(510)
 h.GuildDetailsFrame:SetFrameLevel(700)
