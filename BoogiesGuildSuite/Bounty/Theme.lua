@@ -167,8 +167,12 @@ end
 -- Controls
 ----------------------------------------------------------------------
 -- A tab hanging below a board: dark wood in a brass rim, its caption lit gold and a gold line
--- along its top when chosen. tab:Select(on) lights it and lifts it over its neighbours.
+-- along its top when chosen. tab:Select(on) lights it and lifts it over its neighbours. Tabs hang
+-- from the bottom border, so their tops lie over it: over the board's brass edge and over the guild
+-- window's metal edge, which GuildWindow.lua lifts EDGE_OVER levels above the page.
 T.TAB_W, T.TAB_H = 104, 28
+T.EDGE_OVER = 100
+T.TAB_OVER = T.EDGE_OVER + 10
 local TAB_IDLE = { 0.80, 0.70, 0.52 }
 function T.Tab(parent, caption, width)
     local b = CreateFrame("Button", nil, parent)
@@ -185,11 +189,12 @@ function T.Tab(parent, caption, width)
     b.label:SetText(caption or "")
     local hover = T.Fill(b, "HIGHLIGHT", 0, { 1, 0.9, 0.6 }, 0.08)
     hover:SetAllPoints()
+    b:SetFrameLevel(parent:GetFrameLevel() + T.TAB_OVER)
     function b:Select(on)
         self.glow:SetShown(on)
         local c = on and T.GOLD or TAB_IDLE
         self.label:SetTextColor(c[1], c[2], c[3])
-        self:SetFrameLevel(parent:GetFrameLevel() + (on and 3 or 1))
+        self:SetFrameLevel(parent:GetFrameLevel() + T.TAB_OVER + (on and 2 or 0))
     end
     return b
 end

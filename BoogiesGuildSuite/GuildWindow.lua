@@ -9,16 +9,41 @@ local infoChildren = {"GuildDetailsFrame","GuildLogButton","CommunitiesControlFr
 local restoreShown = {}
 -- The window's own corner, the guild's emblem in its metal ring, and the metal edge it belongs to
 -- draw over the window's content. The pages go above the window, so these are raised above the page
--- while one shows, and put back when it hides.
+-- while one shows, and put back when it hides. They go well above the page, clear of everything the
+-- page holds. The guild window is a toplevel frame: the client restacks it when it comes to the
+-- front, which can bring the page back over them, so the page checks every frame while it shows.
 local CORNER = {"PortraitOverlay","PortraitContainer","NineSlice"}
+-- The board tabs hang over the bottom edge and go higher still (Bounty/Theme.lua).
+local ABOVE = board.Theme and board.Theme.EDGE_OVER or 100
 local raised = {}
-local function raiseCorner(level)
-    for i, key in ipairs(CORNER) do
+local function cornerFrames()
+    local list = {}
+    for _, key in ipairs(CORNER) do
         local f = host[key]
-        if type(f) == "table" and f.SetFrameStrata then
-            if not raised[f] then raised[f] = { f:GetFrameStrata(), f:GetFrameLevel() } end
-            f:SetFrameStrata("DIALOG")
-            f:SetFrameLevel(level + i)
+        if type(f) == "table" and f.SetFrameStrata then list[#list + 1] = f end
+    end
+    return list
+end
+local function raiseCorner()
+    local level = page:GetFrameLevel() + ABOVE
+    for i, f in ipairs(cornerFrames()) do
+        if not raised[f] then raised[f] = { f:GetFrameStrata(), f:GetFrameLevel() } end
+        f:SetFrameStrata("DIALOG")
+        f:SetFrameLevel(level + i)
+    end
+end
+local slipped
+local function keepCorner(self)
+    if self ~= page then return end
+    for _, f in ipairs(cornerFrames()) do
+        if f:GetFrameStrata() ~= "DIALOG" or f:GetFrameLevel() <= self:GetFrameLevel() then
+            if not slipped then
+                slipped = true
+                log("Window", "The guild emblem slipped under the page (%s %d, page %s %d): raised it again",
+                    f:GetFrameStrata(), f:GetFrameLevel(), self:GetFrameStrata(), self:GetFrameLevel())
+            end
+            raiseCorner()
+            return
         end
     end
 end
@@ -112,7 +137,7 @@ local function open(which)
     page:SetFrameStrata("DIALOG")
     page:SetFrameLevel(math.max(tab:GetFrameLevel(),host.GuildInfoTab:GetFrameLevel(),
         host.GuildDetailsFrame:GetFrameLevel()) + 1)
-    raiseCorner(page:GetFrameLevel() + 10)
+    raiseCorner()
     if page == craftPage then
         board.Crafting.BindGuild()
         board.Crafting.Board.Attach(page)
@@ -146,6 +171,7 @@ local function makeBoardPage()
     page:SetPoint("TOPLEFT",host.CommunitiesList,"TOPLEFT",0,0)
     page:SetPoint("BOTTOMRIGHT",host,"BOTTOMRIGHT",-5,4)
     page:EnableMouse(true)
+    page:HookScript("OnUpdate",keepCorner)
     page:Hide()
     return page
 end
