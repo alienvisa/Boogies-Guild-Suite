@@ -85,6 +85,10 @@ local function sexName(sex) return sex==1 and "female" or "male" end
 -- session, one per race and sex, in a hidden scene that moves into the card when it is needed.
 local bodies,holder,worn,waiting,spare,broken={}
 local function bodyKey(race,sex) return race..":"..sex end
+-- Seconds since players in sight were last looked over for a lender (see lookAround).
+local LOOK_EVERY,LOOK_WAITING=10,2
+local lookedAgo=0
+local refusedLogged={}
 -- The races and sexes guildmates are drawn as, gathered again at most every WANTED_EVERY seconds.
 local WANTED_EVERY=30
 local wanted,wantedAt={},nil
@@ -147,7 +151,11 @@ local function build(race,sex,unit,lenderRace,guild)
         bodies[bodyKey(race,sex)]=body
         log("Card","Borrowed a %s %s body from a player in sight%s",file,sexName(sex),guild and " in the guild" or "")
     elseif ok then
-        log("Card","Could not borrow a %s %s body: refused",file,sexName(sex))
+        -- Players in sight are looked over again and again: say it once.
+        if not refusedLogged[bodyKey(race,sex)] then
+            refusedLogged[bodyKey(race,sex)]=true
+            log("Card","Could not borrow a %s %s body: refused",file,sexName(sex))
+        end
     else
         -- Scenes cannot be made or set here: stop trying.
         broken=true
@@ -187,6 +195,34 @@ local function tryLend(unit)
         log("Card","Borrowing a body failed: %s",tostring(err))
     end
 end
+-- Every player who has a unit now, not only one just moused over, targeted or given a nameplate:
+-- the targets of the player, focus, mouseover and group, soft targets, the group and every
+-- nameplate. Stops once no body of the other sex is missing.
+local LOOK_UNITS={"target","focus","mouseover","softfriend","softenemy","softinteract",
+    "targettarget","focustarget","mouseovertarget"}
+local function lookAround()
+    local own=UnitSex("player")
+    if broken or craft.Compat.IsSecret(own) or (own~=2 and own~=3) then return end
+    local sex=3-own
+    local function try(unit)
+        if not broken and #missing(sex)>0 then tryLend(unit) end
+    end
+    if #missing(sex)==0 then return end
+    for _,unit in ipairs(LOOK_UNITS) do try(unit) end
+    local raid=IsInRaid()
+    for i=1,GetNumGroupMembers() do
+        local unit=(raid and "raid" or "party")..i
+        try(unit)
+        try(unit.."target")
+    end
+    local ok,plates=pcall(C_NamePlate and C_NamePlate.GetNamePlates)
+    if ok and type(plates)=="table" then
+        for _,plate in ipairs(plates) do
+            local unit=plate.namePlateUnitToken or (plate.UnitFrame and plate.UnitFrame.unit)
+            if type(unit)=="string" then try(unit) end
+        end
+    end
+end
 local function wear(body,p)
     local s=body.scene
     worn,body.look=body,p
@@ -213,6 +249,8 @@ local function preview(key,p)
         local body=bodies[bodyKey(p.race,p.sex)]
         if not body then
             waiting={p.race,p.sex}
+            -- Look over the players in sight on the next frame.
+            lookedAgo=LOOK_EVERY
             log("Card","%s  ·  no %s %s body yet: waiting for a %s player in sight",key,file,sexName(p.sex),sexName(p.sex))
             return false
         end
@@ -282,7 +320,7 @@ local function setModel(key,unit,info,p)
         if preview(key,p) then
             caption:SetText("Gear preview, not their face")
         elseif waiting then
-            caption:SetText("Mouse over any "..sexName(waiting[2]).." player to load")
+            caption:SetText("Loads when any "..sexName(waiting[2]).." player is nearby")
         else
             caption:SetText(p and "Model shows when they are nearby" or "No appearance shared yet")
         end
@@ -490,6 +528,22 @@ local function concernsShown(unit)
     if modelGuid~=nil and not craft.Compat.IsSecret(guid) and guid==modelGuid then return true end
     return keyOf(unit)==modelKey
 end
+-- Players in sight are looked over every LOOK_EVERY seconds while a body is missing, so they are
+-- ready before a card needs one, and every LOOK_WAITING seconds while the card waits: a player
+-- may be refused for now (combat, an instance, a model not loaded yet) and lend later.
+local looker=CreateFrame("Frame")
+local lookFailed
+looker:SetScript("OnUpdate",function(_,elapsed)
+    lookedAgo=lookedAgo+elapsed
+    local soon=waiting and panel and panel:IsVisible()
+    if lookedAgo<(soon and LOOK_WAITING or LOOK_EVERY) then return end
+    lookedAgo=0
+    local ok,err=pcall(lookAround)
+    if not ok and not lookFailed then
+        lookFailed=true
+        log("Card","Looking for a body failed: %s",tostring(err))
+    end
+end)
 local events=CreateFrame("Frame")
 for _,event in ipairs({"ADDON_LOADED","PLAYER_TARGET_CHANGED","PLAYER_FOCUS_CHANGED","GROUP_ROSTER_UPDATE","UPDATE_MOUSEOVER_UNIT","GET_ITEM_INFO_RECEIVED","UNIT_MODEL_CHANGED","NAME_PLATE_UNIT_ADDED","NAME_PLATE_UNIT_REMOVED"}) do
     pcall(events.RegisterEvent,events,event)
