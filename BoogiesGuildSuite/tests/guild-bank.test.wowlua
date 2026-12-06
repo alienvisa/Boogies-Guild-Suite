@@ -1,0 +1,233 @@
+-- The guild bank from anywhere: what the player sees at a scripted guild vault is kept and shared,
+-- a guildmate's look is kept and shown only for tabs the player may open, a guildmate who asks
+-- gets it, and the Guild Bank page shows it (tests/GuildBank.lua in plain Lua).
+import test, beforeAll, beforeEach, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "./support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ timeout = 120 })
+
+local Bank: any
+local mate: s.Mate
+local vault: any
+
+local function link(id: number, name: string): string
+    return "|cff1eff00|Hitem:" .. id .. ":0:0:0:0:0:0:0|h[" .. name .. "]|h|r"
+end
+
+local function newVault(): any
+    return { money = 1234567, tabs = {
+        { name = "Mats", icon = 133971, viewable = true, items = { [1] = { link(2589, "Linen Cloth"), 20, 1 },
+            [9] = { link(2592, "Wool Cloth"), 7, 1 }, [98] = { link(10, "Ten"), 1, 1 } } },
+        { name = "Gear", icon = 132644, viewable = true, items = { [3] = { "|cff0070dd|Hitem:15215:0:0:0:0:0:-17:0|h[Sword]|h|r", 1, 3 } } },
+        { name = "Officers", icon = 133784, viewable = false, items = { [1] = { link(13444, "Major Mana Potion"), 5, 1 } } },
+    } }
+end
+
+local queried: number[] = {}
+local current = 1
+
+-- The client's guild bank, as the scripted vault holds it; a tab asked for arrives a moment later.
+local function fakeVault()
+    mock.fake("GetNumGuildBankTabs", function() return #vault.tabs end)
+    mock.fake("GetGuildBankMoney", function() return vault.money end)
+    mock.fake("GetGuildBankTabInfo", function(i: any)
+        local t = vault.tabs[i]
+        if t then return t.name, t.icon, t.viewable end
+        return nil
+    end)
+    mock.fake("GetGuildBankItemLink", function(i: any, slot: any)
+        local t = vault.tabs[i]
+        local it = t and t.items[slot]
+        return it and it[1]
+    end)
+    mock.fake("GetGuildBankItemInfo", function(i: any, slot: any)
+        local t = vault.tabs[i]
+        local it = t and t.items[slot]
+        if it then return 0, it[2], false, false, it[3] end
+        return nil
+    end)
+    mock.fake("GetCurrentGuildBankTab", function() return current end)
+    mock.fake("QueryGuildBankTab", function(i: any)
+        queried[#queried + 1] = i
+        current = i
+        C_Timer.After(0.2, function() addon.GuildBank.SlotsChanged() end)
+    end)
+end
+
+@beforeEach
+local function each()
+    fakeVault()
+end
+
+@beforeAll
+local function setup()
+    Bank = addon.GuildBank
+    vault = newVault()
+    fakeVault()
+    s.freshGuild()
+    mate = s.guildmate("Second", "Lemon")
+    mock.waitSeconds(5)
+    s.clearSent()
+end
+
+-- What went out in the guild bank's area since the last look (a look takes all that was sent).
+local function bankSent(action: string): s.Sent[]
+    return s.only(s.sent(), "guildBank", action)
+end
+
+@test("items as they are kept")
+local function kept()
+    expect(Bank.FromLink("|cffffffff|Hitem:2589:0:0:0:0:0:0:0|h[Linen Cloth]|h|r")).toBe("2589")
+    expect(Bank.FromLink("|cff0070dd|Hitem:15215:0:0:0:0:0:-17:0|h[Sword]|h|r")).toBe("15215:0:0:0:0:0:-17")
+    expect(Bank.FromLink("item:10:0:10:0")).toBe("10:0:10")
+    expect(Bank.FromLink("|Hspell:100|h[x]|h")).toBeNil()
+    local now = GetServerTime()
+    local t = Bank.CleanTab({ at = now, by = "First Lemon", name = "Mats|r", icon = 133971, items = {
+        { s = 1, i = "2589", n = 20, q = 1 }, { s = 1, i = "2590", n = 1 }, { s = 99, i = "1", n = 1 }, { s = 2, i = "x", n = 1 },
+        { s = 3, i = "7", n = 0 }, "junk", { s = 4, i = "8", n = 2.5 } } })
+    expect(t.name).toBe("Matsr")
+    expect(#t.items).toBe(1)
+    expect(Bank.CleanTab({ at = now + 3600, by = "x" })).toBeNil()
+    expect(Bank.CleanTab({ at = now, by = "x", icon = "|Tbad|t" }).icon).toBeNil()
+    expect(Bank.CleanMoney({ c = -1, at = now, by = "x" })).toBeNil()
+end
+
+@test("before the vault, nothing shows; at it, the tabs the player may open are read and shared")
+local function atVault()
+    local list, visited = Bank.Visible()
+    expect(#list).toBe(0)
+    expect(visited).toBeFalsy()
+    Bank.Opened()
+    mock.waitSeconds(5)
+    expect(queried).toEqual({ 1, 2 })
+    list, visited = Bank.Visible()
+    expect(visited).toBe(true)
+    expect(#list).toBe(2)
+    expect(list[1].tab.name).toBe("Mats")
+    expect(#list[1].tab.items).toBe(3)
+    expect(list[2].tab.items[1].i).toBe("15215:0:0:0:0:0:-17")
+    expect(Bank.Money().c).toBe(1234567)
+    expect(Bank.Money().n).toBe(3)
+    local out = s.sent()
+    local tabs = s.only(out, "guildBank", "tab")
+    expect(#tabs).toBe(2)
+    expect(tabs[1].channel).toBe("GUILD")
+    local money = s.only(out, "guildBank", "money")
+    expect(#money).toBe(1)
+    expect(money[1].m.p.c).toBe(1234567)
+end
+
+@test("moving items reads the tab shown again and shares it only when it changed; gold at once; away, nothing")
+local function moving()
+    s.clearSent()
+    vault.tabs[1].items[9] = nil
+    current = 1
+    Bank.SlotsChanged()
+    mock.waitSeconds(3)
+    local tabs = bankSent("tab")
+    expect(#tabs).toBe(1)
+    expect(#tabs[1].m.p.t.items).toBe(2)
+    Bank.SlotsChanged()
+    mock.waitSeconds(3)
+    expect(#bankSent("tab")).toBe(0)
+    vault.money = 99
+    mock.fireEvent("GUILDBANK_UPDATE_MONEY")
+    mock.waitSeconds(1)
+    local money = bankSent("money")
+    expect(#money).toBe(1)
+    expect(money[1].m.p.c).toBe(99)
+    Bank.Closed()
+    local asked = #queried
+    Bank.SlotsChanged()
+    mock.waitSeconds(3)
+    expect(#queried).toBe(asked)
+end
+
+@test("a guildmate's newer look is kept; a tab the player may not open is kept but hidden")
+local function theirs()
+    local now = GetServerTime() + 1
+    s.send(mate, "guildBank", "tab", { i = 2, t = { at = now, by = mate.name, name = "Gear", icon = 132644,
+        items = { { s = 3, i = "15215:0:0:0:0:0:-17", n = 1, q = 3 }, { s = 5, i = "4306", n = 12, q = 1 } } } })
+    s.send(mate, "guildBank", "tab", { i = 3, t = { at = now, by = mate.name, name = "Officers", icon = 133784,
+        items = { { s = 1, i = "13444", n = 5, q = 1 } } } })
+    mock.waitSeconds(1)
+    local list = Bank.Visible()
+    expect(#list).toBe(2)
+    expect(#list[2].tab.items).toBe(2)
+    expect(list[2].tab.by).toBe(mate.name)
+    expect(Bank.Data().tabs[3].name).toBe("Officers")
+    -- An older copy does not replace a newer one; a tab past the last is not kept.
+    expect(Bank.ImportTab(2, { at = now - 9999, by = "Old", items = {} })).toBeFalsy()
+    expect(Bank.ImportTab(9, { at = now, by = "x", items = {} })).toBeFalsy()
+end
+
+@test("a guildmate who logs in later hears what the player holds, and asks for it")
+local function lateMate()
+    s.clearSent()
+    local late = s.guildmate("Third", "Lemon")
+    s.send(late, "guildBank", "hello", false)
+    mock.waitSeconds(8)
+    local revs = bankSent("revs")
+    expect(#revs).toBe(1)
+    expect(revs[1].m.p.t[1]).toBe(Bank.Data().tabs[1].at)
+    s.send(late, "guildBank", "get", { 1, "money" }, { to = s.me(), whisper = true })
+    mock.waitSeconds(6)
+    local out = s.sent()
+    local tabs = s.only(out, "guildBank", "tab")
+    expect(#tabs).toBe(1)
+    expect(tabs[1].target).toBe(late.sender)
+    expect(#s.only(out, "guildBank", "money")).toBe(1)
+end
+
+@test("whoever saw the newest look says so every few minutes, and only that")
+local function announces()
+    local mine = Bank.SeenByMe()
+    expect(mine.t[1]).never.toBeNil()
+    expect(mine.t[2]).toBeNil()
+    expect(mine.m).never.toBeNil()
+    s.clearSent()
+    mock.advanceTime(301)
+    mock.waitSeconds(1)
+    local revs = bankSent("revs")
+    expect(#revs).toBe(1)
+    expect(revs[1].m.p.t[2]).toBeNil()
+end
+
+@test("another guild's bank stays there")
+local function perGuild()
+    local home = C_Club.GetGuildClubId()
+    s.switchGuild(8)
+    expect(next(Bank.Data().tabs)).toBeNil()
+    s.switchGuild(home)
+    expect(Bank.Data().tabs[1]).never.toBeNil()
+end
+
+@test("the Guild Bank page shows the gold, the tabs the player may open, and a search")
+local function page()
+    SlashCmdList.BOOGIESGUILDSUITE("bank")
+    mock.nextFrame()
+    expect(s.shownWithText("Guild Bank")).never.toBeNil()
+    expect(s.shownWithText("Mats")).never.toBeNil()
+    local root: any
+    for _, child in ipairs({ CommunitiesFrame:GetChildren() }) do
+        if child:IsShown() and child:GetFrameStrata() == "DIALOG" and child.Refresh then root = child end
+    end
+    expect(root).never.toBeNil()
+    local slots, tabs, search = {}, {}, nil
+    for _, w in ipairs(s.widgets(root)) do
+        if w.item and w:IsVisible() then slots[#slots + 1] = w end
+        if w.tab and w:IsVisible() then tabs[#tabs + 1] = w end
+        if w:GetObjectType() == "EditBox" then search = w end
+    end
+    expect(#slots).toBe(2)
+    expect(#tabs).toBe(2)
+    mock.typeText(search, "cloth")
+    mock.nextFrame()
+    local lit = 0
+    for _, w in ipairs(slots) do if not (w.dim and w.dim:IsShown()) then lit = lit + 1 end end
+    expect(lit).toBe(1)
+end
