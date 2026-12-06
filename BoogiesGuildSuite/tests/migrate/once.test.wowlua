@@ -1,0 +1,30 @@
+-- Migrate.lua: what was taken over once is not taken again (tests/Migrate.lua in plain Lua).
+import test, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+
+config({ lifecycle = "manual" })
+
+-- The old addons Migrate.lua asked to load (Blizzard's UI loads its own addons too).
+local function oldLoads(loads: any): string[]
+    local out: string[] = {}
+    for _, name in ipairs(loads) do
+        if name == "EVILRises" or name == "ZugAndTheZugs" then out[#out + 1] = name end
+    end
+    return out
+end
+
+@test("once taken over, the old addon is not loaded again and its data stays put")
+local function once()
+    BoogiesGuildSuiteDB = { imported = { EVILRises = true } }
+    EVILRisesBounties = { ["9"] = {} }
+    local loads: string[] = {}
+    local real = C_AddOns.LoadAddOn
+    mock.stub(C_AddOns, "LoadAddOn", function(name: any)
+        loads[#loads + 1] = name
+        if name == "EVILRises" or name == "ZugAndTheZugs" then return false, "MISSING" end
+        return real(name)
+    end)
+    mock.login()
+    expect(BoogiesGuildSuiteBounties == nil or BoogiesGuildSuiteBounties["9"] == nil).toBe(true)
+    expect(oldLoads(loads)).toEqual({ "ZugAndTheZugs" })
+end

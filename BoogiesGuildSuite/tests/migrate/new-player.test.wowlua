@@ -1,0 +1,30 @@
+-- Migrate.lua: a new player has nothing to take over (tests/Migrate.lua in plain Lua).
+import test, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+
+config({ lifecycle = "manual" })
+
+-- The old addons Migrate.lua asked to load (Blizzard's UI loads its own addons too).
+local function oldLoads(loads: any): string[]
+    local out: string[] = {}
+    for _, name in ipairs(loads) do
+        if name == "EVILRises" or name == "ZugAndTheZugs" then out[#out + 1] = name end
+    end
+    return out
+end
+
+@test("a new player: both old addons are looked for, nothing is taken over or switched off")
+local function newPlayer()
+    local loads: string[] = {}
+    local real = C_AddOns.LoadAddOn
+    mock.stub(C_AddOns, "LoadAddOn", function(name: any)
+        loads[#loads + 1] = name
+        if name == "EVILRises" or name == "ZugAndTheZugs" then return false, "MISSING" end
+        return real(name)
+    end)
+    local disabled = mock.stub(C_AddOns, "DisableAddOn")
+    mock.login()
+    expect(oldLoads(loads)).toEqual({ "EVILRises", "ZugAndTheZugs" })
+    expect(disabled).never.toHaveBeenCalled()
+    expect(BoogiesGuildSuiteDB.imported).toEqual({})
+end

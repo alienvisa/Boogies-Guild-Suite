@@ -1,0 +1,50 @@
+-- Migrate.lua: both old addons still running (tests/Migrate.lua in plain Lua).
+import test, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+
+config({ lifecycle = "manual" })
+
+-- The old addons Migrate.lua asked to load (Blizzard's UI loads its own addons too).
+local function oldLoads(loads: any): string[]
+    local out: string[] = {}
+    for _, name in ipairs(loads) do
+        if name == "EVILRises" or name == "ZugAndTheZugs" then out[#out + 1] = name end
+    end
+    return out
+end
+
+@test("both old addons running: what is here comes first, both are taken over and switched off")
+local function bothRunning()
+    BoogiesGuildSuiteBounties = { ["1"] = "mine" }
+    BoogiesGuildSuiteDB = "broken"
+    EVILRisesBounties = { ["1"] = "evil", ["2"] = "evil" }
+    ZugAndTheZugsBounties = { ["2"] = "zug", ["3"] = "zug" }
+    ZugAndTheZugsDB = "broken"
+    EVILRisesCrafting = "broken"
+    SlashCmdList.EVILRISES = function() end
+    SlashCmdList.ZUGANDTHEZUGS = function() end
+    local realLoaded = C_AddOns.IsAddOnLoaded
+    mock.stub(C_AddOns, "IsAddOnLoaded", function(name: any)
+        if name == "EVILRises" or name == "ZugAndTheZugs" then return true end
+        return realLoaded(name)
+    end)
+    local loads: string[] = {}
+    local real = C_AddOns.LoadAddOn
+    mock.stub(C_AddOns, "LoadAddOn", function(name: any)
+        loads[#loads + 1] = name
+        return real(name)
+    end)
+    local disabled = mock.stub(C_AddOns, "DisableAddOn")
+    mock.login()
+    local b = BoogiesGuildSuiteBounties
+    expect(b["1"]).toBe("mine")
+    expect(b["2"]).toBe("evil")
+    expect(b["3"]).toBe("zug")
+    expect(oldLoads(loads)).toEqual({})
+    expect(disabled).toHaveBeenCalledWith("EVILRises")
+    expect(disabled).toHaveBeenCalledWith("ZugAndTheZugs")
+    local said = table.concat(mock.printed(), "\n")
+    expect(said).toContain("EVIL Rises")
+    expect(said).toContain("/reload")
+    expect(BoogiesGuildSuiteDB.imported.ZugAndTheZugs).toBe(true)
+end
