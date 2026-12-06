@@ -1,0 +1,774 @@
+-- Craft orders delivered: taking orders, what a trade or a mail hands over, and changing or
+-- withdrawing an order, with the player as the author of an order or as its crafter and scripted
+-- guildmates on the other side (tests/OrderDelivery.lua in plain Lua). The emulator's bags, mailbox
+-- and SendMail are real; what a trade window and a mail's slots hold are faked, as the emulator
+-- puts nothing in them.
+import test, beforeAll, beforeEach, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "../support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ timeout = 300 })
+
+local O: any
+local me: string
+local b: s.Mate
+local c: s.Mate
+local RECIPE = 2329
+local item: number
+local needs: any[]
+local seq = 0
+local banners: string[] = {}
+local theirs: { [string]: s.Mate } = {}
+
+-- The trade window: whom it is with, what each side put in, and the player's money in it.
+local T: any = { mine = {}, theirs = {} }
+-- The mail being written: its slots, money on delivery, and what the cursor holds.
+local M: any = { slots = {}, cod = 0 }
+
+local mailbox: any
+local function now(): number return GetServerTime() end
+-- The mailbox, opened again when something (a trade window) closed it.
+local function openMail()
+    if not MailFrame:IsShown() then
+        mock.player:interact(mailbox)
+        mock.waitSeconds(1)
+    end
+end
+local function step() mock.advanceTime(1) end
+local function link(id: number): string return "|cffffffff|Hitem:" .. id .. "::::::::60:::::|h[Item " .. id .. "]|h|r" end
+
+local function fakes()
+    local realName = UnitFullName
+    mock.fake("UnitFullName", function(unit: any)
+        if unit == "player" then return "Player", nil end
+        if (unit == "NPC" or unit == "npc") and T.partner then return T.partner.first, T.partner.last end
+        return realName(unit)
+    end)
+    -- The slots as Blizzard's trade frame reads them: the item's id comes last.
+    mock.fake("GetTradePlayerItemLink", function(i: number): any
+        local x = T.mine[i]
+        return x and link(x[1]) or nil
+    end)
+    mock.fake("GetTradePlayerItemInfo", function(i: number): ...any
+        local x = T.mine[i]
+        if x then return "Item " .. x[1], 134187, x[2], 1, nil, false, false, x[1] end
+        return nil, nil, 0, 0, nil, false, false, 0
+    end)
+    mock.fake("GetTradeTargetItemLink", function(i: number): any
+        local x = T.theirs[i]
+        return x and link(x[1]) or nil
+    end)
+    mock.fake("GetTradeTargetItemInfo", function(i: number): ...any
+        local x = T.theirs[i]
+        if x then return "Item " .. x[1], 134187, x[2], 1, true, nil, x[1] end
+        return nil, nil, 0, 0, false, nil, 0
+    end)
+    mock.fake("GetPlayerTradeMoney", function() return T.money end)
+    -- Mail slots: what the bar picks up from the bags lands in the slot it clicks.
+    local realPick, realSplit = C_Container.PickupContainerItem, C_Container.SplitContainerItem
+    mock.fake("C_Container.PickupContainerItem", function(bag: number, slot: number)
+        local info = C_Container.GetContainerItemInfo(bag, slot)
+        M.held = info and { info.itemID, info.stackCount } or nil
+        return realPick(bag, slot)
+    end)
+    mock.fake("C_Container.SplitContainerItem", function(bag: number, slot: number, n: number)
+        local info = C_Container.GetContainerItemInfo(bag, slot)
+        M.held = info and { info.itemID, n } or nil
+        return realSplit(bag, slot, n)
+    end)
+    mock.fake("ClickSendMailItemButton", function(i: number)
+        if M.held then M.slots[i], M.held = M.held, nil end
+        ClearCursor()
+    end)
+    mock.fake("GetSendMailItem", function(i: number): ...any
+        local x = M.slots[i]
+        if x then return "Item " .. x[1], x[1], 0, x[2] end
+        return nil
+    end)
+    mock.fake("GetSendMailItemLink", function(i: number): any
+        local x = M.slots[i]
+        return x and link(x[1]) or nil
+    end)
+    mock.fake("GetSendMailCOD", function() return M.cod end)
+    mock.stub(O, "uiBanner", function(kind: string, o: any) banners[#banners + 1] = kind .. " " .. o.id end)
+end
+
+local function said(pattern: string): boolean
+    for _, line in ipairs(mock.printed()) do
+        if line:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):find(pattern) then return true end
+    end
+    return false
+end
+local function lastSaid(): string
+    local all = mock.printed()
+    return all[#all] or ""
+end
+
+-- Orders the player places, and a guildmate's answer to them.
+local function place(n: number, mode: string?, opts: any?): any
+    opts = opts or {}
+    opts.recipe, opts.n, opts.mode = RECIPE, n, mode or "own"
+    local o = O:Place(item, opts)
+    expect(o).never.toBeNil()
+    mock.nextFrame()
+    return o
+end
+local function from(mate: s.Mate, action: string, payload: any)
+    s.send(mate, "craftorder", action, payload)
+    mock.nextFrame()
+end
+local function taken(n: number, mode: string?, opts: any?): any
+    local o = place(n, mode, opts)
+    from(b, "acc", { id = o.id, at = now() })
+    expect(O:Get(o.id).cr).toBe(b.name)
+    return O:Get(o.id)
+end
+-- An order a guildmate places, and the player takes.
+local function theirsOf(mate: s.Mate, n: number, mode: string?, opts: any?): any
+    seq += 1
+    local t = now()
+    local o: any = { id = "d" .. t .. seq, item = item, n = n, mode = mode or "own", tip = 0, ts = t, at = t }
+    if o.mode == "mats" then o.rg, o.y = O:ReagentsFlat(item, nil, RECIPE), 1 end
+    for k, v in pairs(opts or {}) do o[k] = v end
+    from(mate, "new", o)
+    theirs[o.id] = mate
+    return O:Get(o.id)
+end
+local function took(mate: s.Mate, n: number, mode: string?, opts: any?): any
+    local o = theirsOf(mate, n, mode, opts)
+    expect(O:Act(o.id, "accept")).toBeTruthy()
+    mock.nextFrame()
+    return O:Get(o.id)
+end
+local function st(o: any): string return O:Get(o.id).st end
+local function got(o: any): number? return O:Get(o.id).got end
+
+-- A trade with `mate`: what the player gives and takes. `opts`: `pick` and `tipPut` (the bar's),
+-- `money` (the player's copper in it), `moneyAfter` (changed once both accepted), `cancel`.
+local function trade(mate: s.Mate, gives: any[], takes: any[], opts: any?)
+    opts = opts or {}
+    T.partner = mate
+    mock.fireEvent("TRADE_SHOW")
+    if O.trade then O.trade.pick, O.trade.tipPut = opts.pick, opts.tipPut end
+    T.mine, T.theirs, T.money = gives, takes, opts.money
+    mock.fireEvent("TRADE_ACCEPT_UPDATE", 1, 1)
+    if opts.moneyAfter then
+        T.money = opts.moneyAfter
+        mock.fireEvent("PLAYER_TRADE_MONEY")
+    end
+    mock.fireEvent("TRADE_CLOSED")
+    T.mine, T.theirs = {}, {}
+    mock.fireEvent("TRADE_PLAYER_ITEM_CHANGED", 1)   -- the slots empty as the window closes
+    if not opts.cancel then mock.fireEvent("UI_INFO_MESSAGE", LE_GAME_ERR_TRADE_COMPLETE, ERR_TRADE_COMPLETE) end
+    T.money, T.partner = nil, nil
+    mock.nextFrame()
+end
+-- A mail written by hand. The slots empty with the send when `early`.
+local function mail(to: string, items: any[], cod: number?, early: boolean?)
+    openMail()
+    M.slots, M.cod = items, cod or 0
+    mock.fireEvent("MAIL_SEND_INFO_UPDATE")
+    if early then M.slots, M.cod = {}, 0 end
+    SendMail(to, "hello", "")
+    M.slots, M.cod = {}, 0
+    mock.waitSeconds(2)
+end
+-- The mail the bar wrote for `o`, sent with `money` in it.
+local function rowOf(o: any): any
+    for _, row in ipairs(O:MailRows()) do if row.o.id == o.id then return row end end
+    return nil
+end
+local function post(o: any, money: number?)
+    openMail()
+    O:FillMail(rowOf(o))
+    if money then SetSendMailMoney(money) end
+    SendMail(O.mailPending.to, O.mailPending.subject, "")
+    M.slots = {}
+    mock.waitSeconds(2)
+end
+local function bags(list: any[])
+    local items = {}
+    for i, x in ipairs(list) do items[i] = { id = x[1], count = x[2] } end
+    mock.setBag(0, { slots = 16, items = items })
+    mock.nextFrame()
+end
+local function wants(o: any): string
+    local out = {}
+    for _, w in ipairs((O:ToHand(o, "author"))) do out[#out + 1] = w.itemID .. "x" .. w.need end
+    return table.concat(out, " ")
+end
+local function all(list: any[], less: number?): any[]
+    local out = {}
+    for i, w in ipairs(list) do out[i] = { w.itemID, w.need - (less and i == 1 and less or 0) } end
+    return out
+end
+-- Every order still running is withdrawn, by the player or by its author.
+local function clear()
+    for _, o in ipairs(O:Rows("mine")) do
+        if O.IsActive(o) then O:Act(o.id, "cancel") end
+    end
+    for id, mate in pairs(theirs) do
+        local o = O:Get(id)
+        if o and O.IsActive(o) then s.send(mate, "craftorder", "can", { id = id, at = now() + 1 }) end
+    end
+    theirs = {}
+    mock.advanceTime(60)
+    mock.nextFrame()
+    banners = {}
+    s.clearSent()
+end
+
+@beforeEach
+local function each()
+    fakes()
+    if O and needs then clear() end
+end
+
+@beforeAll
+local function setup()
+    O = addon.Crafting.CraftOrders
+    fakes()
+    me = s.me()
+    s.freshGuild()
+    b = s.guildmate("Second", "Lemon")
+    c = s.guildmate("Third", "Lemon")
+    local P = addon.Crafting.ProfCatalog
+    item = P.recipes[RECIPE][P.F.out]
+    for _, id in ipairs({ item, 2449, 765, 3371 }) do
+        mock.defineItem(id, { name = "Item " .. id, stackCount = 20, maxStack = 20, quality = 1 })
+    end
+    mock.player:setMoney(1000000)
+    mailbox = mock.spawnUnit({ name = "Mailbox" })
+    mock.defineMailbox(mailbox, { letters = {} })
+    mock.waitSeconds(25)
+    local probe = place(1, "mats")
+    needs = O:Needs(probe)
+    clear()
+end
+
+@test("an open order: any guildmate may take it but its author; one who does not know it keeps the author's materials")
+local function taking()
+    local o = place(2, "mats", { rg = { 999, 3 } })
+    expect(O:Get(o.id).rg[1]).toBe(999)
+    expect(O:CanAccept(o)).toBeFalsy()
+    expect(O:Act(o.id, "accept")).toBeFalsy()
+    from(c, "acc", { id = o.id, at = now() })
+    expect(O:Get(o.id).cr).toBe(c.name)
+    expect(O:Get(o.id).rg[1]).toBe(999)
+    expect(said("Third Lemon accepted your order")).toBe(true)
+    clear()
+    -- A guildmate's order, open to the player; one sent to someone else is not.
+    local open = theirsOf(b, 1)
+    expect(O:CanAccept(open)).toBeTruthy()
+    local other = theirsOf(b, 1, "own", { to = c.name })
+    expect(O:CanAccept(other)).toBeFalsy()
+    local asked = theirsOf(b, 1, "own", { to = me })
+    expect(O:CanAccept(asked)).toBeTruthy()
+    clear()
+end
+
+@test("the materials the author hands over are a recipe's that makes the item, whatever the crafter names")
+local function forged()
+    for _, f in ipairs({ { { 19019, 1 } }, { { 2449, 1000, 765, 1, 3371, 1 } }, { { 2449, 1, 765, 1, 3371, 1, 19019, 1 }, 1 },
+        { { 2449, 1, 765, 1, 3371, 1 }, 7 }, { nil, 7 }, { "2449,1", "x" } }) do
+        local o = place(2, "mats")
+        from(c, "acc", { id = o.id, at = now(), rg = f[1], y = f[2] })
+        local kept = O:Get(o.id)
+        expect(kept.cr).toBe(c.name)
+        expect(wants(kept)).toBe("2449x2 765x2 3371x2")
+        expect(kept.y).toBe(1)
+        clear()
+    end
+    -- As many as one craft makes: five, whatever the crafter says.
+    local many = O:Place(21560, { n = 20, mode = "mats", recipe = 1319154 })
+    mock.nextFrame()
+    expect(O:Get(many.id).y).toBe(5)
+    from(c, "acc", { id = many.id, at = now(), rg = { 4364, 1, 2319, 1 }, y = 1 })
+    expect(wants(O:Get(many.id))).toBe("4364x4 2319x4")
+    clear()
+    -- Another real recipe for the item is the crafter's to choose.
+    local other = O:Place(3577, { n = 2, mode = "mats", recipe = 3308 })
+    mock.nextFrame()
+    from(c, "acc", { id = other.id, at = now(), rg = { 3575, 1 } })
+    expect(wants(O:Get(other.id))).toBe("3575x2")
+    clear()
+    -- By repair too, and a copy without a yield gets its own.
+    local o = place(1, "mats")
+    from(c, "fix", { l = { { id = o.id, who = me, item = item, n = 1, mode = "mats", st = "accepted", cr = c.name, ts = now(),
+        at = now(), acc = now(), rg = { 19019, 1 }, y = 1 } } })
+    expect(O:Get(o.id).cr).toBe(c.name)
+    expect(wants(O:Get(o.id))).toBe("2449x1 765x1 3371x1")
+    clear()
+end
+
+@test("as the crafter: trades and mails add up, whoever wrote the mail; the last item completes the order")
+local function deliveries()
+    local o = took(b, 5)
+    s.clearSent()
+    trade(b, { { item, 2 } }, {})
+    expect(st(o)).toBe("accepted")
+    expect(got(o)).toBe(2)
+    expect(said("Delivered 2 of 5 to Second Lemon")).toBe(true)
+    mock.waitSeconds(1)
+    local dlv = s.only(s.sent(), "craftorder", "dlv")
+    expect(#dlv).toBeGreaterThan(0)
+    expect(dlv[1].m.p.n).toBe(2)
+    expect(O:ToHand(O:Get(o.id), "crafter")[1].need).toBe(3)
+    mail("second-lemon", { { item, 1 }, { item, 1 } })
+    expect(got(o)).toBe(4)
+    mail(c.name, { { item, 1 } })                    -- to someone else
+    mail(b.name, { { item + 1, 1 } })                -- something else
+    mail(b.name, { { item, 1 } }, 500)               -- money on delivery: may be refused
+    expect(got(o)).toBe(4)
+    openMail()
+    M.slots = { { item, 1 } }                        -- a mail that failed
+    SendMail(b.name, "x", "")
+    mock.fireEvent("MAIL_FAILED")
+    M.slots = {}
+    mock.waitSeconds(2)
+    expect(got(o)).toBe(4)
+    mail(b.name, { { item, 1 } }, 500, true)         -- money on delivery, its slots already empty
+    expect(got(o)).toBe(4)
+    expect(st(o)).toBe("accepted")
+    s.clearSent()
+    mail(b.name, { { item, 1 } }, nil, true)         -- slots already empty when the send is seen
+    expect(st(o)).toBe("done")
+    expect(said("Order completed: you delivered")).toBe(true)
+    mock.waitSeconds(1)
+    expect(#s.only(s.sent(), "craftorder", "done")).toBeGreaterThan(0)
+    clear()
+end
+
+@test("one trade completes several orders, the oldest first; the one picked on the trade bar comes first")
+local function several()
+    local first = took(b, 2)
+    step()
+    local second = took(b, 4)
+    trade(b, { { item, 3 }, { item, 1 } }, {})
+    expect(st(first)).toBe("done")
+    expect(st(second)).toBe("accepted")
+    expect(got(second)).toBe(2)
+    clear()
+    first = took(b, 1)
+    step()
+    second = took(b, 1)
+    trade(b, { { item, 1 } }, {}, { pick = second.id })
+    expect(st(second)).toBe("done")
+    expect(st(first)).toBe("accepted")
+    clear()
+end
+
+@test("as the author: the player's client completes an order by itself only when one trade brought all of it")
+local function authorAlone()
+    local o = taken(3)
+    trade(b, {}, { { item, 2 } })
+    expect(st(o)).toBe("accepted")
+    expect(got(o)).toBeNil()
+    s.clearSent()
+    trade(b, {}, { { item, 3 } })
+    expect(st(o)).toBe("done")
+    expect(said("Order completed: you got")).toBe(true)
+    expect(table.concat(banners, ", ")).toBe("done " .. o.id)
+    mock.waitSeconds(1)
+    expect(#s.only(s.sent(), "craftorder", "done")).toBeGreaterThan(0)
+    clear()
+end
+
+@test("both sides see a trade: whichever speaks first, its items count once")
+local function heardFirst()
+    -- The author's word first, then the player's own trade.
+    local first = took(b, 2)
+    step()
+    local second = took(b, 2)
+    from(b, "done", { id = first.id, at = now() })
+    expect(st(first)).toBe("done")
+    trade(b, { { item, 2 } }, {})
+    expect(st(second)).toBe("accepted")
+    expect(got(second)).toBeNil()
+    clear()
+    -- The player's trade first, then the author's word.
+    first = took(b, 2)
+    step()
+    second = took(b, 2)
+    trade(b, { { item, 2 } }, {})
+    expect(st(first)).toBe("done")
+    from(b, "done", { id = first.id, at = now() })
+    expect(st(second)).toBe("accepted")
+    expect(got(second)).toBeNil()
+    clear()
+end
+
+@test("materials: a cancelled trade moves nothing, part of them waits for the rest, all of them move the order on")
+local function materials()
+    local o = taken(1, "mats")
+    trade(b, { { needs[1].itemID, needs[1].need } }, {}, { cancel = true })
+    expect(st(o)).toBe("accepted")
+    expect(#needs).toBeGreaterThan(1)
+    trade(b, { { needs[1].itemID, needs[1].need } }, {})
+    expect(st(o)).toBe("accepted")
+    expect(O:CanModify(O:Get(o.id))).toBeTruthy()
+    expect(said("still needs the rest")).toBe(true)
+    expect(#O:ToHand(O:Get(o.id), "author")).toBe(#needs - 1)
+    s.clearSent()
+    trade(b, all(O:ToHand(O:Get(o.id), "author")), {})
+    expect(st(o)).toBe("mats")
+    mock.waitSeconds(1)
+    expect(#s.only(s.sent(), "craftorder", "mats")).toBeGreaterThan(0)
+    clear()
+    -- As the crafter: all of them in one trade, and only all of them.
+    local theirsMats = took(b, 1, "mats")
+    trade(b, {}, all(needs))
+    expect(st(theirsMats)).toBe("mats")
+    clear()
+    theirsMats = took(b, 1, "mats")
+    trade(b, {}, { { needs[1].itemID, needs[1].need } })
+    expect(st(theirsMats)).toBe("accepted")
+    clear()
+end
+
+@test("what was handed over goes with a change of the order to the same crafter, not to another")
+local function changedMats()
+    local o = taken(2, "mats")
+    trade(b, all(needs), {})
+    local changed = O:Modify(o.id, { n = 2, mode = "mats" })
+    expect(changed).never.toBeNil()
+    mock.nextFrame()
+    expect(changed.sentTo).toBe(b.name)
+    from(b, "acc", { id = changed.id, at = now() })
+    for i, w in ipairs((O:ToHand(O:Get(changed.id), "author"))) do expect(w.need).toBe(needs[i].need) end
+    from(b, "rel", { id = changed.id, at = now() })
+    from(c, "acc", { id = changed.id, at = now() })
+    expect(O:Get(changed.id).cr).toBe(c.name)
+    for i, w in ipairs((O:ToHand(O:Get(changed.id), "author"))) do expect(w.need).toBe(2 * needs[i].need) end
+    clear()
+    -- Not when the items were an order of their own: they were not handed over as materials.
+    o = taken(1, "mats")
+    local back = took(b, 1, "own", { item = needs[1].itemID })
+    trade(b, { { needs[1].itemID, 1 } }, {})
+    expect(st(back)).toBe("done")
+    expect(st(o)).toBe("accepted")
+    clear()
+end
+
+@test("the tip is paid with the trade that delivers the item, by what both agreed to")
+local function tips()
+    -- { money in the trade, the bar put it there, money once both accepted, paid }
+    for _, case in ipairs({ { 100, true, nil, true }, { 0, true, nil, false }, { nil, true, nil, true }, { 100, true, 0, true },
+        { 100, false, nil, true }, { 99, false, nil, false }, { nil, false, nil, false } }) do
+        local o = taken(1, "own", { tip = 100 })
+        trade(b, {}, { { item, 1 } }, { money = case[1], tipPut = case[2], moneyAfter = case[3] })
+        expect(st(o)).toBe("done")
+        expect(O:Get(o.id).paid == true).toBe(case[4] == true)
+        clear()
+    end
+    -- The crafter's word first: the trade that follows still pays.
+    for _, case in ipairs({ { 100, true }, { 99, false } }) do
+        local o = taken(1, "own", { tip = 100 })
+        from(b, "done", { id = o.id, at = now() })
+        trade(b, {}, { { item, 1 } }, { money = case[1] })
+        expect(st(o)).toBe("done")
+        expect(O:Get(o.id).paid == true).toBe(case[2] == true)
+        clear()
+    end
+end
+
+@test("the mail bar attaches what the bags hold, and only what went counts")
+local function mailBar()
+    local o = took(b, 3)
+    bags({ { item, 2 } })
+    expect(rowOf(o).act).toBe("done")
+    post(o)
+    expect(got(o)).toBe(2)
+    expect(st(o)).toBe("accepted")
+    -- A client whose mail slots cannot be read counts what the bar attached.
+    bags({ { item, 5 } })
+    openMail()
+    O:FillMail(rowOf(o))
+    expect(M.slots[1][2]).toBe(1)
+    local read = _G.GetSendMailItem
+    _G.GetSendMailItem = nil
+    SendMail(O.mailPending.to, O.mailPending.subject, "")
+    _G.GetSendMailItem = read
+    M.slots = {}
+    mock.waitSeconds(2)
+    expect(st(o)).toBe("done")
+    clear()
+    -- Emptied before it went, a prepared mail delivers nothing.
+    o = took(b, 1)
+    bags({ { item, 1 } })
+    openMail()
+    O:FillMail(rowOf(o))
+    mock.fireEvent("MAIL_SEND_INFO_UPDATE")
+    M.slots = {}
+    mock.fireEvent("MAIL_SEND_INFO_UPDATE")
+    SendMail(O.mailPending.to, O.mailPending.subject, "")
+    mock.waitSeconds(2)
+    expect(st(o)).toBe("accepted")
+    expect(got(o)).toBeNil()
+    clear()
+    bags({})
+end
+
+@test("materials by mail: what the bags lack follows later, the tip counts once its money went, and none the purse lacks")
+local function matsByMail()
+    local o = taken(1, "mats", { tip = 100 })
+    local have = {}
+    for i = 2, #needs do have[#have + 1] = { needs[i].itemID, needs[i].need } end
+    bags(have)
+    post(o, 0)                                       -- the money was taken out again
+    expect(st(o)).toBe("accepted")
+    expect(O:Get(o.id).paid).toBeFalsy()
+    expect(said("bags do not hold all of it")).toBe(true)
+    expect(#O:ToHand(O:Get(o.id), "author")).toBe(1)
+    bags({ { needs[1].itemID, needs[1].need } })
+    post(o, 100)
+    expect(st(o)).toBe("mats")
+    expect(O:Get(o.id).paid).toBe(true)
+    clear()
+    -- Nothing in it: nothing moved. The bar does not write a tip the purse does not hold.
+    mock.player:setMoney(500)
+    o = taken(1, "mats", { tip = 900 })
+    bags(all(needs))
+    openMail()
+    O:FillMail(rowOf(o))
+    expect(said("do not carry enough")).toBe(true)
+    expect(O.mailPending.tip).toBeFalsy()
+    M.slots = {}
+    SendMail(O.mailPending.to, O.mailPending.subject, "")
+    mock.waitSeconds(2)
+    expect(st(o)).toBe("accepted")
+    post(o, 0)
+    expect(st(o)).toBe("mats")
+    expect(O:Get(o.id).paid).toBeFalsy()
+    mock.player:setMoney(1000000)
+    bags({})
+    clear()
+end
+
+@test("the crafter's reports: a lost one comes with the next; anyone else's, or fewer, change nothing; given back, the count goes")
+local function reports()
+    local o = taken(6)
+    from(b, "dlv", { id = o.id, n = 2, at = now() })
+    expect(got(o)).toBe(2)
+    from(c, "dlv", { id = o.id, n = 4, at = now() })
+    from(b, "dlv", { id = o.id, n = 1, at = now() })
+    from(b, "dlv", { id = o.id, n = 7, at = now() })
+    expect(got(o)).toBe(2)
+    expect(said("Second Lemon delivered 2 of 6")).toBe(true)
+    expect(O:CanModify(O:Get(o.id))).toBeFalsy()          -- part delivered
+    from(b, "rel", { id = o.id, at = now() })
+    expect(st(o)).toBe("open")
+    expect(got(o)).toBeNil()
+    clear()
+    -- A crafter who loses the order to an earlier acceptance takes their count with them.
+    o = place(4)
+    step()
+    from(c, "acc", { id = o.id, at = now() })
+    from(c, "dlv", { id = o.id, n = 2, at = now() })
+    expect(got(o)).toBe(2)
+    from(b, "acc", { id = o.id, at = now() - 1 })
+    expect(O:Get(o.id).cr).toBe(b.name)
+    expect(got(o)).toBeNil()
+    clear()
+    -- Repaired the same way, the count is the winner's own.
+    o = place(4)
+    step()
+    from(c, "acc", { id = o.id, at = now() })
+    from(c, "dlv", { id = o.id, n = 2, at = now() })
+    local copy = {}
+    for k, v in pairs(O:Get(o.id)) do copy[k] = v end
+    copy.cr, copy.acc, copy.got = b.name, now() - 1, 1
+    from(b, "fix", { l = { copy } })
+    expect(O:Get(o.id).cr).toBe(b.name)
+    expect(got(o)).toBe(1)
+    clear()
+    -- An acceptance that was missed is repaired with what was delivered since.
+    o = place(4)
+    from(b, "dlv", { id = o.id, n = 3, at = now() })
+    expect(st(o)).toBe("open")
+    expect(got(o)).toBeNil()
+    copy = {}
+    for k, v in pairs(O:Get(o.id)) do copy[k] = v end
+    copy.st, copy.cr, copy.acc, copy.got, copy.at = "accepted", b.name, now(), 3, now()
+    from(b, "fix", { l = { copy } })
+    expect(st(o)).toBe("accepted")
+    expect(got(o)).toBe(3)
+    clear()
+end
+
+@test("progress does not make the crafter's copy look newer: a withdrawal the player missed still reaches them")
+local function missedWithdrawal()
+    local o = took(b, 4)
+    step()
+    mail(b.name, { { item, 1 } })
+    expect(got(o)).toBe(1)
+    step()
+    local withdrawn = O:Get(o.id).at + 5               -- the author's withdrawal, never heard
+    step()
+    mail(b.name, { { item, 1 } })
+    expect(got(o)).toBe(2)
+    mock.advanceTime(10)
+    s.clearSent()
+    from(b, "sum", { l = { { o.id, withdrawn, "cancelled", b.name, false, false } } })
+    mock.waitSeconds(3)
+    local asks = s.only(s.sent(), "craftorder", "get")
+    expect(#asks).toBeGreaterThan(0)
+    local copy = {}
+    for k, v in pairs(O:Get(o.id)) do copy[k] = v end
+    copy.st, copy.at, copy.got = "cancelled", withdrawn, nil
+    copy.cr = me
+    from(b, "fix", { l = { copy } })
+    expect(st(o)).toBe("cancelled")
+    expect(said("withdrew the order")).toBe(true)
+    clear()
+end
+
+@test("changing an order: its place kept, a taken one asks its crafter again, not once materials went; withdrawing still can")
+local function changing()
+    local o = place(2, "own", { tip = 10, note = "old" })
+    s.clearSent()
+    local fresh = O:Modify(o.id, { n = 3, mode = "mats", tip = 25, note = "new" })
+    mock.nextFrame()
+    expect(fresh.id).never.toBe(o.id)
+    expect(fresh.n).toBe(3)
+    expect(fresh.mode).toBe("mats")
+    expect(fresh.tip).toBe(25)
+    expect(fresh.note).toBe("new")
+    expect(st(o)).toBe("cancelled")
+    expect(st(fresh)).toBe("open")
+    expect(O:Current(O:Get(o.id)).id).toBe(fresh.id)
+    for _, r in ipairs(O:Rows("mine")) do expect(r.id).never.toBe(o.id) end
+    mock.waitSeconds(1)
+    local out = s.sent()
+    expect(s.only(out, "craftorder", "can")[1].m.p.next).toBe(fresh.id)
+    expect(s.only(out, "craftorder", "new")[1].m.p.prev).toBe(o.id)
+    -- Once accepted, a change asks the crafter again.
+    from(b, "acc", { id = fresh.id, at = now() })
+    local third = O:Modify(fresh.id, { n = 4, mode = "mats", tip = 25, to = b.name })
+    mock.nextFrame()
+    expect(st(third)).toBe("open")
+    expect(O:Get(third.id).to).toBe(b.name)
+    expect(O:Get(third.id).cr).toBeNil()
+    from(b, "acc", { id = third.id, at = now() })
+    expect(O:Act(third.id, "mats")).toBeTruthy()
+    local ok, why = O:Modify(third.id, { n = 1 })
+    expect(ok).toBeFalsy()
+    expect(why).toContain("materials")
+    expect(O:Act(third.id, "cancel")).toBeTruthy()
+    expect(st(third)).toBe("cancelled")
+    -- A tip already paid stays paid.
+    local paid = place(1, "own", { tip = 5 })
+    O:Get(paid.id).paid = true
+    local again = O:Modify(paid.id, { n = 2, mode = "own", tip = 5 })
+    expect(again.paid).toBe(true)
+    clear()
+    -- At the limit of open orders, one can still be changed; orders that name each other do not trap the page.
+    local last
+    for i = 1, O.OPEN_PER do last = place(i) end
+    expect(O:Place(item, { n = 1 })).toBeFalsy()
+    expect(O:Modify(last.id, { n = 9, mode = "own" })).toBeTruthy()
+    local x, y = O:Rows("mine")[1], O:Rows("mine")[2]
+    x.next, y.next = y.id, x.id
+    expect(O:Current(x)).never.toBeNil()
+    x.next, y.next = nil, nil
+    clear()
+end
+
+@test("as the crafter: the author changing a taken order frees the player; the author alone changes it")
+local function changedUnder()
+    local o = took(b, 2)
+    expect(O:CanModify(O:Get(o.id))).toBeFalsy()
+    local ok = O:Modify(o.id, { n = 1 })
+    expect(ok).toBeFalsy()
+    seq += 1
+    local fresh = "d" .. now() .. "x" .. seq
+    from(b, "can", { id = o.id, at = now() + 1, next = fresh })
+    from(b, "new", { id = fresh, prev = o.id, item = item, n = 3, mode = "own", tip = 0, ts = now() + 1, at = now() + 1, to = me })
+    theirs[fresh] = b
+    expect(said("is changing the order")).toBe(true)
+    expect(said("changed an order and asks you")).toBe(true)
+    expect(table.concat(banners, ", ")).toBe("request " .. fresh)
+    expect(O:CanAccept(O:Get(fresh))).toBeTruthy()
+    from(b, "can", { id = fresh, at = now() + 2 })
+    expect(said("withdrew the order")).toBe(true)
+    clear()
+    -- A login answer names the order that replaced a withdrawn one the player missed.
+    local old = theirsOf(b, 1)
+    seq += 1
+    local newer = "d" .. now() .. "y" .. seq
+    from(b, "new", { id = newer, prev = old.id, item = item, n = 2, mode = "own", tip = 0, ts = now() + 1, at = now() + 1 })
+    theirs[newer] = b
+    local copy = {}
+    for k, v in pairs(O:Get(old.id)) do copy[k] = v end
+    copy.st, copy.next, copy.at = "cancelled", newer, now() + 1
+    from(b, "have", { l = { copy } })
+    expect(O:Current(O:Get(old.id)).id).toBe(newer)
+    clear()
+end
+
+@test("banners: a request shows to its crafter alone; a completed order to its author, once, however it was learned")
+local function bannerKinds()
+    theirsOf(b, 1)
+    expect(#banners).toBe(0)
+    local asked = theirsOf(b, 2, "own", { to = me, tip = 40 })
+    expect(table.concat(banners, ", ")).toBe("request " .. asked.id)
+    clear()
+    local o = taken(1, "own", { tip = 40 })
+    trade(b, {}, { { item, 1 } })
+    from(b, "done", { id = o.id, at = now() })
+    expect(table.concat(banners, ", ")).toBe("done " .. o.id)
+    clear()
+    o = taken(1)
+    from(b, "done", { id = o.id, at = now() })
+    expect(table.concat(banners, ", ")).toBe("done " .. o.id)
+    clear()
+    o = taken(1)
+    expect(O:Act(o.id, "done")).toBeTruthy()           -- marked complete by the player
+    expect(#banners).toBe(0)
+    clear()
+    -- A request made while the player was away is told once, with a login answer; one of somebody else's is not.
+    seq += 1
+    local t = now()
+    local missed = { id = "d" .. t .. "z" .. seq, who = b.name, item = item, n = 1, mode = "own", tip = 0, ts = t, at = t, to = me, st = "open" }
+    theirs[missed.id] = b
+    from(b, "have", { l = { missed } })
+    expect(table.concat(banners, ", ")).toBe("request " .. missed.id)
+    expect(said("Second Lemon asks you to craft")).toBe(true)
+    from(b, "have", { l = { missed } })
+    expect(#banners).toBe(1)
+    seq += 1
+    local lines = #mock.printed()
+    local elsewhere = { id = "d" .. t .. "w" .. seq, who = b.name, item = item, n = 1, mode = "own", tip = 0, ts = t, at = t, st = "open" }
+    theirs[elsewhere.id] = b
+    from(b, "have", { l = { elsewhere } })
+    expect(O:Get(elsewhere.id)).never.toBeNil()
+    expect(#banners).toBe(1)
+    expect(#mock.printed()).toBe(lines)
+    clear()
+end
+
+@test("chat lines: each piece in its own color, and a link that opens the order")
+local function chatLines()
+    local o = taken(1)
+    local line = lastSaid()
+    expect(line:find("^|cffc2d65e%[Boogie's Guild Suite%]|r |c%x%x%x%x%x%x%x%xSecond Lemon|r|cff5fe05f accepted your order for |r")).never.toBeNil()
+    local id = line:match("|H(addon:BoogiesGuildSuite:order:[^|]+)|h|cffe8f25a%[View order%]|r|h$")
+    expect(id).never.toBeNil()
+    expect(addon.Crafting.Compat.OrderFromLink(id)).toBe(o.id)
+    expect(addon.Crafting.Compat.OrderFromLink("addon:Other:order:1")).toBeFalsy()
+    expect(addon.Crafting.Compat.OrderFromLink("item:1")).toBeFalsy()
+    expect(select(2, line:gsub("|c", ""))).toBe(select(2, line:gsub("|r", "")))
+    from(b, "rel", { id = o.id, at = now() })
+    expect(lastSaid():find("|cffff8040 gave your order", 1, true)).never.toBeNil()
+    clear()
+    -- An open order is told to the crafters who can make it.
+    mock.stub(O, "CanCraft", function() return true end)
+    theirsOf(b, 3)
+    expect(lastSaid():find("|cffffd100 asks the guild's crafters for |r", 1, true)).never.toBeNil()
+    expect(lastSaid():find("x3")).never.toBeNil()
+    expect(O.ItemName(1)).toBe("item:1")
+    clear()
+end
