@@ -33,7 +33,8 @@ function hooksecurefunc(obj,key,callback)
     local fn=assert(obj[key])
     obj[key]=function(...) fn(...); callback(...) end
 end
-local b={Update=noop,Request=noop}
+local logged={}
+local b={Update=noop,Request=noop,Log=function(_,msg) logged[#logged+1]=msg end}
 local opened={}
 b.Window={Open=function(key,arg) opened[#opened+1]={key=key,arg=arg}; b.ShowBountyHost() end,
     Attach=function(page) b.attached=(b.attached or 0)+1; b.bounty=page end}
@@ -98,6 +99,19 @@ assert(not h.GuildDetailsFrame:IsShown())
 for _,key in ipairs({"PortraitOverlay","NineSlice"}) do
     assert(h[key]:GetFrameStrata()=="DIALOG" and h[key]:GetFrameLevel()>b.dungeons:GetFrameLevel(), key)
 end
+-- The client restacks the guild window when it comes to the front: the page checks each frame and
+-- puts the emblem back over itself, logging the first time.
+b.dungeons:OnUpdate()
+assert(#logged==1)
+b.dungeons:SetFrameLevel(h.PortraitOverlay:GetFrameLevel()+5)
+b.dungeons:OnUpdate()
+assert(#logged==2 and logged[2]:find("slipped"))
+for _,key in ipairs({"PortraitOverlay","NineSlice"}) do
+    assert(h[key]:GetFrameLevel()>b.dungeons:GetFrameLevel()+50, key)
+end
+h.PortraitOverlay:SetFrameStrata("MEDIUM")
+b.dungeons:OnUpdate()
+assert(h.PortraitOverlay:GetFrameStrata()=="DIALOG" and #logged==2)
 SlashCmdList.BOOGIESGUILDSUITE("raids")
 assert(b.dungeonKey=="raids" and b.dungeons:IsShown())
 b.HideDungeonHost()

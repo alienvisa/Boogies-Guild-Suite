@@ -318,6 +318,8 @@ search.scripts.OnTextChanged(search)
 assert(not slotsWith()[1].dim.shown and not tabButtons[2].dim.shown and tabButtons[1].label.text == "Mats")
 -- The tab shown is lit, as a board's is.
 assert(tabButtons[1].glow.shown and not tabButtons[2].glow.shown)
+-- The tabs lie over the bottom border, above the guild window's lifted metal edge: the one shown highest.
+assert(tabButtons[1]:GetFrameLevel() > tabButtons[2]:GetFrameLevel() and tabButtons[2]:GetFrameLevel() > page:GetFrameLevel() + b.Theme.EDGE_OVER + 3)
 -- Before a character has been to the vault, the page says how to fill it.
 b.env.BoogiesGuildSuiteDB.bank["7"].view[b.name] = nil
 page:Refresh()
