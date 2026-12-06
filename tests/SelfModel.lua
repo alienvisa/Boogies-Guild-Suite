@@ -1,7 +1,8 @@
 -- A solo install, no self flag, no GUID, no cached appearance, and a
 -- DressUpModel whose CanSetUnit declines every unit (Forever's answers nothing).
 local noop=function() end
-local card,listener,model,panel,scene,newScene
+local card,listener,model,panel,scene,newScene,looker
+local loose={}
 local scenes={}
 local methods,missing,said={},{},{}
 local function widget()
@@ -36,7 +37,7 @@ function CreateFrame(kind,_,parent,template)
     local f=widget()
     f.parent=parent
     if template=="BackdropTemplate" then panel=f end
-    if not parent then listener=f end
+    if not parent then listener=f; loose[#loose+1]=f end
     if kind=="DressUpModel" then model=f end
     if kind=="ModelScene" then
         assert(template=="PanningModelSceneMixinTemplate")
@@ -74,6 +75,7 @@ UnitGUID=function() return nil end
 IsInRaid=function() return false end
 GetNumGroupMembers=function() return 0 end
 assert(loadfile("BoogiesGuildSuite/MemberFlyout.lua"))("BoogiesGuildSuite",addon)
+looker=loose[#loose-1]
 listener.scripts.OnEvent(nil,"ADDON_LOADED")
 assert(model.visible and model.unit=="player" and model.dressed and model.camera==0)
 card.info={name="Sticky Lemon"}
@@ -265,7 +267,7 @@ end
 local function mouseover() listener.scripts.OnEvent(nil,"UPDATE_MOUSEOVER_UNIT") end
 card.info={name="Tall Lemon"}
 card:DisplayMember()
-assert(model.visible==false and scene.visible==false and said["Mouse over any male player to load"])
+assert(model.visible==false and scene.visible==false and said["Loads when any male player is nearby"])
 assert(wasLogged("Tall Lemon  ·  no Tauren male body yet"))
 -- A player of the player's own sex lends nothing; nor one in combat, in an instance, out of sight,
 -- whose model the client does not have yet, or whose sex is secret.
@@ -362,6 +364,52 @@ assert(#scenes==5 and wasLogged("Borrowed a NightElf male body from a player in 
 listener.scripts.OnEvent(nil,"NAME_PLATE_UNIT_ADDED","nameplate5")
 assert(#scenes==5)
 assert(not wasLogged("Borrowing a body failed"))
+-- No mouseover needed: players already in sight are looked over, on the next frame for a card
+-- waiting for a body, then every couple of seconds, so one whose model is not loaded yet lends later.
+local function frames(...) for _,elapsed in ipairs({...}) do looker.scripts.OnUpdate(looker,elapsed) end end
+local function count(pattern) local n=0 for _,l in ipairs(logged) do if l:find(pattern) then n=n+1 end end return n end
+assert(count("Could not borrow a NightElf male body: refused")==1, "a refusal is logged once")
+files[8]="Troll"
+looks["Troll Lemon"]={time=1,race=8,sex=0,items={[5]="item:42:0"}}
+clock=clock+30
+units.mouseover=nil
+units.nameplate7={"Stand","Still"}
+sexes.nameplate7,races.nameplate7=2,2
+C_NamePlate.GetNamePlates=function() return {{namePlateUnitToken="nameplate7"}} end
+ready=false
+said["Loads when any male player is nearby"]=nil
+card.info={name="Troll Lemon"}
+card:DisplayMember()
+assert(#scenes==5 and said["Loads when any male player is nearby"])
+frames(0.01)
+assert(#scenes==5, "not until the client has their model")
+ready=true
+frames(1)
+assert(#scenes==5)
+frames(1)
+local troll=scenes[6]
+assert(troll and rawget(troll,"actor").file=="Troll" and rawget(troll,"actor").unit=="nameplate7")
+assert(troll.parent==panel and troll.visible and said["Gear preview, not their face"])
+assert(wasLogged("Troll Lemon  ·  preview as Troll on a borrowed body: built"))
+-- Nothing missing: nobody is looked over.
+frames(30,30)
+assert(#scenes==6)
+-- A body missing with no card waiting is looked for every ten seconds, from the group's targets too.
+looks["Big Lemon"]={time=1,race=6,sex=1,items={}}
+looks["Huge Lemon"]={time=1,race=8,sex=1,items={}}
+clock=clock+30
+UnitSex=function(unit) if unit=="player" then return 2 end if sexes[unit]~=nil then return sexes[unit] end return 3 end
+GetNumGroupMembers=function() return 2 end
+units.party1target={"Her","There"}
+sexes.party1target,races.party1target=3,6
+frames(5)
+assert(#scenes==6)
+frames(5)
+-- Far Lemon is a female night elf too: one female player lends all three.
+assert(#scenes==9 and rawget(scenes[7],"actor").unit=="party1target")
+assert(wasLogged("Borrowed a Tauren female body") and wasLogged("Borrowed a Troll female body")
+    and wasLogged("Borrowed a NightElf female body"))
+assert(not wasLogged("Looking for a body failed"))
 print("Other-sex guildmates drawn on bodies lent by players in sight, kept, reused, refused and without a stranger's guild crest passed.")
 
 panel.scripts.OnShow(panel)
