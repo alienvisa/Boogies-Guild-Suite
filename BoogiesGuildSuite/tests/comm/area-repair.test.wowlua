@@ -1,0 +1,130 @@
+-- Repair across areas: several askers get one answer on the guild channel, a late bounce sends
+-- nothing again, a roster member's whisper is read before they are heard, the ask limit, and an
+-- offline member's sheets passed on by whoever holds them (tests/AreaRepair.lua in plain Lua).
+import test, beforeAll, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "../support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ timeout = 300 })
+
+local b: s.Mate
+local c: s.Mate
+local gone: s.Mate
+local Comm: any
+local VERSION: number
+
+@beforeAll
+local function setup()
+    Comm = addon.Comm
+    VERSION = Comm:Caps().bounty
+    s.freshGuild()
+    b = s.guildmate("Second", "Lemon")
+    c = s.guildmate("Third", "Lemon")
+    gone = s.guildmate("Gone", "Lemon", { online = false })
+    s.send(b, "bounty", "hello", false)
+    s.send(c, "bounty", "hello", false)
+    mock.waitSeconds(10)
+    s.clearSent()
+end
+
+local function sheetOf(target: string, rev: number): any
+    return { rev = rev, posts = { { target = target, faction = "Horde", reward = "1c", copper = 100, reason = "", mode = "kos", time = rev } } }
+end
+
+@test("two guildmates ask for the player's gear at once: one answer, to the whole guild")
+local function oneAnswer()
+    addon.Profile.Request(s.me())
+    mock.waitSeconds(2)
+    s.clearSent()
+    s.send(b, "memberGear", "request", {}, { to = s.me(), whisper = true })
+    s.send(c, "memberGear", "request", {}, { to = s.me(), whisper = true })
+    mock.waitSeconds(5)
+    local gear = s.only(s.sent(), "memberGear", "gear")
+    expect(#gear).toBe(1)
+    expect(gear[1].channel).toBe("GUILD")
+end
+
+@test("a bounce heard long after the whisper sends nothing again")
+local function lateBounce()
+    local away = s.guildmate("Away", "Lemon")
+    s.send(away, "bounty", "hello", false)
+    mock.waitSeconds(5)
+    s.clearSent()
+    expect(Comm:Send("bounty", "hello", false, { target = away.name })).toBeTruthy()
+    mock.waitSeconds(1)
+    expect(s.sent()[1].channel).toBe("WHISPER")
+    mock.advanceTime(Comm.BOUNCE_WITHIN + 1)
+    mock.systemMessage(ERR_CHAT_PLAYER_NOT_FOUND_S:format(away.sender))
+    mock.waitSeconds(2)
+    expect(#s.sent()).toBe(0)
+    expect(s.logged("bounced, sent on the guild channel")).toBe(0)
+end
+
+@test("a whisper from someone on the roster is read before they are heard on the channel")
+local function roster()
+    local quiet = s.guildmate("Quiet", "Lemon")
+    mock.waitSeconds(2)
+    s.send(quiet, "bounty", "hello", false, { whisper = true })
+    expect(s.logged("%[Bounty In%]  hello %(asks for revisions%) from Quiet.Lemon")).toBe(1)
+    expect(s.logged("whisper from Quiet.Lemon  ·  not in the guild")).toBe(0)
+end
+
+@test("the ask limit: twice in a row at most, then a rest; a new version is asked for at once")
+local function askLimit()
+    local asker = addon.Repair.Asker(10, 2, 100)
+    expect(asker:Want(b.name, "x", 1)).toBeTruthy()
+    expect(asker:Want(b.name, "x", 1)).toBeFalsy()
+    mock.advanceTime(10)
+    expect(asker:Want(b.name, "x", 1)).toBeTruthy()
+    mock.advanceTime(50)
+    expect(asker:Want(b.name, "x", 1)).toBeFalsy()
+    expect(asker:Want(b.name, "x", 2)).toBeTruthy()
+    mock.advanceTime(10)
+    expect(asker:Want(b.name, "x", 2)).toBeTruthy()
+    mock.advanceTime(99)
+    expect(asker:Want(b.name, "x", 2)).toBeFalsy()
+    mock.advanceTime(1)
+    expect(asker:Want(b.name, "x", 2)).toBeTruthy()
+end
+
+@test("an offline member's sheet is fetched from whoever holds it, and only what was asked is kept")
+local function fetched()
+    local rev = GetServerTime() - 100
+    s.clearSent()
+    s.send(b, "bounty", "digest", { v = VERSION, r = { [gone.name] = rev, [c.name] = rev } })
+    mock.waitSeconds(2)
+    local fetches = s.only(s.sent(), "bounty", "fetch")
+    expect(#fetches).toBe(1)
+    expect(fetches[1].target).toBe(b.sender)
+    -- Only the offline one: an online member speaks for itself.
+    expect(fetches[1].m.p).toEqual({ gone.name })
+    -- A relay nobody asked for, and one from someone who was not asked, are dropped.
+    s.send(c, "bounty", "relay", { v = VERSION, a = gone.name, s = sheetOf("Target G", rev) }, { to = s.me(), whisper = true })
+    s.send(b, "bounty", "relay", { v = VERSION, a = c.name, s = sheetOf("Target C", rev) }, { to = s.me(), whisper = true })
+    expect(addon.Records()[gone.name]).toBeNil()
+    expect(addon.Records()[c.name] == nil or #addon.Records()[c.name].posts == 0).toBe(true)
+    s.send(b, "bounty", "relay", { v = VERSION, a = gone.name, s = sheetOf("Target G", rev) }, { to = s.me(), whisper = true })
+    expect(addon.Records()[gone.name].rev).toBe(rev)
+    expect(s.logged("Stored Gone Lemon's sheet, passed on by")).toBe(1)
+end
+
+@test("holding an offline member's sheet, the player passes it on to a guildmate who logs in")
+local function passesOn()
+    s.clearSent()
+    local late = s.guildmate("Late", "Lemon")
+    s.send(late, "bounty", "hello", false)
+    mock.waitSeconds(20)
+    local digests = s.only(s.sent(), "bounty", "digest")
+    expect(#digests).toBe(1)
+    expect(digests[1].m.p.r[gone.name]).toBe(addon.Records()[gone.name].rev)
+    s.send(late, "bounty", "fetch", { gone.name }, { to = s.me(), whisper = true })
+    mock.waitSeconds(10)
+    local relays = s.only(s.sent(), "bounty", "relay")
+    expect(#relays).toBe(1)
+    expect(relays[1].target).toBe(late.sender)
+    expect(relays[1].m.p.a).toBe(gone.name)
+    expect(relays[1].m.p.s.rev).toBe(addon.Records()[gone.name].rev)
+end
