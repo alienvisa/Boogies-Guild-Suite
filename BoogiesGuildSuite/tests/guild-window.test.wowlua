@@ -1,0 +1,171 @@
+-- The addon's side tabs in the game's guild window: placement under the native tabs, the pages
+-- they open over the window, /bgs and chat links, combat, and another club selected
+-- (tests/NativeBountyTab.lua in plain Lua).
+import test, beforeAll, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "./support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ timeout = 60 })
+
+local host: any
+local tabs: { [string]: any } = {}
+
+-- The page shown over the guild window: a child of it in the DIALOG strata.
+local function page(): any
+    local found
+    for _, child in ipairs({ host:GetChildren() }) do
+        if child:GetObjectType() == "Frame" and child:IsShown() and child:GetFrameStrata() == "DIALOG" then found = child end
+    end
+    return found
+end
+
+local function slash(text: string)
+    SlashCmdList.BOOGIESGUILDSUITE(text)
+    mock.nextFrame()
+end
+
+@beforeAll
+local function setup()
+    s.freshGuild()
+    slash("")
+    host = CommunitiesFrame
+    for _, child in ipairs({ host:GetChildren() }) do
+        local name = child.tooltip
+        if name == "Bounty Board" or name == "Crafting Orders" or name == "Guild Bank" or name == "Dungeons & Raids" then
+            tabs[name] = child
+        end
+    end
+end
+
+@test("/bgs opens the guild window on the Bounty Board, its four tabs under the native ones")
+local function opens()
+    expect(host).toBeShown()
+    for _, name in ipairs({ "Bounty Board", "Crafting Orders", "Guild Bank", "Dungeons & Raids" }) do
+        expect(tabs[name]).never.toBeNil()
+        expect(tabs[name]).toBeShown()
+    end
+    expect(tabs["Bounty Board"]:GetChecked()).toBe(true)
+    expect(page()).never.toBeNil()
+    expect(host.GuildDetailsFrame).never.toBeShown()
+    expect(host.GuildInfoTab:GetChecked()).toBeFalsy()
+    local _, anchor = tabs["Dungeons & Raids"]:GetPoint(1)
+    expect(anchor == host.GuildInfoTab or anchor == host.GuildPreferredPlaySettingsTab).toBe(true)
+    local _, under = tabs["Bounty Board"]:GetPoint(1)
+    expect(under).toBe(tabs["Dungeons & Raids"])
+end
+
+@test("the guild's emblem and the window's edge stay over a page, and go back when it hides")
+local function corner()
+    local shown = page()
+    for _, key in ipairs({ "PortraitOverlay", "NineSlice" }) do
+        local f = host[key]
+        if f then
+            expect(f:GetFrameStrata()).toBe("DIALOG")
+            expect(f:GetFrameLevel()).toBeGreaterThan(shown:GetFrameLevel())
+        end
+    end
+    -- Knocked under the page, it is raised again the next frame.
+    host.NineSlice:SetFrameStrata("MEDIUM")
+    mock.nextFrame()
+    expect(host.NineSlice:GetFrameStrata()).toBe("DIALOG")
+    expect(s.logged("The guild emblem slipped under the page")).toBe(1)
+    addon.HideBountyHost()
+    expect(page()).toBeNil()
+    expect(host.NineSlice:GetFrameStrata()).never.toBe("DIALOG")
+    expect(host.GuildDetailsFrame).toBeShown()
+    expect(tabs["Bounty Board"]:GetChecked()).toBeFalsy()
+end
+
+@test("each tab takes the window in turn, and the native tabs take it back")
+local function each()
+    mock.click(tabs["Crafting Orders"])
+    expect(tabs["Crafting Orders"]:GetChecked()).toBe(true)
+    expect(tabs["Bounty Board"]:GetChecked()).toBeFalsy()
+    local crafts = page()
+    expect(crafts).never.toBeNil()
+    expect(host.GuildDetailsFrame).never.toBeShown()
+    host.GuildDetailsFrame:Show()
+    expect(host.GuildDetailsFrame).never.toBeShown()
+    mock.click(tabs["Guild Bank"])
+    expect(tabs["Guild Bank"]:GetChecked()).toBe(true)
+    expect(crafts).never.toBeShown()
+    mock.click(tabs["Dungeons & Raids"])
+    expect(tabs["Dungeons & Raids"]:GetChecked()).toBe(true)
+    expect(tabs["Guild Bank"]:GetChecked()).toBeFalsy()
+    slash("bank")
+    expect(tabs["Guild Bank"]:GetChecked()).toBe(true)
+    host:SetDisplayMode(COMMUNITIES_FRAME_DISPLAY_MODES.ROSTER)
+    expect(page()).toBeNil()
+    expect(tabs["Guild Bank"]:GetChecked()).toBeFalsy()
+    mock.click(tabs["Crafting Orders"])
+    host:SetDisplayMode(COMMUNITIES_FRAME_DISPLAY_MODES.GUILD_INFO)
+    expect(page()).toBeNil()
+    expect(host.GuildDetailsFrame).toBeShown()
+end
+
+@test("chat links: a bounty opens the board, a recipe the Crafting Orders page; modified clicks and other links do not")
+local function links()
+    local opened = mock.spy()
+    mock.stub(addon.Crafting.Board, "Open", opened)
+    SetItemRef("spell:2329:0", "[Elixir]", "LeftButton")
+    expect(opened).toHaveBeenCalledTimes(1)
+    SetItemRef("spell:2329:0", "[Elixir]", "RightButton")
+    SetItemRef("item:2329:0", "[Elixir]", "LeftButton")
+    SetItemRef("spell:999:0", "[Other]", "LeftButton")
+    SetItemRef("addon:OtherAddon:order:1", "[x]", "LeftButton")
+    expect(opened).toHaveBeenCalledTimes(1)
+    SetItemRef("addon:BoogiesGuildSuite:order:6B10C0A8B5A01", "[View order]", "LeftButton")
+    expect(opened).toHaveBeenCalledTimes(2)
+    expect(opened).toHaveBeenCalledWith("orders", "6B10C0A8B5A01")
+    local bounty = mock.spy()
+    mock.stub(addon.Window, "Open", bounty)
+    SetItemRef("addon:BoogiesGuildSuite:bounty:anna lemon~5~mordrek", "[Open]", "LeftButton")
+    expect(bounty).toHaveBeenCalledWith("bounties", "anna lemon~5~mordrek")
+end
+
+@test("not in combat, unless the board is up already")
+local function combat()
+    addon.HideBountyHost()
+    addon.HideCraftHost()
+    mock.player:enterCombat()
+    slash("")
+    expect(page()).toBeNil()
+    expect(table.concat(mock.printed(), "\n")).toContain("leave combat")
+    addon.ShowOrder("later")
+    expect(table.concat(mock.printed(), "\n")).toContain("combat")
+    mock.player:leaveCombat()
+    slash("")
+    expect(page()).never.toBeNil()
+    mock.player:enterCombat()
+    expect(addon.ShowBountyHost()).toBe(true)
+    mock.player:leaveCombat()
+end
+
+@test("with another club selected, the tabs go and the page closes")
+local function otherClub()
+    local real = host:GetSelectedClubId()
+    local selected = real + 1000
+    expect(page()).never.toBeNil()
+    mock.stub(host, "GetSelectedClubId", function(self: any) return selected end)
+    host:UpdateSelectedClubInfo(selected)
+    mock.nextFrame()
+    expect(page()).toBeNil()
+    for _, t in pairs(tabs) do expect(t).never.toBeShown() end
+    selected = real
+    host:UpdateCommunitiesTabs()
+    mock.nextFrame()
+    expect(tabs["Bounty Board"]).toBeShown()
+end
+
+@test("/bgs banner previews the banners, /bgs options opens the options page")
+local function words()
+    local preview = mock.stub(addon.Crafting, "PreviewBanners")
+    slash("banner")
+    expect(preview).toHaveBeenCalled()
+    local options = mock.stub(addon.Options, "Open")
+    slash("options")
+    expect(options).toHaveBeenCalled()
+end
