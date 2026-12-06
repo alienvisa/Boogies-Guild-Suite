@@ -1,0 +1,151 @@
+-- A guild's sync data goes only to its current members: outsiders are neither read nor answered,
+-- members who leave or are removed stop counting at once, and without a guild nothing is sent or
+-- read (tests/GuildPrivacy.lua in plain Lua, there with two guilds of real clients).
+import test, beforeAll, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "../support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ timeout = 120 })
+
+local Comm: any
+local bob: s.Mate
+local cara: s.Mate
+local dan: s.Mate
+
+local function whispers(list: s.Sent[]): number
+    local n = 0
+    for _, m in ipairs(list) do if m.channel == "WHISPER" then n = n + 1 end end
+    return n
+end
+
+local function system(text: string)
+    mock.systemMessage(text)
+end
+
+@beforeAll
+local function setup()
+    Comm = addon.Comm
+    s.freshGuild()
+    bob = s.guildmate("Bob", "Lemon")
+    cara = s.guildmate("Cara", "Lemon")
+    dan = s.stranger("Dan", "Lime", { guild = "9" })
+    s.send(bob, "bounty", "hello", false)
+    s.send(cara, "bounty", "hello", false)
+    mock.waitSeconds(5)
+    s.clearSent()
+end
+
+@test("members heard are whispered; someone outside is not")
+local function members()
+    expect(Comm:WhisperName(bob.name)).toBe(bob.sender)
+    expect(Comm:WhisperName(dan.name)).toBeNil()
+end
+
+@test("someone outside is neither read nor answered, whatever guild they claim")
+local function outsider()
+    s.send(dan, "memberGear", "request", {}, { whisper = true, g = s.guildID(), caps = { memberGear = 1 } })
+    s.send(dan, "bounty", "get", s.me(), { whisper = true, g = s.guildID() })
+    mock.waitSeconds(10)
+    expect(s.logged("whisper from Dan.Lime  ·  not in the guild")).toBe(2)
+    expect(whispers(s.sent())).toBe(0)
+    expect(Comm:PeerCaps(dan.name)).toBeNil()
+    expect(Comm:WhisperName(dan.name)).toBeNil()
+end
+
+@test("a member's whisper about another guild is not read either")
+local function otherGuild()
+    s.send(bob, "memberGear", "request", {}, { whisper = true, g = "9" })
+    expect(s.logged("from Bob.Lemon  ·  another guild")).toBe(1)
+    expect(Comm:Supports(bob.name, "memberGear")).toBe(true)
+end
+
+@test("a member who leaves stops counting at once, and counts again once heard after joining")
+local function leaves()
+    system("Bob Lemon has left the guild.")
+    expect(Comm:WhisperName(bob.name)).toBeNil()
+    expect(Comm:PeerCaps(bob.name)).toBeNil()
+    s.clearSent()
+    expect(Comm:Send("bounty", "sheet", { rev = 1, posts = {} }, { target = bob.name })).toBeNil()
+    mock.waitSeconds(2)
+    expect(#s.sent()).toBe(0)
+    s.send(bob, "bounty", "get", s.me(), { whisper = true, extra = { c = "none" } })
+    expect(s.logged("whisper from Bob.Lemon  ·  not in the guild")).toBe(1)
+    -- Joined again: on the roster they are read, and whispered once heard.
+    mock.advanceTime(15)
+    system("Bob Lemon has joined the guild.")
+    s.send(bob, "bounty", "hello", false, { whisper = true, extra = { c = "none" } })
+    expect(s.logged("whisper from Bob.Lemon  ·  not in the guild")).toBe(1)
+    expect(Comm:WhisperName(bob.name)).toBeNil()
+    s.send(bob, "bounty", "hello", false)
+    expect(Comm:WhisperName(bob.name)).toBe(bob.sender)
+end
+
+@test("removed by someone else: the one removed is the first name, in any order a language puts it")
+local function removed()
+    system("Bob Lemon has been kicked out of the guild by Cara Lemon.")
+    expect(Comm:WhisperName(bob.name)).toBeNil()
+    expect(Comm:WhisperName(cara.name)).toBe(cara.sender)
+    system("Bob Lemon has joined the guild.")
+    s.send(bob, "bounty", "hello", false)
+    expect(Comm:WhisperName(bob.name)).toBe(bob.sender)
+    local english = ERR_GUILD_REMOVE_SS
+    _G.ERR_GUILD_REMOVE_SS = "%2$s entfernt: %1$s (Gilde)."
+    system("Cara Lemon entfernt: Bob Lemon (Gilde).")
+    _G.ERR_GUILD_REMOVE_SS = english
+    expect(Comm:WhisperName(bob.name)).toBeNil()
+    expect(Comm:WhisperName(cara.name)).toBe(cara.sender)
+    system("Bob Lemon has joined the guild.")
+    s.send(bob, "bounty", "hello", false)
+    -- Other messages mean nothing.
+    system("Bob Lemon has left the guilds.")
+    expect(Comm:WhisperName(bob.name)).toBe(bob.sender)
+end
+
+@test("off the roster without a word: the guild channel only, and their whispers are not read")
+local function offRoster()
+    mock.removeGuildMember(bob.handle)
+    mock.waitSeconds(20)
+    expect(Comm:WhisperName(bob.name)).toBeNil()
+    s.clearSent()
+    expect(Comm:Send("bounty", "hello", false, { target = bob.name })).toBeTruthy()
+    mock.waitSeconds(1)
+    local out = s.sent()
+    expect(whispers(out)).toBe(0)
+    expect(#out).toBeGreaterThan(0)
+    local before = s.logged("whisper from Bob.Lemon  ·  not in the guild")
+    s.send(bob, "bounty", "hello", false, { whisper = true, extra = { c = "none" } })
+    expect(s.logged("whisper from Bob.Lemon  ·  not in the guild")).toBe(before + 1)
+end
+
+@test("a whisper that bounces goes again on the guild channel")
+local function bounce()
+    Comm:Register("test", { label = "Test", priority = "NORMAL", handle = function() end })
+    s.clearSent()
+    expect(Comm:Send("test", "one", { 1 }, { target = cara.name })).toBeTruthy()
+    mock.waitSeconds(1)
+    expect(whispers(s.sent())).toBe(1)
+    system(ERR_CHAT_PLAYER_NOT_FOUND_S:format(cara.sender))
+    mock.waitSeconds(2)
+    local again = s.only(s.sent(), "test", "one")
+    expect(#again).toBe(1)
+    expect(again[1].channel).toBe("GUILD")
+    expect(again[1].m.to).toBe(cara.name)
+end
+
+@test("without a guild nothing is sent, read or whispered")
+local function noGuild()
+    mock.leaveGuild()
+    mock.waitSeconds(2)
+    s.clearSent()
+    expect(Comm:WhisperName(cara.name)).toBeNil()
+    expect(Comm:PeerCaps(cara.name)).toBeNil()
+    expect(Comm:Send("bounty", "hello", false)).toBeNil()
+    local before = s.logged("from Dan.Lime  ·  another guild")
+    s.send(dan, "bounty", "hello", false, { extra = { g = false } })
+    expect(s.logged("from Dan.Lime  ·  another guild")).toBe(before + 1)
+    mock.waitSeconds(60)
+    expect(#s.sent()).toBe(0)
+end
