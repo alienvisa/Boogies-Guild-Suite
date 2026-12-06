@@ -6,8 +6,6 @@
 
 A guild addon for WoW Forever, for any guild. It adds a Dungeons & Raids leaderboard, a Bounty Board, Crafting Orders, a Guild Bank you can browse from anywhere, and member profiles to the standard Guild & Communities window.
 
-It was called EVIL Rises, and also replaces Zug and The Zugs. Your saved bounties, orders and options are taken over when it first loads, and an old copy that still runs is switched off.
-
 ## Dungeons & Raids
 
 Select the dragon's head below the built-in tabs on the right of the guild window, or type `/bgs dungeons`. The board has the same two parchment panels as the Bounty Board, with **Leaderboard**, **Dungeons** and **Raids** on the left and **Records** on the right. Each dungeon and raid has its own emblem.
