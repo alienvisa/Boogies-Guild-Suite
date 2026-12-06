@@ -57,10 +57,10 @@ local function opens()
     expect(under).toBe(tabs["Dungeons & Raids"])
 end
 
-@test("the guild's emblem and the window's edge stay over a page, and go back when it hides")
+@test("the guild's emblem, the window's edge and its close button stay over a page, and go back when it hides")
 local function corner()
     local shown = page()
-    for _, key in ipairs({ "PortraitOverlay", "NineSlice" }) do
+    for _, key in ipairs({ "PortraitOverlay", "NineSlice", "CloseButton" }) do
         local f = host[key]
         if f then
             expect(f:GetFrameStrata()).toBe("DIALOG")

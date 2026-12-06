@@ -72,6 +72,7 @@ function Bank.Build(page)
         search:SetSize(170, 20)
         search:SetAutoFocus(false)
         search:SetMaxLetters(40)
+        search:SetTextInsets(16, 20, 0, 0)      -- clear of the magnifier, as the template means
     else
         search = T.Edit(panel, 170, 40)
     end

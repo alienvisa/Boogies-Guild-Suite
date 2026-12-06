@@ -195,6 +195,9 @@ function C.Search(parent, width, onChange)
         box:SetSize(width, 20)
         box:SetAutoFocus(false)
         box:SetMaxLetters(80)
+        -- The template's insets, clear of its magnifier and its clear button (said again: not
+        -- every client applies the template's own).
+        box:SetTextInsets(16, 20, 0, 0)
     else
         box = T.Edit(parent, width, 80)
     end
@@ -303,7 +306,7 @@ function C.Form(parent, hooks)
         return fs
     end
 
-    caption("Quantity", 18, -118)
+    caption("Qty", 18, -118)
     local qty = T.Edit(frame, 40, 3, true)
     qty:SetPoint("TOPLEFT", 24, -132)
     caption("Crafter", 82, -118)
