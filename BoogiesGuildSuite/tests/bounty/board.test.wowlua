@@ -18,32 +18,11 @@ local key: string
 
 local function root(): any return W.Frame() end
 local function page(): any return W.pages[W.Current()] end
-local function find(caption: string): any
-    for _, w in ipairs(s.widgets(root())) do
-        local ok, t = pcall(function() return w:GetText() end)
-        if ok and t == caption and w:IsVisible() then return w end
-    end
-    return nil
-end
-local function says(pattern: string): boolean
-    for _, w in ipairs(s.widgets(root())) do
-        local ok, t = pcall(function() return w:GetText() end)
-        if ok and type(t) == "string" and t:find(pattern) and w:IsVisible() then return true end
-    end
-    return false
-end
--- Clicks the visible control with this caption, or the one its caption belongs to.
-local function clickable(w: any): boolean
-    local ok, has = pcall(function() return w:HasScript("OnClick") and w:GetScript("OnClick") ~= nil end)
-    return ok and has == true
-end
+local function find(caption: string): any return s.shown(root(), caption) end
+local function says(pattern: string): boolean return s.shownLike(root(), pattern) ~= nil end
+local clickable = s.clickable
 local function click(caption: string, button: string?)
-    local w = find(caption)
-    expect(w).never.toBeNil()
-    while w and not clickable(w) do w = w:GetParent() end
-    expect(w).never.toBeNil()
-    mock.click(w, button)
-    mock.nextFrame()
+    expect(s.press(root(), caption, button)).toBe(true)
 end
 local function boxOfWidth(width: number): any
     for _, w in ipairs(s.widgets(root())) do

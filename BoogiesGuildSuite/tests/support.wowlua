@@ -421,3 +421,54 @@ export function priorities(): any[]
     end)
     return list
 end
+
+-- The visible widget under `root` whose text is `caption`.
+export function shown(root: any, caption: string): any
+    for _, w in ipairs(widgets(root)) do
+        local ok, t = pcall(function() return w:GetText() end)
+        if ok and t == caption and w:IsVisible() then return w end
+    end
+    return nil
+end
+-- The visible widget under `root` whose text matches `pattern`.
+export function shownLike(root: any, pattern: string): any
+    for _, w in ipairs(widgets(root)) do
+        local ok, t = pcall(function() return w:GetText() end)
+        if ok and type(t) == "string" and t:find(pattern) and w:IsVisible() then return w end
+    end
+    return nil
+end
+-- Whether `w` handles clicks.
+export function clickable(w: any): boolean
+    local ok, has = pcall(function() return w:HasScript("OnClick") and w:GetScript("OnClick") ~= nil end)
+    return ok and has == true
+end
+-- Clicks the visible control under `root` captioned `caption`, or the one that caption belongs to;
+-- false when there is none.
+export function press(root: any, caption: string, button: string?): boolean
+    local target: any = nil
+    -- A control with that caption first, then the control a caption with that text sits on.
+    for _, w in ipairs(widgets(root)) do
+        local ok, t = pcall(function() return w:GetText() end)
+        if ok and t == caption and w:IsVisible() and clickable(w) then
+            target = w
+            break
+        end
+    end
+    if not target then
+        for _, w in ipairs(widgets(root)) do
+            local ok, t = pcall(function() return w:GetText() end)
+            if ok and t == caption and w:IsVisible() then
+                local up = w:GetParent()
+                if up and clickable(up) then
+                    target = up
+                    break
+                end
+            end
+        end
+    end
+    if not target then return false end
+    mock.click(target, button)
+    mock.nextFrame()
+    return true
+end
