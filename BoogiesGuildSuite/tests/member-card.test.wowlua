@@ -1,0 +1,104 @@
+-- The gear and professions flyout beside the guild window's member card: the player drawn on its
+-- own model, a guildmate shown from the snapshot and recipes they shared, the funds they share or
+-- not, and nothing outside the guild (tests/SelfModel.lua in plain Lua, there with the models and
+-- scenes mocked as the client draws them).
+import test, beforeAll, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "./support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ timeout = 60 })
+
+local card: any
+local mate: s.Mate
+local club: any
+
+local function infoFor(name: string): any
+    for _, id in ipairs(C_Club.GetClubMembers(club) or {}) do
+        local info = C_Club.GetMemberInfo(club, id)
+        if info and info.name and info.name:find(name, 1, true) == 1 then return info end
+    end
+    return nil
+end
+
+local function show(name: string)
+    local info = infoFor(name)
+    expect(info).never.toBeNil()
+    card:DisplayMember(club, info)
+    card:Show()
+    mock.nextFrame()
+end
+
+-- The frames of this kind on screen (some of the client's are forbidden to addons).
+local function visible(kind: string): any[]
+    local out = {}
+    for _, f in ipairs(mock.frames()) do
+        local ok, yes = pcall(function() return f:GetObjectType() == kind and f:IsVisible() end)
+        if ok and yes then out[#out + 1] = f end
+    end
+    return out
+end
+
+@beforeAll
+local function setup()
+    s.freshGuild()
+    mate = s.guildmate("Far", "Lemon")
+    s.send(mate, "memberGear", "gear", { time = GetServerTime(), race = 4, sex = 1, copper = 123456,
+        items = { [5] = "item:6795:0", [16] = "item:2139:0" } })
+    s.offerRecipes(mate, 171, 150, { 2329 })
+    mock.waitSeconds(2)
+    SlashCmdList.BOOGIESGUILDSUITE("")
+    mock.nextFrame()
+    CommunitiesFrame:SetDisplayMode(COMMUNITIES_FRAME_DISPLAY_MODES.ROSTER)
+    mock.nextFrame()
+    card = CommunitiesFrame.GuildMemberDetailFrame
+    club = C_Club.GetGuildClubId()
+end
+
+@test("the card gets a button that hides the flyout and brings it back")
+local function expander()
+    show("Far")
+    expect(s.shownWithText("Professions")).never.toBeNil()
+    expect(s.press(card, "Hide gear & professions")).toBe(true)
+    expect(s.shownWithText("Professions")).toBeNil()
+    expect(s.press(card, "Gear & professions")).toBe(true)
+    expect(s.shownWithText("Professions")).never.toBeNil()
+end
+
+@test("a guildmate's flyout: their shared funds, recipes and gear")
+local function guildmate()
+    show("Far")
+    expect(s.shownWithText("Far Lemon") or s.shownWithText("Far")).never.toBeNil()
+    expect(s.logged("Far Lemon  ·  not nearby, no model")).toBeGreaterThan(0)
+    expect(s.shownWithText("Alchemy 150/150")).never.toBeNil()
+    local items = 0
+    for _, b in ipairs(visible("Button")) do if b.item then items = items + 1 end end
+    expect(items).toBe(2)
+end
+
+@test("the player's own flyout draws its own model")
+local function own()
+    show("Player")
+    expect(#visible("DressUpModel")).toBe(1)
+end
+
+@test("a guildmate who shares no funds says so")
+local function noFunds()
+    s.send(mate, "memberGear", "gear", { time = GetServerTime() + 1, items = { [5] = "item:6795:0" } })
+    mock.nextFrame()
+    show("Far")
+    expect(s.shownWithText("Funds: not shared")).never.toBeNil()
+end
+
+@test("a member card of another club shows no flyout")
+local function otherClub()
+    show("Far")
+    expect(s.shownWithText("Professions")).never.toBeNil()
+    mock.stub(card, "GetClubId", function() return club + 1000 end)
+    card:DisplayMember(club + 1000, infoFor("Far"))
+    mock.nextFrame()
+    expect(s.shownWithText("Professions")).toBeNil()
+    expect(s.shownWithText("Hide gear & professions")).toBeNil()
+end
