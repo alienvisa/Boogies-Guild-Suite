@@ -385,3 +385,39 @@ export function switchGuild(id: any)
     mock.fireEvent("PLAYER_GUILD_UPDATE", "player")
     mock.nextFrame()
 end
+
+-- A message in the old format of a 0.9.0 copy (no version, no copy marker): `kind` "bounty"
+-- (EVRBounty1: guild, action, payload) or "crafts" (EVRCrafts1: guild, area, action, payload,
+-- target). `marker` (a number) marks it as a newer copy's old-format duplicate, sent with `ver`.
+export function sendLegacy(mate: Mate, kind: string, area: string, action: string, payload: any, target: string?, marker: number?)
+    libs()
+    local guild = mate.guild or addon.GuildID()
+    local raw: string
+    if kind == "bounty" then
+        if marker then
+            raw = codec:Serialize(guild, action, payload, mate.ver, marker)
+        else
+            raw = codec:Serialize(guild, action, payload)
+        end
+        deliver("EVRBounty1", wire:EncodeForWoWAddonChannel(raw), "GUILD", mate.sender)
+    else
+        if marker then
+            raw = codec:Serialize(guild, area, action, payload, target, mate.ver, marker)
+        else
+            raw = codec:Serialize(guild, area, action, payload, target)
+        end
+        deliver("EVRCrafts1", wire:EncodeForWoWAddonChannel(raw), "GUILD", mate.sender)
+    end
+end
+
+-- The priority AceComm was given for each message sent from now on, in order: { prefix, prio }.
+export function priorities(): any[]
+    local list: any[] = {}
+    local ace = LibStub("AceComm-3.0")
+    local real = ace.SendCommMessage
+    mock.stub(ace, "SendCommMessage", function(self: any, prefix: any, text: any, channel: any, target: any, prio: any, ...: any)
+        list[#list + 1] = { prefix = prefix, prio = prio, bytes = #text, target = target }
+        return real(self, prefix, text, channel, target, prio, ...)
+    end)
+    return list
+end

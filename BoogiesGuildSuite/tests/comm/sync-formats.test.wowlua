@@ -1,0 +1,191 @@
+-- The player's copy beside a scripted guildmate on the current format and a scripted 0.9.0 copy
+-- on the old one: bounties and orders both ways, one read per message, capabilities, unknown
+-- fields and areas, old-format copies stopping and resuming, and send priorities
+-- (tests/SyncFormats.lua in plain Lua).
+import test, beforeAll, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "../support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ timeout = 300 })
+
+local b: s.Mate
+local l: s.Mate
+local Comm: any
+local O: any
+local RECIPE = 2329
+local item: number
+
+local function sheet(target: string): any
+    local now = GetServerTime()
+    return { rev = now, posts = { { target = target, faction = "Horde", reward = "1c", copper = 100, reason = "", mode = "kos", time = now } } }
+end
+
+-- Old-format messages among `list` with this action (bounty: guild, action, ...; crafts: guild,
+-- area, action, ...).
+local function oldOnes(list: s.Sent[], prefix: string, action: string): number
+    local n = 0
+    for _, m in ipairs(list) do
+        if m.prefix == prefix and type(m.m) == "table" then
+            local a = prefix == "EVRBounty1" and m.m[2] or m.m[3]
+            if a == action then n = n + 1 end
+        end
+    end
+    return n
+end
+
+@beforeAll
+local function setup()
+    Comm = addon.Comm
+    O = addon.Crafting.CraftOrders
+    s.freshGuild()
+    b = s.guildmate("Second", "Lemon")
+    l = s.guildmate("Legacy", "Lemon", { ver = "0.9.0" })
+    s.send(b, "bounty", "hello", false)
+    mock.waitSeconds(5)
+    item = addon.Crafting.ProfCatalog.recipes[RECIPE][addon.Crafting.ProfCatalog.F.out]
+    s.clearSent()
+end
+
+@test("bounties travel both ways between the formats, and each message is read once")
+local function bounties()
+    expect(addon:Post("Target One", 100, "", "kos", "Horde", "")).toBeNil()
+    mock.waitSeconds(3)
+    local out = s.sent()
+    expect(#s.only(out, "bounty", "sheet")).toBe(1)
+    expect(oldOnes(out, "EVRBounty1", "sheet")).toBe(1)
+    -- The old client's sheet, in the old format.
+    s.sendLegacy(l, "bounty", "bounty", "sheet", sheet("Target Two"))
+    expect(#addon.Records()[l.name].posts).toBe(1)
+    -- A current client sends both formats: the old-format copy is marked and skipped.
+    local mine = sheet("Target Three")
+    s.send(b, "bounty", "sheet", mine)
+    s.sendLegacy(b, "bounty", "bounty", "sheet", mine, nil, 2)
+    expect(s.logged("%[Bounty In%]  sheet rev %d+, 1 posts from Second.Lemon")).toBe(1)
+end
+
+@test("orders too: one placed by the old client is taken by a new one, and the player's reach both")
+local function orders()
+    local t = GetServerTime()
+    local data = { id = "old1", item = item, n = 1, mode = "own", tip = 0, to = b.name, ts = t, at = t }
+    s.sendLegacy(l, "crafts", "craftorder", "new", data)
+    expect(O:Get("old1")).never.toBeNil()
+    s.send(b, "craftorder", "acc", { id = "old1", at = t })
+    expect(O:Get("old1").cr).toBe(b.name)
+
+    s.offerRecipes(b, 171, 150, { RECIPE })
+    s.clearSent()
+    local new = O:Place(item, { recipe = RECIPE, n = 2, mode = "own" })
+    mock.waitSeconds(3)
+    local out = s.sent()
+    expect(oldOnes(out, "EVRCrafts1", "new")).toBe(1)
+    -- Who knows the recipe also gets it by whisper.
+    local whispered = false
+    for _, m in ipairs(s.only(out, "craftorder", "new")) do
+        if m.channel == "WHISPER" and m.target == b.sender then whispered = true end
+    end
+    expect(whispered).toBe(true)
+    expect(new).never.toBeNil()
+end
+
+@test("an order heard twice, on the guild channel and by whisper, is applied once")
+local function heardOnce()
+    local t = GetServerTime()
+    local data = { id = "twice1", item = item, n = 1, mode = "own", tip = 0, ts = t, at = t }
+    s.send(b, "craftorder", "new", data)
+    s.send(b, "craftorder", "new", data, { whisper = true })
+    expect(s.logged("Orders new %(order twice1.-from Second.Lemon")).toBe(2)
+    expect(s.logged("Already heard new from Second Lemon on order twice1")).toBe(1)
+end
+
+@test("new clients learn what each other read; the old client never says")
+local function capabilities()
+    expect(Comm:Supports(b.name, "bounty")).toBe(true)
+    expect(Comm:Supports(b.name, "craftorder", 3)).toBe(true)
+    expect(Comm:Supports(b.name, "craftorder", 4)).toBeFalsy()
+    expect(Comm:Supports(l.name, "bounty")).toBeFalsy()
+    expect(Comm:PeerCaps(l.name)).toBeNil()
+    -- One for the old client goes on the guild channel, with its old-format copy; one for a new
+    -- client by whisper, to it only.
+    expect(Comm:WhisperName(l.name)).toBeNil()
+    expect(Comm:WhisperName(b.name)).toBe(b.sender)
+    s.clearSent()
+    addon.Crafting.SyncService:Publish("craftorder", "ask", {}, { target = l.name })
+    mock.waitSeconds(2)
+    local out = s.sent()
+    expect(#out).toBe(2)
+    expect(out[1].channel).toBe("GUILD")
+    expect(out[2].prefix).toBe("EVRCrafts1")
+    addon.Crafting.SyncService:Publish("craftorder", "ask", {}, { target = b.name })
+    mock.waitSeconds(2)
+    out = s.sent()
+    expect(#out).toBe(1)
+    expect(out[1].channel).toBe("WHISPER")
+    expect(out[1].target).toBe(b.sender)
+end
+
+@test("a newer client's message: an unknown field is ignored, a newer format and an unknown area are dropped")
+local function newer()
+    s.send(b, "bounty", "hello", false, { extra = { future = { 1, 2, 3 } } })
+    expect(s.logged("%[Bounty In%]  hello %(asks for revisions%) from Second.Lemon")).toBeGreaterThan(0)
+    s.send(b, "bounty", "hello", false, { v = 3 })
+    expect(s.logged("%[Bounty Drop%]  from Second.Lemon  ·  newer message format %(3%)")).toBe(1)
+    s.send(b, "raid", "pull", {})
+    expect(s.logged("%[Sync Drop%]  raid pull from Second.Lemon  ·  unknown message")).toBe(1)
+    s.send(b, "bounty", "hello", false, { g = "8" })
+    expect(s.logged("%[Bounty Drop%]  from Second.Lemon  ·  another guild")).toBe(1)
+end
+
+@test("old-format copies stop once the old client is gone for an hour, and resume when it is heard")
+local function legacyStops()
+    mock.advanceTime(Comm.LEGACY_FOR + 1)
+    expect(Comm:SendsLegacy()).toBeFalsy()
+    s.clearSent()
+    expect(addon:Post("Target Four", 100, "", "kos", "Horde", "")).toBeNil()
+    mock.waitSeconds(3)
+    local out = s.sent()
+    expect(#s.only(out, "bounty", "sheet")).toBe(1)
+    expect(oldOnes(out, "EVRBounty1", "sheet")).toBe(0)
+    s.sendLegacy(l, "bounty", "bounty", "sheet", sheet("Target Five"))
+    expect(Comm:SendsLegacy()).toBe(true)
+    expect(addon:Post("Target Six", 100, "", "kos", "Horde", "")).toBeNil()
+    mock.waitSeconds(3)
+    expect(oldOnes(s.sent(), "EVRBounty1", "sheet")).toBe(1)
+end
+
+@test("long messages go out in order at BULK, and short ones never pass a long one of their area")
+local function priorities()
+    for _, area in ipairs({ "zz", "yy" }) do Comm:Register(area, { label = "Test", priority = "NORMAL", handle = function() end }) end
+    Comm:Register("ww", { label = "Test", priority = "BULK", handle = function() end })
+    local sent = s.priorities()
+    local function last(): any return sent[#sent] end
+    -- Long enough that ChatThrottleLib is still sending it when the next message comes.
+    local long = string.rep("long ", 8000)
+    Comm:Send("zz", "x", "short")
+    expect(last().prio).toBe("NORMAL")
+    Comm:Send("zz", "x", long)
+    expect(last().prio).toBe("BULK")
+    expect(last().bytes).toBeGreaterThan(254)
+    Comm:Send("zz", "x", "short")
+    expect(last().prio).toBe("BULK")
+    Comm:Send("yy", "x", "short")
+    expect(last().prio).toBe("NORMAL")
+    Comm:Send("zz", "x", long, { target = b.name })
+    expect(last().prio).toBe("BULK")
+    expect(last().target).never.toBeNil()
+    mock.waitSeconds(200)
+    Comm:Send("zz", "x", "short")
+    expect(last().prio).toBe("NORMAL")
+    Comm:Send("ww", "x", "short")
+    expect(last().prio).toBe("BULK")
+    -- An old-format copy of a long message goes at BULK too.
+    expect(Comm:SendsLegacy()).toBe(true)
+    local before = #sent
+    Comm:Send("bounty", "sheet", { rev = 1, posts = { long } })
+    expect(#sent).toBe(before + 2)
+    expect(sent[before + 1].prio).toBe("BULK")
+    expect(sent[before + 2].prefix).toBe("EVRBounty1")
+    expect(sent[before + 2].prio).toBe("BULK")
+end
