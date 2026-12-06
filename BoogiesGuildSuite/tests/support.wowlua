@@ -331,3 +331,33 @@ export function frameWith(caption: string, test: ((f: any) -> boolean)?): any
     end
     return nil
 end
+
+-- A shown widget anywhere in the client whose text is `caption` (as a dropdown menu's entry).
+export function shownWithText(caption: string): any
+    for _, f in ipairs(mock.frames()) do
+        local ok, shown = pcall(function() return f:IsVisible() end)
+        if ok and shown then
+            if textOf(f) == caption then
+                return f
+            end
+            for _, r in ipairs({ f:GetRegions() }) do
+                if textOf(r) == caption and r:IsVisible() then
+                    return f
+                end
+            end
+        end
+    end
+    return nil
+end
+
+-- Picks `caption` in a dropdown: opens it and clicks the entry.
+export function pick(dropdown: any, caption: string)
+    mock.click(dropdown)
+    mock.nextFrame()
+    local entry = shownWithText(caption)
+    if entry == nil then
+        error("no menu entry " .. caption, 2)
+    end
+    mock.click(entry)
+    mock.nextFrame()
+end
