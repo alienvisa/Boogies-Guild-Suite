@@ -14,9 +14,19 @@ function methods:SetChecked(v) self.checked = v end
 function methods:GetChecked() return self.checked end
 function methods:SetTexture(t) self.texture = t end
 function methods:Hide() self.shown = false end
+function methods:Show() self.shown = true end
+function methods:IsShown() return self.shown end
+function methods:GetText() return self.text end
+function methods:SetFocus() self.focused = true end
+function methods:ClearFocus() self.focused = false end
+function methods:HighlightText() self.highlighted = true end
 function methods:CreateFontString() return widget("FontString") end
 function methods:CreateTexture() return widget("Texture") end
-CreateFrame = function(kind) return widget(kind) end
+CreateFrame = function(kind, _, parent)
+    local w = widget(kind)
+    w.parent = parent
+    return w
+end
 local function find(caption)
     for _, w in ipairs(widgets) do if w.text == caption then return w end end
 end
@@ -149,6 +159,31 @@ a.Profile = { FundsChanged = function() told = told + 1 end }
 gold.scripts.OnClick(gold)
 panel.scripts.OnShow(panel)
 assert(told == 1 and a.Options.Get("funds") == false and gold.checked == false)
+-- Report an issue: the button beside the version shows the issues address, selected, to copy.
+local URL = "https://github.com/alienvisa/Boogies-Guild-Suite/issues"
+local report = find("Report an issue")
+local field
+for _, w in ipairs(widgets) do if w.kind == "EditBox" then field = w end end
+local copy = field and field.parent
+assert(report and field and copy and not copy.shown)
+report.scripts.OnClick()
+assert(copy.shown and field.text == URL and field.focused and field.highlighted)
+assert(find("Press Ctrl+C to copy, then paste it into your browser."))
+field.text, field.highlighted = "oops", false
+field.scripts.OnTextChanged(field, true)
+assert(field.text == URL and field.highlighted)
+field.scripts.OnEscapePressed(field)
+assert(not copy.shown and not field.focused)
+report.scripts.OnClick()
+assert(copy.shown)
+report.scripts.OnClick()
+assert(not copy.shown, "a second click closes it")
+report.scripts.OnClick()
+field.scripts.OnEnterPressed(field)
+assert(not copy.shown)
+report.scripts.OnClick()
+panel.scripts.OnHide(panel)
+assert(not copy.shown, "leaving the page closes it")
 -- Bounties never leave the guild: there is no setting to share them.
 for _, w in ipairs(widgets) do assert(not (w.text or ""):find("other guilds")) end
 print("Options: registration, opening, account settings, moving and resetting the banner passed.")

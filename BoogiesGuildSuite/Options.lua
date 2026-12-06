@@ -117,6 +117,57 @@ local version = text("GameFontDisableSmall")
 version:SetPoint("LEFT", title, "RIGHT", 10, -2)
 
 ----------------------------------------------------------------------
+-- Report an issue: addons cannot open a browser, so the button shows the address of the repo's
+-- issues, selected, to copy.
+----------------------------------------------------------------------
+local ISSUES_URL = "https://github.com/alienvisa/Boogies-Guild-Suite/issues"
+local copy = CreateFrame("Frame", nil, panel, "BackdropTemplate")
+copy:SetSize(360, 62)
+copy:SetFrameLevel((panel:GetFrameLevel() or 0) + 20)
+if copy.SetBackdrop then
+    copy:SetBackdrop({ bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
+        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 12,
+        insets = { left = 3, right = 3, top = 3, bottom = 3 } })
+    copy:SetBackdropColor(0.08, 0.08, 0.08, 1)
+end
+copy:EnableMouse(true)
+copy:Hide()
+local field = CreateFrame("EditBox", nil, copy, "InputBoxTemplate")
+field:SetSize(326, 20)
+field:SetPoint("TOP", 4, -10)
+field:SetAutoFocus(false)
+field:SetFontObject("GameFontHighlightSmall")
+local hint = copy:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+hint:SetPoint("TOP", field, "BOTTOM", -4, -6)
+hint:SetText("Press Ctrl+C to copy, then paste it into your browser.")
+local function selectAddress()
+    field:SetText(ISSUES_URL)
+    field:SetFocus()
+    field:HighlightText()
+end
+-- The address cannot be changed: typing puts it back, selected.
+field:SetScript("OnTextChanged", function(_, typed) if typed then selectAddress() end end)
+local function close() copy:Hide() field:ClearFocus() end
+field:SetScript("OnEscapePressed", close)
+field:SetScript("OnEnterPressed", close)
+local report = button("Report an issue", 124, function()
+    if copy:IsShown() then close() return end
+    copy:Show()
+    selectAddress()
+end)
+report:SetHeight(22)
+report:SetPoint("LEFT", version, "RIGHT", 12, 2)
+copy:SetPoint("TOPRIGHT", report, "BOTTOMRIGHT", 0, -4)
+report:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetText("Report an issue")
+    GameTooltip:AddLine("Bugs and ideas go on the addon's GitHub page.", 1, 1, 1, true)
+    GameTooltip:Show()
+end)
+report:SetScript("OnLeave", function() GameTooltip:Hide() end)
+panel:SetScript("OnHide", close)
+
+----------------------------------------------------------------------
 -- Crafting banners: where they appear
 ----------------------------------------------------------------------
 local about = section("Crafting Banners", "Banners appear when a guildmate asks you to craft something, and when an order of yours is completed.", -58)
