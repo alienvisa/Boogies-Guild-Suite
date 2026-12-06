@@ -18,7 +18,7 @@ class PackageTests(unittest.TestCase):
     def test_stable_install_zip_preserves_source(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            for directory in ("BoogiesGuildSuite", "EVILRises", "scripts", ".github", "tests"):
+            for directory in ("BoogiesGuildSuite", "scripts", ".github", "tests"):
                 shutil.copytree(ROOT / directory, root / directory)
             for name in (".pkgmeta", ".gitignore", "README.md"):
                 shutil.copy2(ROOT / name, root)
@@ -48,8 +48,9 @@ class PackageTests(unittest.TestCase):
             with ZipFile(package.archive) as archive:
                 self.assertIn(b"## Version: 0.4.5", archive.read("BoogiesGuildSuite/BoogiesGuildSuite.toc"))
                 self.assertNotIn("BoogiesGuildSuite/Future.lua", archive.namelist())
-                self.assertIn(b"LoadOnDemand: 1", archive.read("EVILRises/EVILRises.toc"))
+                self.assertNotIn("BoogiesGuildSuite/wowlua.json", archive.namelist())
                 for name in archive.namelist():
+                    self.assertTrue(name.startswith("BoogiesGuildSuite/"), name)
                     self.assertFalse(
                         {".github", "scripts", "tests", "README.md", "AGENTS.md"} & set(name.split("/")),
                         name,

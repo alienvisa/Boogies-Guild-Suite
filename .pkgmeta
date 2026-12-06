@@ -2,13 +2,13 @@ package-as: BoogiesGuildSuite
 
 move-folders:
   BoogiesGuildSuite/BoogiesGuildSuite: BoogiesGuildSuite
-  BoogiesGuildSuite/EVILRises: EVILRises
 
 ignore:
   - .github
   - .gitignore
   - AGENTS.md
   - art
+  - BoogiesGuildSuite/wowlua.json
   - README.md
   - THEME.md
   - scripts
