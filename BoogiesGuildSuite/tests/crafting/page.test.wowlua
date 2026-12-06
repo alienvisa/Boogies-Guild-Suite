@@ -53,12 +53,8 @@ local function act(action: string, id: string)
     mock.nextFrame()
 end
 
--- The emulator hands the player's own guild messages back from its plain name, as it names every
--- sender of the player's realm; the addon tells its own echo by the name it makes of
--- UnitFullName, so here that has no realm either (fakes last one test).
-local function plainName()
-    mock.fake("UnitFullName", function(unit: any) if unit == "player" then return "Player", nil end return nil end)
-end
+-- The player's name without its realm, as the emulator echoes it (see support.plainName).
+local plainName = s.plainName
 
 @beforeEach
 local function each()

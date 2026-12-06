@@ -472,3 +472,15 @@ export function press(root: any, caption: string, button: string?): boolean
     mock.nextFrame()
     return true
 end
+
+-- The emulator hands the player's own guild messages back from its plain name ("Player"), as it
+-- names every sender of the player's realm, where the addon tells its own echo by the name it
+-- makes of UnitFullName ("Player Realm"). This makes that name plain too, so the echo is known for
+-- what it is. Fakes last one test: call it before login or the guild join, and before each test.
+export function plainName()
+    local real = UnitFullName
+    mock.fake("UnitFullName", function(unit: any)
+        if unit == "player" then return "Player", nil end
+        return real(unit)
+    end)
+end
