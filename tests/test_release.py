@@ -113,12 +113,11 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(upload.call_count, 2)
         github.releases.assert_called_once_with()
 
-    def test_published_release_without_receipt_cannot_be_the_version_baseline(self):
+    def test_published_release_without_metadata_cannot_be_the_version_baseline(self):
         github = Mock()
         github.releases.return_value = {
             'v0.4.5': {'draft': False, 'prerelease': False, 'assets': [
                 {'name': 'BoogiesGuildSuite-v0.4.5.zip', 'state': 'uploaded'},
-                {'name': 'release.json', 'state': 'uploaded'},
             ]},
         }
         with (
@@ -134,7 +133,7 @@ class ReleaseTests(unittest.TestCase):
         github.releases.return_value = {
             'v0.4.5': {'draft': False, 'prerelease': False, 'assets': [
                 {'name': name, 'state': 'uploaded'}
-                for name in ('EVILRises-v0.4.5.zip', 'release.json', 'curseforge-upload.json')
+                for name in ('EVILRises-v0.4.5.zip', 'release.json')
             ]},
         }
         with (
@@ -146,24 +145,41 @@ class ReleaseTests(unittest.TestCase):
         ):
             prepare(github, Path('unused'))
 
-    def test_publish_binds_the_receipt_to_the_tagged_commit(self):
+    def draft(self, directory, staged):
         github = Mock()
         github.release.return_value.tag = 'v0.5.0'
+        metadata = directory / 'release.json'
+        metadata.write_text(json.dumps({'releases': staged}), encoding='utf-8')
+        github.release.return_value.download.side_effect = [
+            directory / 'BoogiesGuildSuite-v0.5.0.zip', metadata,
+        ]
+        return github
+
+    def test_publish_makes_the_verified_draft_live(self):
         with tempfile.TemporaryDirectory() as folder:
             directory = Path(folder)
-            metadata = directory / 'release.json'
-            metadata.write_text(json.dumps({'releases': []}), encoding='utf-8')
-            github.release.return_value.download.side_effect = [
-                directory / 'BoogiesGuildSuite-v0.5.0.zip', metadata,
-            ]
-            package = Mock(interface=16001, sha256='b' * 64)
+            github = self.draft(directory, [])
+            package = Mock(sha256='b' * 64)
             package.metadata.return_value = {'releases': []}
             with (
-                patch.dict(os.environ, {'CF_PROJECT_ID': '1828614'}),
+                patch.dict(os.environ, {'GITHUB_STEP_SUMMARY': ''}),
                 patch('scripts.release.git', side_effect=['tagged-sha', 'new-head\ntagged-sha']),
                 patch('scripts.release.validate_archive', return_value=package),
-                patch('scripts.release.publish_curseforge') as upload,
             ):
-                publish(github, 'v0.5.0', '42', directory, 'publish-curseforge')
+                publish(github, 'v0.5.0', '42', directory)
         github.release.assert_called_once_with('42')
-        self.assertEqual(upload.call_args.args[3]['sourceCommit'], 'tagged-sha')
+        github.release.return_value.publish.assert_called_once_with()
+
+    def test_publish_refuses_a_draft_whose_metadata_does_not_match(self):
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            github = self.draft(directory, ['stale'])
+            package = Mock(sha256='b' * 64)
+            package.metadata.return_value = {'releases': []}
+            with (
+                patch('scripts.release.git', side_effect=['tagged-sha', 'new-head\ntagged-sha']),
+                patch('scripts.release.validate_archive', return_value=package),
+                self.assertRaisesRegex(ValueError, 'does not match'),
+            ):
+                publish(github, 'v0.5.0', '42', directory)
+        github.release.return_value.publish.assert_not_called()

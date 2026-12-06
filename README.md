@@ -111,10 +111,9 @@ merging. Protect `main` by restricting updates to the maintainers. Put any
 squash commit.
 
 After CI passes on `main`, the workflow builds and validates a versioned ZIP with
-BigWigs and stages it on a draft GitHub release. It uploads that exact ZIP to
-CurseForge and publishes the GitHub draft after validating the upload receipt
-and ZIP checksum. Set the `CF_PROJECT_ID` repository variable and the
-`CF_API_TOKEN` secret before enabling publishing.
+BigWigs and stages it on a draft GitHub release. It publishes the draft after
+checking the staged ZIP against its `release.json`. The workflow does not
+publish to CurseForge: upload the release ZIP there separately.
 
 Pushes to `main` trigger publishing after CI passes. The latest stable Git tag
 sets the version baseline. A Conventional Commit with `!` or a `BREAKING CHANGE:`
@@ -127,22 +126,10 @@ the source TOC is not updated after a release.
 
 ### Recovering a release
 
-Rerun the original release job. It reuses the staged ZIP and any valid
-`curseforge-upload.json` receipt. A push to `main` also resumes the pending
-release from its original tag before allocating another version. If staging
-never finished, the job rebuilds from that tagged commit.
-
-If the job reports an unconfirmed CurseForge upload, inspect the project's
-upload history, including pending files, and the run's **release-files** artifact:
-
-- If the artifact contains `curseforge-upload.json`, attach it to the draft and
-  rerun the job.
-- If CurseForge accepted the exact staged ZIP and the receipt was lost, verify
-  the file against the staged ZIP, add its numeric CurseForge file ID as `id`
-  to a copy of the draft's `curseforge-attempt.json`, and attach that copy as
-  `curseforge-upload.json`. Rerun the job.
-- If you confirm CurseForge accepted no file, remove `curseforge-attempt.json`
-  from the draft and rerun the job.
+Rerun the original release job. It reuses the staged ZIP. A push to `main` also
+resumes the pending release from its original tag before allocating another
+version. If staging never finished, the job rebuilds from that tagged commit.
+The run's **release-files** artifact keeps the ZIP and `release.json` either way.
 
 ## License
 
