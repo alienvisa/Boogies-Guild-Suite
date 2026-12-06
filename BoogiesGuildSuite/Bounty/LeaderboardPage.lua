@@ -27,7 +27,7 @@ local function build(left, right)
     local page = { week = true }
     local members = {}
     local heading = T.Text(left, 22, T.RED, true)
-    heading:SetPoint("TOPLEFT", 16, -14)
+    heading:SetPoint("TOPLEFT", T.HEADING_X, -14)
     heading:SetText("Leaderboard")
     local filters = T.Filters(left, { { "week", "This week" }, { "all", "All time" } }, function(key)
         page.week = key == "week"

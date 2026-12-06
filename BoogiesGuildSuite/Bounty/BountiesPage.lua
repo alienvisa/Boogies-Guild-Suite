@@ -85,7 +85,7 @@ local function build(left, right)
     -- The list
     ------------------------------------------------------------------
     local heading = T.Text(left, 22, T.RED, true)
-    heading:SetPoint("TOPLEFT", 16, -14)
+    heading:SetPoint("TOPLEFT", T.HEADING_X, -14)
     heading:SetText("Bounties")
     local post = T.Button(left, "Post a bounty", 120, function() page:Compose() end)
     post:SetPoint("TOPRIGHT", -14, -14)

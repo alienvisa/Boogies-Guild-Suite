@@ -211,7 +211,7 @@ end
 -- A heading, and a count across from it: the top of each list.
 function C.Heading(left, caption)
     local heading = T.Text(left, 22, T.RED, true)
-    heading:SetPoint("TOPLEFT", 16, -14)
+    heading:SetPoint("TOPLEFT", T.HEADING_X, -14)
     heading:SetText(caption)
     local count = T.Text(left, 10, T.FADED)
     count:SetPoint("TOPRIGHT", -16, -22)

@@ -256,6 +256,8 @@ function methods:IsVisible()
 end
 function methods:SetTexture(t) self.texture = t end
 function methods:SetAlpha(v) self.alpha = v end
+function methods:GetFrameLevel() return self.level or 1 end
+function methods:SetFrameLevel(v) self.level = v end
 function methods:CreateFontString() return widget("FontString", self) end
 function methods:CreateTexture() return widget("Texture", self) end
 local env = b.env
@@ -269,6 +271,8 @@ env.C_Item = { GetItemIconByID = function(id) return "icon" .. id end,
     end }
 env.ITEM_QUALITY_COLORS = { [1] = { r = 1, g = 1, b = 1 }, [3] = { r = 0, g = 0.4, b = 0.8 } }
 b.Crafting = { Compat = { IsSecret = function() return false end, Coins = function(c) return c .. "c" end } }
+-- The page is drawn with the boards' theme.
+setfenv(assert(loadfile("BoogiesGuildSuite/Bounty/Theme.lua")), env)("BoogiesGuildSuite", b)
 local page = widget("Frame")
 b.GuildBank.Build(page)
 page:Refresh()
@@ -303,7 +307,7 @@ for _, w in ipairs(widgets) do if w.kind == "EditBox" then search = w end end
 search.text = "cloth"
 search.scripts.OnTextChanged(search)
 assert(slotsWith()[1].dim.shown, "the sword does not match")
-assert(tabButtons[1].text:find("^Mats .*%(1%)") and tabButtons[2].text == "Gear" and not tabButtons[3].text:find("%("))
+assert(tabButtons[1].label.text:find("^Mats .*%(1%)") and tabButtons[2].label.text == "Gear" and not tabButtons[3].label.text:find("%("))
 assert(not tabButtons[1].dim.shown and tabButtons[2].dim.shown and tabButtons[3].dim.shown, "tabs without a match go dark")
 tabButtons[1].scripts.OnClick(tabButtons[1])
 for _, s in ipairs(slotsWith()) do
@@ -311,7 +315,9 @@ for _, s in ipairs(slotsWith()) do
 end
 search.text = ""
 search.scripts.OnTextChanged(search)
-assert(not slotsWith()[1].dim.shown and not tabButtons[2].dim.shown and tabButtons[1].text == "Mats")
+assert(not slotsWith()[1].dim.shown and not tabButtons[2].dim.shown and tabButtons[1].label.text == "Mats")
+-- The tab shown is lit, as a board's is.
+assert(tabButtons[1].glow.shown and not tabButtons[2].glow.shown)
 -- Before a character has been to the vault, the page says how to fill it.
 b.env.BoogiesGuildSuiteDB.bank["7"].view[b.name] = nil
 page:Refresh()

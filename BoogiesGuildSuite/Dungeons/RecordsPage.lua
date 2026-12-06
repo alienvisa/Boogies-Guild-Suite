@@ -52,7 +52,7 @@ D.Holders = holders
 local function build(left, right)
     local page = { week = false }
     local heading = T.Text(left, 22, T.RED, true)
-    heading:SetPoint("TOPLEFT", 16, -14)
+    heading:SetPoint("TOPLEFT", T.HEADING_X, -14)
     heading:SetText("Records")
     local filters = T.Filters(left, { { "all", "All time" }, { "week", "This week" } }, function(key)
         page.week = key == "week"
