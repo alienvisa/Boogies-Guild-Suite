@@ -30,6 +30,17 @@ class PublishTests(unittest.TestCase):
             published.upload(Mock(name="release.json"))
         github.command.assert_not_called()
 
+    def test_a_tag_is_reserved_as_an_annotated_tag(self):
+        github = Mock(repository="alienvisa/Boogies-Guild-Suite")
+        github.command.side_effect = ['{"sha": "tag-object"}', ""]
+        publish_release.GitHub.reserve(github, "v0.4.5", "commit-sha")
+        made, ref = github.command.call_args_list
+        self.assertEqual(made.args[1], "repos/alienvisa/Boogies-Guild-Suite/git/tags")
+        self.assertEqual(made.kwargs["payload"]["object"], "commit-sha")
+        self.assertEqual(made.kwargs["payload"]["tag"], "v0.4.5")
+        self.assertIn("sha=tag-object", ref.args)
+        self.assertIn("ref=refs/tags/v0.4.5", ref.args)
+
     def test_betas_and_alphas_are_prereleases(self):
         github = Mock()
         beta = publish_release.GitHubRelease(github, {

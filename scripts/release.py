@@ -110,6 +110,11 @@ def build_at_tag(tag, directory):
         git("clone", "--quiet", "--no-checkout", ".", str(checkout))
         git("-C", str(checkout), "remote", "set-url", "origin", git("remote", "get-url", "origin"))
         git("-C", str(checkout), "checkout", "--quiet", "--detach", f"refs/tags/{tag}")
+        # BigWigs names the ZIP after one tag of HEAD: with a release cut from an alpha's or beta's
+        # commit it could take theirs, so only this tag is left on the commit.
+        for other in git("-C", str(checkout), "tag", "--points-at", "HEAD").splitlines():
+            if other != tag:
+                git("-C", str(checkout), "tag", "--delete", other)
         return build_archive(checkout, tag, directory)
 
 

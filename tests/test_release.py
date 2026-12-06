@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from scripts.release import bump, prepare, publish, release_level
+from scripts.release import build_at_tag, bump, prepare, publish, release_level
 
 
 class ReleaseTests(unittest.TestCase):
@@ -94,6 +94,37 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(version('beta'), 'v0.6.0-beta.2')
             self.assertEqual(version('alpha'), 'v0.6.0-alpha.1')
             self.assertEqual(version('release'), 'v0.6.0')
+
+    def test_the_packaging_copy_holds_only_the_tag_being_built(self):
+        with tempfile.TemporaryDirectory() as repo:
+            def git(*args):
+                subprocess.run(['git', *args], cwd=repo, check=True, capture_output=True)
+
+            git('init')
+            git('config', 'user.email', 'test@example.com')
+            git('config', 'user.name', 'Release Test')
+            git('remote', 'add', 'origin', 'https://example.invalid/repo.git')
+            git('commit', '--allow-empty', '-m', 'feat: board')
+            git('tag', 'v0.6.0-alpha.1')
+            git('tag', 'v0.6.0-beta.1')
+            git('tag', 'v0.6.0')
+            seen = {}
+
+            def build(checkout, tag, _directory):
+                seen[tag] = subprocess.check_output(
+                    ['git', 'tag', '--points-at', 'HEAD'], cwd=checkout, text=True,
+                ).split()
+
+            cwd = os.getcwd()
+            os.chdir(repo)
+            try:
+                with patch('scripts.release.build_archive', side_effect=build):
+                    build_at_tag('v0.6.0', Path(repo) / '.release')
+            finally:
+                os.chdir(cwd)
+            self.assertEqual(seen, {'v0.6.0': ['v0.6.0']})
+            left = subprocess.check_output(['git', 'tag'], cwd=repo, text=True).split()
+            self.assertEqual(sorted(left), ['v0.6.0', 'v0.6.0-alpha.1', 'v0.6.0-beta.1'])
 
     def test_successor_resumes_the_pending_draft_from_its_tag(self):
         github = Mock()
