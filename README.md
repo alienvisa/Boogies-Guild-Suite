@@ -1,5 +1,4 @@
 <p align="center">
-  <img src="art/logo-512.png" alt="Boogie's Guild Suite logo" width="140">
   <img src="art/bgs-wordmark.png" alt="BGS: Boogie's Guild Suite" width="520">
 </p>
 
