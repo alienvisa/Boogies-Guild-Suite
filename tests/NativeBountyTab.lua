@@ -181,7 +181,7 @@ SetItemRef("spell:2329:0","[Elixir]","RightButton")
 SetItemRef("item:2329:0","[Elixir]","LeftButton")
 SetItemRef("spell:999:0","[Other]","LeftButton")
 assert(b.recipe==nil)
--- An order link, or a click on its banner, opens that order, but not in combat.
+-- An order link, or a click on its banner, opens that order, in combat too.
 h:UpdateSelectedClubInfo(5)
 SetItemRef("addon:BoogiesGuildSuite:order:6B10C0A8B5A01","[View order]","LeftButton")
 assert(b.order=="6B10C0A8B5A01" and b.crafts:IsShown() and craftTab.checked and b.recipe==nil and not b.printed)
@@ -193,19 +193,22 @@ b.ShowOrder("gone")
 assert(b.order=="gone" and b.printed:find("no longer"))
 combat,b.order=true,nil
 b.ShowOrder("later")
-assert(b.order==nil and b.printed:find("combat"))
--- Nor does the Bounty Board open in combat, unless it is up already.
+assert(b.order=="later")
+-- The Bounty Board and the Guild Bank open in combat too.
 h:SetDisplayMode("roster")
 b.printed=nil
 SlashCmdList.BOOGIESGUILDSUITE("")
-assert(not b.bounty:IsShown() and b.printed:find("leave combat"))
-combat=false
-SlashCmdList.BOOGIESGUILDSUITE("")
-assert(b.bounty:IsShown())
-combat=true
-b.printed=nil
+assert(b.bounty:IsShown() and not b.printed)
+SlashCmdList.BOOGIESGUILDSUITE("bank")
+assert(b.bank:IsShown() and not b.bounty:IsShown())
 SlashCmdList.BOOGIESGUILDSUITE("")
 assert(b.bounty:IsShown() and not b.printed)
+-- But the window itself an addon may not open in combat: it says so, and leaves it closed.
+h:Hide()
+b.bounty:Hide()
+SlashCmdList.BOOGIESGUILDSUITE("")
+assert(not h:IsShown() and not b.bounty:IsShown() and b.printed:find("once the guild window is open"))
+h:Show()
 combat=false
 SlashCmdList.BOOGIESGUILDSUITE("banner")
 assert(b.previewed)

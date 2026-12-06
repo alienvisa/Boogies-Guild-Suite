@@ -238,18 +238,21 @@ events:SetScript("OnEvent",function(self)
 end)
 -- Shows a board's page in the guild window, opening the window when needed: get() returns the page,
 -- which exists once the window does; `label` names the board for the messages. Says whether the
--- page is up.
+-- page is up. In combat too, but only in a guild window already open: the client does not let an
+-- addon open the window itself in combat.
 local function showHost(get, label)
     if get() and get():IsShown() then return true end
-    if InCombatLockdown() then
-        board.Crafting:Print(label .. " can be opened once you leave combat.")
-        return false
-    end
     if not IsInGuild() then
         board.Crafting:Print(label .. " opens in the guild window: join a guild to use it.")
         return false
     end
-    if not CommunitiesFrame or not CommunitiesFrame:IsShown() then ToggleGuildFrame() end
+    if not CommunitiesFrame or not CommunitiesFrame:IsShown() then
+        if InCombatLockdown() then
+            board.Crafting:Print(label .. " can be opened in combat once the guild window is open.")
+            return false
+        end
+        ToggleGuildFrame()
+    end
     attach()
     local id, which = C_Club.GetGuildClubId(), get()
     if not (host and host:IsShown() and id and which) then return false end
@@ -285,22 +288,9 @@ local function showBoard(info, recipe, order, crafting)
     end
 end
 -- Opens the Guild Bank page in the guild window.
-function board.ShowGuildBank()
-    if InCombatLockdown() or not IsInGuild() then return end
-    if not CommunitiesFrame or not CommunitiesFrame:IsShown() then ToggleGuildFrame() end
-    attach()
-    local id = C_Club.GetGuildClubId()
-    if host and host:IsShown() and id then
-        host:SelectClub(id)
-        open(bankPage)
-    end
-end
+function board.ShowGuildBank() showHost(function() return bankPage end, "The Guild Bank") end
 -- Opens one craft order, from its banner or its chat link.
 function board.ShowOrder(id)
-    if InCombatLockdown() then
-        board.Crafting:Print("The order can be opened once you leave combat.")
-        return
-    end
     showBoard(nil, nil, id)
 end
 -- A recipe link clicked in chat opens that recipe, ready to order, and an order link opens the
