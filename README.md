@@ -91,7 +91,7 @@ If a guildmate runs a newer version than you, a reminder to update appears in yo
 
 ## Download and install
 
-[Download the ZIP from GitHub Releases](https://github.com/alienvisa/Boogies-Guild-Suite/releases/latest). With the game closed, unzip it into `World of Warcraft/_forever_/Interface/AddOns/`, replacing what is there. It holds two folders: `BoogiesGuildSuite`, the addon, and `EVILRises`, which only carries over the saved data of the old addon and can be deleted afterwards. Enable **Boogie's Guild Suite** in the character screen's AddOns list. If you used Zug and The Zugs, leave it enabled for one login so its data can be taken over.
+[Download the ZIP from GitHub Releases](https://github.com/alienvisa/Boogies-Guild-Suite/releases/latest). With the game closed, unzip it into `World of Warcraft/_forever_/Interface/AddOns/`, replacing what is there. Enable **Boogie's Guild Suite** in the character screen's AddOns list. If you used EVIL Rises or Zug and The Zugs, leave it installed for one login so its data can be taken over; it is switched off then.
 
 Found a bug or have an idea? [Open an issue on GitHub](https://github.com/alienvisa/Boogies-Guild-Suite/issues).
 
