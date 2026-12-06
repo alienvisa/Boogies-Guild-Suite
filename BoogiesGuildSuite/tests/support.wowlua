@@ -252,3 +252,82 @@ export function version(v: string)
         return real(name, field)
     end)
 end
+
+-- The widgets under `root` (its regions and children, depth first), `root` included.
+export function widgets(root: any): any[]
+    local out: any[] = {}
+    local function walk(w: any)
+        out[#out + 1] = w
+        if w.GetRegions then
+            for _, r in ipairs({ w:GetRegions() }) do
+                out[#out + 1] = r
+            end
+        end
+        if w.GetChildren then
+            for _, c in ipairs({ w:GetChildren() }) do
+                walk(c)
+            end
+        end
+    end
+    walk(root)
+    return out
+end
+
+local function textOf(w: any): string?
+    if type(w.GetText) ~= "function" then
+        return nil
+    end
+    local ok, t = pcall(w.GetText, w)
+    if ok and type(t) == "string" then
+        return t
+    end
+    return nil
+end
+
+-- The first widget under `root` whose text is `caption` (or contains it, with `partial`).
+export function byText(root: any, caption: string, partial: boolean?): any
+    for _, w in ipairs(widgets(root)) do
+        local t = textOf(w)
+        if t and (t == caption or (partial and t:find(caption, 1, true))) then
+            return w
+        end
+    end
+    return nil
+end
+
+-- Whether a shown widget under `root` says `caption` (or a text containing it).
+export function says(root: any, caption: string): boolean
+    for _, w in ipairs(widgets(root)) do
+        local t = textOf(w)
+        if t and t:find(caption, 1, true) and w:IsShown() then
+            return true
+        end
+    end
+    return false
+end
+
+-- The widgets under `root` of a type ("Slider", "CheckButton", "EditBox").
+export function ofType(root: any, kind: string): any[]
+    local out: any[] = {}
+    for _, w in ipairs(widgets(root)) do
+        if w.GetObjectType and w:GetObjectType() == kind then
+            out[#out + 1] = w
+        end
+    end
+    return out
+end
+
+-- The frame among all the client's frames that holds a text `caption` and passes `test`.
+export function frameWith(caption: string, test: ((f: any) -> boolean)?): any
+    for _, f in ipairs(mock.frames()) do
+        local ok, kind = pcall(function() return f:GetObjectType() end)
+        if ok and kind == "Frame" and (test == nil or test(f)) then
+            for _, r in ipairs({ f:GetRegions() }) do
+                if textOf(r) == caption then
+                    return f
+                end
+            end
+        end
+    end
+    return nil
+end
