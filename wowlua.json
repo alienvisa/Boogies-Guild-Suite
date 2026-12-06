@@ -1,0 +1,30 @@
+{
+  "$schema": "https://raw.githubusercontent.com/DomenikIrrgang/wowlua/main/schema/wowlua-0.1.json",
+  "compat": {
+    "packager-keywords": false,
+    "line-endings": "crlf",
+    "package-as": "BoogiesGuildSuite"
+  },
+  "workspace": {
+    "members": [
+      "BoogiesGuildSuite",
+      "EVILRises"
+    ]
+  },
+  "build": {
+    "exclude": [
+      ".github/**",
+      ".gitignore",
+      ".gitignore/**",
+      "AGENTS.md",
+      "AGENTS.md/**",
+      "art/**",
+      "README.md",
+      "README.md/**",
+      "THEME.md",
+      "THEME.md/**",
+      "scripts/**",
+      "tests/**"
+    ]
+  }
+}
