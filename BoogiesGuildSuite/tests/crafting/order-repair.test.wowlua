@@ -1,0 +1,218 @@
+-- Order messages lost on the way come back from summaries: the player as author and as bystander
+-- asks scripted guildmates for orders their summaries hold in another state, and answers for its
+-- own (tests/OrderRepair.lua in plain Lua).
+import test, beforeAll, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "../support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ timeout = 120 })
+
+local O: any
+local a: s.Mate     -- an author
+local b: s.Mate     -- a crafter
+local RECIPE = 2329
+local item: number
+
+@beforeAll
+local function setup()
+    O = addon.Crafting.CraftOrders
+    s.freshGuild()
+    a = s.guildmate("First", "Lemon")
+    b = s.guildmate("Second", "Lemon")
+    s.send(a, "craftorder", "ask", {})
+    s.send(b, "craftorder", "ask", {})
+    mock.waitSeconds(12)
+    item = addon.Crafting.ProfCatalog.recipes[RECIPE][addon.Crafting.ProfCatalog.F.out]
+    s.clearSent()
+end
+
+local function copy(o: any, changes: any): any
+    local out: any = {}
+    for k, v in pairs(o) do out[k] = v end
+    for k, v in pairs(changes) do out[k] = v end
+    return out
+end
+
+-- The summary line of `o` as `changes` would leave it.
+local function line(o: any, changes: any): any
+    local c = copy(o, changes)
+    return { c.id, c.at or 0, c.st, c.cr or false, c.to or false, c.acc or false }
+end
+
+-- The ids the player asked `mate` for since the last look.
+local function asked(mate: s.Mate): string[]
+    mock.waitSeconds(1)
+    local ids: string[] = {}
+    for _, m in ipairs(s.only(s.sent(), "craftorder", "get")) do
+        if m.channel == "WHISPER" and m.target == mate.sender then
+            for _, id in ipairs(m.m.p.l) do ids[#ids + 1] = id end
+        end
+    end
+    return ids
+end
+
+-- A guildmate's order heard by the player, as a bystander.
+local function theirs(mate: s.Mate, n: number, to: string?): any
+    local t = GetServerTime()
+    local id = "r" .. mate.first .. n .. t
+    s.send(mate, "craftorder", "new", { id = id, item = item, n = n, mode = "own", tip = 0, to = to, ts = t, at = t })
+    mock.nextFrame()
+    return O:Get(id)
+end
+
+@test("an acceptance lost on the way to the author comes back from the crafter's summary")
+local function lostToAuthor()
+    local o = O:Place(item, { recipe = RECIPE, n = 1, mode = "mats" })
+    mock.waitSeconds(2)
+    local t = GetServerTime() + 1
+    s.send(b, "craftorder", "sum", { l = { line(o, { st = "accepted", cr = b.name, at = t, acc = t }) } })
+    expect(asked(b)).toEqual({ o.id })
+    s.send(b, "craftorder", "fix", { l = { copy(o, { st = "accepted", cr = b.name, at = t, acc = t }) } }, { to = s.me(), whisper = true })
+    expect(O:Get(o.id).st).toBe("accepted")
+    expect(O:Get(o.id).cr).toBe(b.name)
+    -- A summary that matches asks for nothing.
+    s.send(b, "craftorder", "sum", { l = { line(O:Get(o.id), {}) } })
+    expect(#asked(b)).toBe(0)
+end
+
+@test("materials and completion lost to a bystander are replayed in order")
+local function lostToBystander()
+    local o = theirs(a, 1)
+    expect(o).never.toBeNil()
+    local t = GetServerTime()
+    s.send(b, "craftorder", "acc", { id = o.id, at = t })
+    expect(O:Get(o.id).st).toBe("accepted")
+    local done = copy(O:Get(o.id), { st = "done", at = t + 5, mode = "mats" })
+    s.send(b, "craftorder", "sum", { l = { line(done, {}) } })
+    expect(asked(b)).toEqual({ o.id })
+    s.send(b, "craftorder", "fix", { l = { done } }, { to = s.me(), whisper = true })
+    expect(O:Get(o.id).st).toBe("done")
+end
+
+@test("a release lost to a bystander: the crafter still speaks for the order it gave back")
+local function release()
+    local o = theirs(a, 2)
+    local t = GetServerTime()
+    s.send(b, "craftorder", "acc", { id = o.id, at = t })
+    expect(O:Get(o.id).cr).toBe(b.name)
+    mock.advanceTime(5)
+    local back = copy(O:Get(o.id), { st = "open", cr = false, acc = false, at = t + 5, relBy = b.name })
+    back.cr, back.acc = nil, nil
+    s.send(b, "craftorder", "sum", { l = { line(back, {}) } })
+    expect(asked(b)).toEqual({ o.id })
+    s.send(b, "craftorder", "fix", { l = { back } }, { to = s.me(), whisper = true })
+    expect(O:Get(o.id).st).toBe("open")
+    expect(O:Get(o.id).cr).toBeNil()
+end
+
+@test("a decline lost to a bystander comes back from the one who declined, not from the author")
+local function decline()
+    local o = theirs(a, 1, b.name)
+    expect(o.to).toBe(b.name)
+    mock.advanceTime(5)
+    local t = GetServerTime()
+    local declined = copy(O:Get(o.id), { at = t })
+    declined.to = nil
+    s.send(a, "craftorder", "fix", { l = { declined } }, { to = s.me(), whisper = true })
+    expect(O:Get(o.id).to).toBe(b.name)
+    s.send(b, "craftorder", "fix", { l = { declined } }, { to = s.me(), whisper = true })
+    expect(O:Get(o.id).to).toBeNil()
+end
+
+@test("a cancellation lost to the player comes back from the author's summary")
+local function cancel()
+    local o = theirs(a, 3)
+    mock.advanceTime(5)
+    local gone = copy(O:Get(o.id), { st = "cancelled", at = GetServerTime() })
+    s.send(a, "craftorder", "sum", { l = { line(gone, {}) } })
+    expect(asked(a)).toEqual({ o.id })
+    s.send(a, "craftorder", "fix", { l = { gone } }, { to = s.me(), whisper = true })
+    expect(O:Get(o.id).st).toBe("cancelled")
+end
+
+@test("a new order lost to the player arrives from its author's summary")
+local function lostNew()
+    local t = GetServerTime()
+    local o = { id = "lost" .. t, who = a.name, item = item, n = 1, mode = "own", tip = 0, st = "open", ts = t, at = t }
+    s.send(a, "craftorder", "sum", { l = { line(o, {}) } })
+    expect(asked(a)).toEqual({ o.id })
+    s.send(a, "craftorder", "fix", { l = { o } }, { to = s.me(), whisper = true })
+    expect(O:Get(o.id)).never.toBeNil()
+    expect(O:Get(o.id).st).toBe("open")
+end
+
+@test("two crafters accepted at once and the player heard the later: the earlier keeps it, on its own word")
+local function race()
+    local c = s.guildmate("Third", "Lemon")
+    local o = theirs(a, 6)
+    local t = GetServerTime()
+    mock.advanceTime(5)
+    s.send(c, "craftorder", "acc", { id = o.id, at = t + 5 })
+    expect(O:Get(o.id).cr).toBe(c.name)
+    mock.advanceTime(O.TAKEOVER + 10)
+    local winner = copy(O:Get(o.id), { cr = b.name, acc = t, at = t, st = "accepted" })
+    -- The author's word does not settle it...
+    s.send(a, "craftorder", "fix", { l = { winner } }, { to = s.me(), whisper = true })
+    expect(O:Get(o.id).cr).toBe(c.name)
+    -- ...the winner's does.
+    s.send(b, "craftorder", "sum", { l = { line(winner, {}) } })
+    expect(asked(b)).toEqual({ o.id })
+    s.send(b, "craftorder", "fix", { l = { winner } }, { to = s.me(), whisper = true })
+    expect(O:Get(o.id).cr).toBe(b.name)
+    expect(O:Get(o.id).st).toBe("accepted")
+end
+
+@test("a difference replaying cannot settle is asked about a few times, then no more")
+local function capped()
+    local o = theirs(a, 4)
+    local t = GetServerTime()
+    s.send(b, "craftorder", "acc", { id = o.id, at = t })
+    local mine = O:Get(o.id)
+    mine.st, mine.at = "done", 0
+    local n = 0
+    for _ = 1, 6 do
+        mock.advanceTime(O.REASK_AFTER + 1)
+        s.send(b, "craftorder", "sum", { l = { line(mine, { st = "accepted", at = t }) } })
+        n = n + #asked(b)
+    end
+    expect(n).toBeGreaterThan(0)
+    expect(n <= O.ASK_TIMES).toBe(true)
+end
+
+@test("asked for an order it placed, the player answers with it, by whisper")
+local function answers()
+    local o = O:Place(item, { recipe = RECIPE, n = 2, mode = "own" })
+    mock.waitSeconds(2)
+    s.clearSent()
+    s.send(b, "craftorder", "get", { l = { o.id, "nobody's" } }, { to = s.me(), whisper = true })
+    mock.waitSeconds(10)
+    local fixes = s.only(s.sent(), "craftorder", "fix")
+    expect(#fixes).toBe(1)
+    expect(fixes[1].channel).toBe("WHISPER")
+    expect(fixes[1].target).toBe(b.sender)
+    expect(#fixes[1].m.p.l).toBe(1)
+    expect(fixes[1].m.p.l[1].id).toBe(o.id)
+end
+
+@test("summaries, requests and answers are new-format only, and order actions do not wait behind bulk")
+local function formats()
+    local prios = s.priorities()
+    local o = O:Place(item, { recipe = RECIPE, n = 1, mode = "own" })
+    O:PublishSummary()
+    O:Act(o.id, "cancel")
+    mock.waitSeconds(2)
+    local seen = 0
+    for _, p in ipairs(prios) do
+        if p.prefix == "EVRSync2" or p.prefix == "EVRSyncZ" then
+            expect(p.prio).toBe("NORMAL")
+            seen = seen + 1
+        end
+    end
+    expect(seen).toBeGreaterThan(2)
+    for _, m in ipairs(s.sent()) do
+        if m.prefix == "EVRCrafts1" then expect(m.m[3] ~= "sum").toBe(true) end
+    end
+end

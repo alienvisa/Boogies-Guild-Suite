@@ -24,7 +24,9 @@ local function build(left, right)
     resets:SetPoint("TOPRIGHT", -16, -52)
     resets:SetJustifyH("RIGHT")
 
-    local COLS = { { "#", 20 }, { "Dungeons", 196 }, { "Raids", 246 }, { "Kills", 282 } }
+    -- Column centres, clear of the names on the left and the deaths on the right.
+    local CENTRES = { 184, 234, 270 }
+    local COLS = { { "#", 20 }, { "Dungeons", CENTRES[1] }, { "Raids", CENTRES[2] }, { "Kills", CENTRES[3] } }
     for _, col in ipairs(COLS) do
         local fs = T.Text(left, 9, T.FADED)
         fs:SetPoint("TOP", left, "TOPLEFT", col[2] + 6, -80)
@@ -62,7 +64,7 @@ local function build(left, right)
         r.raids = T.Text(r, 12, T.INK)
         r.kills = T.Text(r, 12, T.INK)
         for i, fs in ipairs({ r.cleared, r.raids, r.kills }) do
-            fs:SetPoint("CENTER", r, "LEFT", ({ 196, 246, 282 })[i], 0)
+            fs:SetPoint("CENTER", r, "LEFT", CENTRES[i], 0)
             fs:SetJustifyH("CENTER")
         end
         r.deaths = T.Text(r, 12, T.INK)

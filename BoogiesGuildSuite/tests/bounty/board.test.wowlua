@@ -1,0 +1,240 @@
+-- The Bounty Board in the guild window: posting from the target, a guildmate's kill fulfilling it,
+-- paying, backing a guildmate's bounty, the leaderboard, memory, shame and kudos, and the bounty
+-- banner (tests/Board.lua in plain Lua).
+import test, beforeAll, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "../support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ timeout = 120 })
+
+local W: any
+local L: any
+local me: string
+local post: any
+local key: string
+
+local function root(): any return W.Frame() end
+local function page(): any return W.pages[W.Current()] end
+local function find(caption: string): any return s.shown(root(), caption) end
+local function says(pattern: string): boolean return s.shownLike(root(), pattern) ~= nil end
+local clickable = s.clickable
+local function click(caption: string, button: string?)
+    expect(s.press(root(), caption, button)).toBe(true)
+end
+local function boxOfWidth(width: number): any
+    for _, w in ipairs(s.widgets(root())) do
+        if w:GetObjectType() == "EditBox" and w:IsVisible() and math.floor(w:GetWidth() + 0.5) == width then return w end
+    end
+    return nil
+end
+local function setText(box: any, text: string)
+    box:SetText(text)
+end
+
+@beforeAll
+local function setup()
+    W = addon.Window
+    L = addon.Ledger
+    me = s.me()
+    s.freshGuild()
+    s.guildmate("Tobias", "Greaves")
+    mock.waitSeconds(3)
+    SlashCmdList.BOOGIESGUILDSUITE("")
+    mock.nextFrame()
+end
+
+@test("the board opens in the guild window on its bounties, with its tabs")
+local function opens()
+    expect(W:IsVisible()).toBe(true)
+    expect(W.Current()).toBe("bounties")
+    for _, label in ipairs({ "Bounties", "Leaderboard", "Memory", "Shame", "Kudos" }) do
+        expect(find(label)).never.toBeNil()
+    end
+    expect(find("No open bounties.")).never.toBeNil()
+    expect(find("Choose a bounty to see its poster.")).never.toBeNil()
+end
+
+@test("posting a bounty on the target, its poster, and an empty form")
+local function posting()
+    click("Post a bounty")
+    expect(find("Post a Bounty")).never.toBeNil()
+    local foe = mock.spawnUnit({ name = "Mordrek", lastName = "Ironhide", player = true, class = "ROGUE", race = "Orc", sex = 2,
+        reaction = "hostile", level = 60 })
+    mock.player:target(foe)
+    click("Use target")
+    expect(page().target:GetText()).toBe("Mordrek Ironhide")
+    setText(boxOfWidth(70), "50")
+    click("Post bounty")
+    post = addon.Records()[me].posts[1]
+    expect(post).never.toBeNil()
+    expect(post.target).toBe("Mordrek Ironhide")
+    expect(post.copper).toBe(500000)
+    expect(post.faction).toBe("Horde")
+    expect(post.class).toBe("Rogue")
+    expect(post.race).toBe("Orc")
+    expect(find("WANTED")).never.toBeNil()
+    expect(find("Withdraw")).never.toBeNil()
+    mock.player:target(nil)
+    click("Post a bounty")
+    click("Post bounty")
+    expect(find("Enter a bounty target name.")).never.toBeNil()
+    click("Cancel")
+end
+
+@test("a guildmate's kill fulfills it, and the player marks their part paid")
+local function fulfilled()
+    local now = GetServerTime()
+    expect(L.Import("Tobias Greaves", { rev = now, claims = { { t = "Mordrek Ironhide", p = me, pt = post.time, c = 500000, at = now - 60,
+        z = "Felwood", cl = "Rogue", m = "kos", r = "" } }, tot = { n = 1, c = 500000 }, pvp = { k = 3, d = 1, w = addon.Week(now), wk = 3, wd = 1, s = 2 } })).toBeTruthy()
+    addon.Hunt.Settle()
+    expect(#addon.Records()[me].posts).toBe(0)
+    key = L.BountyKey(me, post.time, "Mordrek Ironhide")
+    W.Open("bounties", key)
+    mock.nextFrame()
+    expect(page().filter).toBe("done")
+    expect(page().bounty.key).toBe(key)
+    expect(find("Whisper Tobias")).never.toBeNil()
+    expect(find("Withdraw")).toBeNil()
+    expect(says("not paid")).toBe(true)
+    click("Mark paid")
+    expect(says("sent, not yet confirmed")).toBe(true)
+    expect(L.Payments(L.Claimed()[key])[1].paid).toBeTruthy()
+end
+
+@test("a guildmate's open bounty: the player adds gold to it, sees where it was last seen, and takes it back")
+local function backing()
+    local now = GetServerTime()
+    addon.Records()["Tobias Greaves"] = { rev = now, posts = { { target = "Grim Fang", time = now - 30, copper = 100000, reason = "",
+        mode = "kos", faction = "Horde", class = "Warrior" } } }
+    local fang = L.BountyKey("Tobias Greaves", now - 30, "Grim Fang")
+    W.Open("bounties", fang)
+    mock.nextFrame()
+    expect(page().bounty.key).toBe(fang)
+    expect(find("Take back")).toBeNil()
+    click("Add gold")
+    setText(boxOfWidth(50), "25")
+    click("Add")
+    expect(L.MyBack(fang)).toBe(250000)
+    expect(find("Take back")).never.toBeNil()
+    L.Saw(fang, 1448, 250, 500, "Felwood")
+    W:Refresh()
+    expect(says("Felwood")).toBe(true)
+    expect(find("Map")).never.toBeNil()
+    click("Take back")
+    expect(L.MyBack(fang)).toBeFalsy()
+    addon.Records()["Tobias Greaves"] = nil
+    W:Refresh()
+end
+
+@test("withdrawing one's own open bounty")
+local function withdraw()
+    click("Post a bounty")
+    page().target:SetText("Sable Rook")
+    setText(boxOfWidth(70), "1")
+    click("Post bounty")
+    expect(#addon.Records()[me].posts).toBe(1)
+    click("Withdraw")
+    expect(#addon.Records()[me].posts).toBe(0)
+end
+
+@test("the leaderboard ranks the guildmate's kills, this week and all time")
+local function leaderboard()
+    click("Leaderboard")
+    expect(W.Current()).toBe("leaderboard")
+    expect(find("Tobias Greaves")).never.toBeNil()
+    expect(find("#1 THIS WEEK")).never.toBeNil()
+    expect(find("2 kills without dying")).never.toBeNil()
+    click("ALL TIME")
+    expect(find("#1 ALL TIME")).never.toBeNil()
+end
+
+@test("memory: who the player killed and who killed them, and a bounty on a nemesis")
+local function memory()
+    addon.PvP.Record("kill", { key = "mordrek ironhide", name = "Mordrek Ironhide", class = "Rogue", race = "Orc", level = 60, faction = "Horde" })
+    addon.PvP.Record("death", { key = "vex mora", name = "Vex Mora", class = "Priest" })
+    addon.PvP.Record("death", { key = "vex mora", name = "Vex Mora", class = "Priest" })
+    click("Memory")
+    expect(find("YOUR RECORD")).never.toBeNil()
+    expect(find("Vex Mora")).never.toBeNil()
+    click("KILLED ME")
+    click("Vex Mora")
+    expect(find("NEMESIS")).never.toBeNil()
+    click("Post a bounty")
+    expect(W.Current()).toBe("bounties")
+    expect(page().target:GetText()).toBe("Vex Mora")
+    click("Cancel")
+end
+
+@test("shame and kudos: a reason is needed, an enemy cannot be shamed, and notes can be removed")
+local function notes()
+    click("Shame")
+    expect(find("Nobody is on the list.")).never.toBeNil()
+    click("Shame a player")
+    local friend = mock.spawnUnit({ name = "Grim", lastName = "Smith", player = true, class = "WARRIOR", race = "Dwarf", sex = 3,
+        reaction = "friendly", level = 60 })
+    mock.player:target(friend)
+    click("Use target")
+    expect(page().target:GetText()).toBe("Grim Smith")
+    click("Add to shame list")
+    expect(find("Give a reason.")).never.toBeNil()
+    page().reason:SetText("Ninja looted the chest")
+    click("Add to shame list")
+    expect(#L.Notes("shame")).toBe(1)
+    expect(find("\"Ninja looted the chest\"")).never.toBeNil()
+    expect(L.Notes("shame")[1].note.ra).toBe("Dwarf")
+    click("Shame a player")
+    local foe = mock.spawnUnit({ name = "Vex", lastName = "Mora", player = true, class = "PRIEST", race = "Orc", reaction = "hostile", level = 60 })
+    mock.player:target(foe)
+    click("Use target")
+    expect(find("Only players of your own faction.")).never.toBeNil()
+    click("Cancel")
+    click("Remove")
+    expect(#L.Notes("shame")).toBe(0)
+    mock.player:target(nil)
+    click("Kudos")
+    click("Give kudos")
+    page().target:SetText("Kind Healer")
+    page().reason:SetText("Rezzed us all")
+    click("Add to kudos list")
+    expect(#L.Notes("kudos")).toBe(1)
+end
+
+@test("the bounty banner: hold and size within bounds, and a click opens its bounty")
+local function banner()
+    local B = addon.BountyBanner
+    addon.Options.Set("bountyHold", 0)
+    expect(B.Hold()).toBe(B.HOLD_MIN)
+    addon.Options.Set("bountyHold", 100)
+    addon.Options.Set("bountyScale", 0.1)
+    expect(B.Hold()).toBe(B.HOLD_MAX)
+    expect(B.Scale()).toBe(B.SCALE_MIN)
+    addon.Options.Set("bountyHold", nil)
+    addon.Options.Set("bountyScale", nil)
+    W.Close()
+    -- The banner from when the bounty was fulfilled is still up: dismissed, the next one shows.
+    local owed = s.shownWithText("YOUR BOUNTY WAS FULFILLED")
+    expect(owed).never.toBeNil()
+    expect(s.shownWithText("Tobias Greaves killed Mordrek Ironhide")).never.toBeNil()
+    while owed and not clickable(owed) do owed = owed:GetParent() end
+    mock.click(owed, "RightButton")
+    mock.nextFrame()
+    expect(W:IsVisible()).toBe(false)
+    addon.Hunt.Notify("claim", { foe = { key = "x", name = "Sable Rook" }, copper = 100, posters = { "A", "B", "C" }, key = key })
+    mock.nextFrame()
+    local claim = s.shownWithText("BOUNTY FULFILLED")
+    expect(claim).never.toBeNil()
+    expect(s.shownWithText("You killed Sable Rook")).never.toBeNil()
+    while claim and not clickable(claim) do claim = claim:GetParent() end
+    mock.click(claim)
+    mock.nextFrame()
+    expect(W:IsVisible()).toBe(true)
+    expect(page().bounty.key).toBe(key)
+    B.Move(true)
+    expect(B.Moving()).toBe(true)
+    expect(s.shownWithText("Drag me into place")).never.toBeNil()
+    B.Move(false)
+    expect(B.Moving()).toBe(false)
+end

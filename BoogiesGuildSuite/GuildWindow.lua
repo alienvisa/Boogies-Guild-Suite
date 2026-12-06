@@ -7,12 +7,12 @@ local sides = {"ChatTab","RosterTab","GuildBenefitsTab","GuildInfoTab","GuildPre
 -- room and cover the communities sidebar too. The side tabs stay visible to switch back.
 local infoChildren = {"GuildDetailsFrame","GuildLogButton","CommunitiesControlFrame"}
 local restoreShown = {}
--- The window's own corner, the guild's emblem in its metal ring, and the metal edge it belongs to
--- draw over the window's content. The pages go above the window, so these are raised above the page
+-- The window's own corner, the guild's emblem in its metal ring, the metal edge it belongs to and
+-- the close button draw over the window's content. The pages go above the window, so these are raised above the page
 -- while one shows, and put back when it hides. They go well above the page, clear of everything the
 -- page holds. The guild window is a toplevel frame: the client restacks it when it comes to the
 -- front, which can bring the page back over them, so the page checks every frame while it shows.
-local CORNER = {"PortraitOverlay","PortraitContainer","NineSlice"}
+local CORNER = {"PortraitOverlay","PortraitContainer","NineSlice","CloseButton"}
 -- The board tabs hang over the bottom edge and go higher still (Bounty/Theme.lua).
 local ABOVE = board.Theme and board.Theme.EDGE_OVER or 100
 local raised = {}

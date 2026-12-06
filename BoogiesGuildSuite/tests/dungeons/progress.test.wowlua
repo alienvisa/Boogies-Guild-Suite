@@ -1,0 +1,208 @@
+-- Dungeon and raid progress: the player's statistics are read, kept and shared with the guild, a
+-- scripted guildmate's are checked and counted this week and all time, and the Dungeons & Raids
+-- board shows them (tests/Progress.lua in plain Lua).
+import test, beforeAll, beforeEach, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "../support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ timeout = 120 })
+
+-- The game's statistics: Boss Kills in its own order (new dungeons first, as Forever lists them),
+-- dungeons and raids entered, and deaths in them.
+local KILLS = {
+    { 63572, "Shade of the Archmage Kills (City of Dalaran)" },
+    { 63589, "Lyn the Ignored Kills (City of Dalaran)" },
+    { 70001, "Someone New Kills (A New Place)" },
+    { 63570, "Edwin VanCleef Kills (Deadmines)" },
+    { 1098, "Onyxia kills (Onyxia's Lair)" },
+    { 15027, "Bazzalan kills (Ragefire Chasm)" },
+    { 1095, "Emperor Dagran Thaurissan kills (Blackrock Depths)" },
+}
+local CATEGORIES: { [number]: any } = {
+    [14821] = KILLS,
+    [14807] = { { 932, "Total 5-player dungeons entered" }, { 933, "Total 10-player raids entered" },
+        { 934, "Total 20-player raids entered" }, { 64184, "Total 40-player raids entered" } },
+    [125] = { { 321, "Total raid and dungeon deaths" }, { 918, "Total deaths in 5-player dungeons" } },
+}
+local NAMES: { [number]: string } = {}
+for _, list in pairs(CATEGORIES) do for _, st in ipairs(list) do NAMES[st[1]] = st[2] end end
+local EMBLEMS = "Interface\\AddOns\\BoogiesGuildSuite\\Textures\\Dungeons\\"
+
+local counts: { [number]: number } = { [63570] = 3, [15027] = 1, [63589] = 2, [1098] = 1, [932] = 9, [933] = 1, [321] = 4 }
+local P: any
+local mate: s.Mate
+
+local function statistics()
+    mock.fake("GetStatisticsCategoryList", function() return { 14821, 14807, 125 } end)
+    mock.fake("GetCategoryNumAchievements", function(cat: any) return CATEGORIES[cat] and #CATEGORIES[cat] or 0 end)
+    mock.fake("GetStatistic", function(cat: any, i: any)
+        local st = CATEGORIES[cat] and CATEGORIES[cat][i]
+        if not st then return nil end
+        local n = counts[st[1]] or 0
+        local q = n > 0 and (n >= 1000 and "1,0" .. string.format("%02d", n - 1000) or tostring(n)) or "--"
+        return q, nil, st[1]
+    end)
+    mock.fake("GetAchievementInfo", function(id: any) if NAMES[id] then return id, NAMES[id] end return nil end)
+end
+
+local function sheetOfMate(v: any, rev: number?): any
+    local now = GetServerTime()
+    return { rev = rev or now, v = v, wk = addon.Week(now), b = {} }
+end
+
+local function progressSent(action: string): s.Sent[]
+    mock.waitSeconds(1)
+    return s.only(s.sent(), "progress", action)
+end
+
+-- Fakes last one test: each test gets the game's statistics again.
+@beforeEach
+local function each()
+    statistics()
+end
+
+@beforeAll
+local function setup()
+    statistics()
+    P = addon.Progress
+    s.freshGuild()
+    mate = s.guildmate("Second", "Lemon", { level = 42 })
+    mock.waitSeconds(3)
+    s.clearSent()
+end
+
+@test("what the game counts, and the dungeons and raids it names")
+local function catalog()
+    expect(P.Count("--")).toBe(0)
+    expect(P.Count("12")).toBe(12)
+    expect(P.Count("1,234")).toBe(1234)
+    expect(P.Count(nil)).toBe(0)
+    local boss, place = P.Split("Onyxia kills (Onyxia's Lair)")
+    expect(boss).toBe("Onyxia")
+    expect(place).toBe("Onyxia's Lair")
+    local names = {}
+    for _, e in ipairs(P.Catalog()) do names[#names + 1] = e.name end
+    expect(table.concat(names, ",")).toBe("Ragefire Chasm,Deadmines,City of Dalaran,Blackrock Depths,A New Place,Onyxia's Lair")
+    local dalaran = P.Catalog()[3]
+    expect(#dalaran.stats).toBe(2)
+    expect(dalaran.level).toBe(28)
+    expect(addon.Dungeons.Bosses(dalaran)).toBe("Shade of the Archmage and Lyn the Ignored")
+    expect(dalaran.emblem).toBe(EMBLEMS .. "CityOfDalaran")
+    expect(P.Catalog()[5].emblem).toBe(EMBLEMS .. "Unknown")
+    expect(#P.Instances(true)).toBe(1)
+    expect(#P.Instances(false)).toBe(5)
+end
+
+@test("the player's own sheet is read and shared; nothing new, nothing sent; a kill goes out")
+local function own()
+    -- Read and shared on joining the guild.
+    local mine = P.Sheets()[s.me()]
+    expect(mine.v[63570]).toBe(3)
+    expect(mine.v[64184]).toBeNil()
+    P.Update()
+    expect(#progressSent("sheet")).toBe(0)
+    mock.fireEvent("PLAYER_ENTERING_WORLD", false, true)
+    mock.waitSeconds(7)
+    expect(#progressSent("sheet")).toBe(0)
+    counts[1095] = 1
+    local reads = s.logged("Own progress read")
+    mock.fireEvent("BOSS_KILL", 1, "Emperor Dagran Thaurissan")
+    mock.waitSeconds(4)
+    expect(s.logged("Own progress read") - reads).toBe(1)
+    local out = progressSent("sheet")
+    expect(#out).toBe(1)
+    expect(out[1].m.p.v[1095]).toBe(1)
+    counts[1095] = nil
+    mock.advanceTime(1)
+    P.Update()
+    mock.waitSeconds(1)
+    s.clearSent()
+end
+
+@test("a guildmate's sheet is checked, kept, and counted beside the player's")
+local function standings()
+    s.send(mate, "progress", "sheet", sheetOfMate({ [63570] = 1, [932] = 2, [321] = 1 }))
+    mock.waitSeconds(1)
+    local held = P.Sheets()[mate.name]
+    expect(held.v[63570]).toBe(1)
+    expect(P.Import(mate.name, { rev = 1, v = { [63570] = 99 } })).toBeFalsy()
+    local rows = P.Standings(false)
+    expect(#rows).toBe(2)
+    expect(rows[1].name).toBe(s.me())
+    local first = rows[1]
+    expect(first.cleared).toBe(3)
+    expect(first.raids).toBe(1)
+    expect(first.kills).toBe(6)
+    expect(first.entered).toBe(9)
+    expect(first.deaths).toBe(4)
+    local ranking, total = P.Ranking(P.Catalog()[2])
+    expect(ranking[1].kills).toBe(3)
+    expect(total).toBe(4)
+    local t = P.Totals(false)
+    expect(t.members).toBe(2)
+    expect(t.kills).toBe(7)
+    expect(t.entered).toBe(11)
+    expect(t.deaths).toBe(5)
+    local clean = P.Clean({ rev = GetServerTime(), v = { [63570] = 2, [1] = -1, x = 3, [2] = 1.5, [3] = "4" }, b = "junk", wk = 2.5 })
+    expect(clean.v).toEqual({ [63570] = 2 })
+    expect(next(clean.b)).toBeNil()
+    expect(P.Clean({ rev = GetServerTime() + 2 * 86400, v = {} })).toBeNil()
+    expect(P.Clean("x")).toBeNil()
+end
+
+@test("this week: last week's kills do not count, and a new week starts from what was last read")
+local function thisWeek()
+    mock.advanceTime(7 * 86400)
+    expect(#P.Standings(true)).toBe(0)
+    expect(P.Standings(false)[2].kills).toBe(1)
+    local wk = addon.Week(GetServerTime())
+    s.send(mate, "progress", "sheet", { rev = GetServerTime(), v = { [63570] = 3, [932] = 2, [321] = 1 }, wk = wk, b = { [63570] = 1, [932] = 2, [321] = 1 } })
+    mock.waitSeconds(1)
+    local week = P.Standings(true)
+    expect(#week).toBe(1)
+    expect(week[1].name).toBe(mate.name)
+    expect(week[1].kills).toBe(2)
+    P.Update()
+    local mine = P.Sheets()[s.me()]
+    expect(mine.wk).toBe(wk)
+    expect(mine.b[63570]).toBe(3)
+    expect(#P.Standings(true)).toBe(1)
+end
+
+@test("the Dungeons & Raids board shows the leaderboard, each dungeon, the raids and the records")
+local function board()
+    local D = addon.Dungeons
+    SlashCmdList.BOOGIESGUILDSUITE("dungeons")
+    mock.nextFrame()
+    expect(D.Current()).toBe("progress")
+    for _, text in ipairs({ "Leaderboard", "3/5", "1/1", "Deadmines", "Onyxia's Lair" }) do
+        expect(s.shownWithText(text)).never.toBeNil()
+    end
+    D.Show("dungeons", "Deadmines")
+    mock.nextFrame()
+    expect(s.shownWithText("LEVEL 17 DUNGEON")).never.toBeNil()
+    expect(s.shownWithText("End boss: Edwin VanCleef")).never.toBeNil()
+    D.Show("raids")
+    mock.nextFrame()
+    expect(s.shownWithText("End boss: Onyxia")).never.toBeNil()
+    D.Show("records")
+    mock.nextFrame()
+    expect(s.shownWithText("Dungeon Veteran")).never.toBeNil()
+    expect(s.shownWithText("Raider")).never.toBeNil()
+    D.Show("progress", mate.name)
+    mock.nextFrame()
+    expect(D.pages.progress.member.name).toBe(mate.name)
+    expect(s.shownWithText("#2 ALL TIME")).never.toBeNil()
+end
+
+@test("a member who left the guild is left off; the player never is")
+local function leftOff()
+    mock.removeGuildMember(mate.handle)
+    mock.waitSeconds(3)
+    local rows = P.Standings(false)
+    expect(#rows).toBe(1)
+    expect(rows[1].name).toBe(s.me())
+end

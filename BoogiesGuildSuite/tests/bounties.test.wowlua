@@ -1,0 +1,125 @@
+-- Bounty sheets between the player and a scripted guildmate: catch-up, posting, authorization,
+-- withdrawal, replay, guild isolation and expiry (tests/Bounties.lua in plain Lua).
+import test, beforeEach, expect from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "./support"
+
+local _, addon = ...
+s.use(addon)
+
+local mate: s.Mate
+
+@beforeEach
+local function setup()
+    s.freshGuild()
+    mate = s.guildmate("Second", "Lemon")
+    s.pass(1)
+    s.clearSent()
+end
+
+local function own(): any
+    return addon.Records()[s.me()]
+end
+
+local function sheets(list: s.Sent[]): s.Sent[]
+    return s.only(list, "bounty", "sheet")
+end
+
+@test("a guildmate catches up on an older sheet")
+local function catchUp()
+    local now = GetServerTime()
+    expect(addon.Import({ authors = addon.Records() }, s.me(), { rev = now - 1, posts = {
+        { target = "Old target", faction = "Horde", reward = "1g", reason = "Bridge", mode = "kos", time = now - 86400 },
+    } })).toBeTruthy()
+    expect(#own().posts).toBe(1)
+
+    s.send(mate, "bounty", "hello", false)
+    s.pass(3)
+    local revisions = s.only(s.sent(), "bounty", "revision")
+    expect(#revisions).toBe(1)
+    expect(revisions[1].m.p).toBe(now - 1)
+
+    s.send(mate, "bounty", "get", s.me(), { to = s.me() })
+    s.pass(5)
+    local answers = sheets(s.sent())
+    expect(#answers).toBeGreaterThan(0)
+    expect(answers[1].m.p.posts[1].target).toBe("Old target")
+end
+
+@test("posting sends the sheet with the reward in gold, silver and copper")
+local function posting()
+    expect(addon:Post("Test", 10001, "Bridge", "both", "Horde", "Mage")).toBeNil()
+    local out = sheets(s.sent())
+    expect(#out).toBe(1)
+    local post = out[1].m.p.posts[1]
+    expect(post.copper).toBe(10001)
+    expect(post.reward).toBe("1g 0s 1c")
+    expect(post.mode).toBe("both")
+    expect(addon:Post("Test", 0, "", "both", "Horde", "")).toBeTruthy()
+end
+
+@test("a guildmate's sheet is stored, and only its author can withdraw from it")
+local function authorization()
+    local now = GetServerTime()
+    s.send(mate, "bounty", "sheet", { rev = now, posts = {
+        { target = "Old target", faction = "Horde", reward = "1g", reason = "Bridge", mode = "kos", time = now - 60 },
+        { target = "Test", faction = "Horde", reward = "1g 0s 1c", copper = 10001, reason = "Bridge", mode = "both", time = now - 30 },
+    } })
+    s.pass(1)
+    local theirs = addon.Records()[mate.name]
+    expect(#theirs.posts).toBe(2)
+    addon:Withdraw(theirs.posts[2])
+    expect(#addon.Records()[mate.name].posts).toBe(2)
+    expect(#sheets(s.sent())).toBe(0)
+end
+
+@test("a withdrawal sticks: an older sheet replayed later is ignored")
+local function replay()
+    local now = GetServerTime()
+    local two = { rev = now, posts = {
+        { target = "Old target", faction = "Horde", reward = "1g", reason = "Bridge", mode = "kos", time = now - 60 },
+        { target = "Test", faction = "Horde", reward = "1g", reason = "Bridge", mode = "both", time = now - 30 },
+    } }
+    s.send(mate, "bounty", "sheet", two)
+    s.pass(1)
+    s.send(mate, "bounty", "sheet", { rev = now + 1, posts = { two.posts[2] } })
+    s.pass(1)
+    expect(#addon.Records()[mate.name].posts).toBe(1)
+    s.send(mate, "bounty", "sheet", two)
+    s.pass(1)
+    expect(#addon.Records()[mate.name].posts).toBe(1)
+end
+
+@test("a sheet sent under another guild is dropped")
+local function guildIsolation()
+    local other = s.guildmate("Third", "Lemon")
+    local now = GetServerTime()
+    s.send(other, "bounty", "sheet", { rev = now, posts = {
+        { target = "Test", faction = "Horde", reward = "1g", reason = "Bridge", mode = "kos", time = now - 60 },
+    } }, { g = "8" })
+    s.pass(1)
+    expect(addon.Records()[other.name]).toBeNil()
+    s.send(other, "bounty", "sheet", { rev = now, posts = {
+        { target = "Test", faction = "Horde", reward = "1g", reason = "Bridge", mode = "kos", time = now - 60 },
+    } })
+    s.pass(1)
+    expect(#addon.Records()[other.name].posts).toBe(1)
+end
+
+@test("bounties expire after a week, own and guildmates' alike")
+local function expiry()
+    expect(addon:Post("Test", 10001, "Bridge", "both", "Horde", "Mage")).toBeNil()
+    local now = GetServerTime()
+    s.send(mate, "bounty", "sheet", { rev = now, posts = {
+        { target = "Old target", faction = "Horde", reward = "1g", reason = "Bridge", mode = "kos", time = now },
+    } })
+    s.pass(1)
+    s.clearSent()
+    mock.advanceTime(7 * 86400 + 60)
+    addon.Update()
+    expect(#own().posts).toBe(0)
+    expect(#addon.Records()[mate.name].posts).toBe(0)
+    local out = sheets(s.sent())
+    expect(#out).toBeGreaterThan(0)
+    expect(#out[#out].m.p.posts).toBe(0)
+end

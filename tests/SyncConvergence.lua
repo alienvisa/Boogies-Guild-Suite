@@ -59,7 +59,7 @@ local function simulate(seed)
             LibStub=function(name) if name=="AceComm-3.0" then return comm end return LibStub(name) end,
             CreateFrame=frame,
             GetServerTime=function() return now end, UnitFullName=function() return first,"Lemon" end,
-            IsInGuild=function() return true end, GetGuildInfo=function() return "EVIL" end,
+            IsInGuild=function() return true end, GetGuildInfo=function() return "Zug and the Zugs" end,
             GetRealmName=function() return "Forever" end, C_Club={GetGuildClubId=function() return 7 end},
             C_AddOns={GetAddOnMetadata=function() return legacy and "0.9.0" or "0.10.0" end},
             GetProfessions=function() if crafter then return 1 end end,

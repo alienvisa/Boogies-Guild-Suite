@@ -1,0 +1,28 @@
+-- Migrate.lua: EVIL Rises' saved data is taken over once (tests/Migrate.lua in plain Lua).
+import test, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+
+config({ lifecycle = "manual" })
+
+@test("EVIL Rises' bounties, orders and options are taken over, once")
+local function takesOver()
+    local bounties, orders = { authors = { a = 1 } }, { craftOrders = { 1 } }
+    local loads = mock.stub(C_AddOns, "LoadAddOn", function(name: string)
+        if name == "EVILRises" then
+            EVILRisesDB = { options = { banner = { x = 1 } } }
+            EVILRisesBounties = { ["7"] = bounties }
+            EVILRisesCrafting = { ["7"] = orders }
+            return true
+        end
+        return false, "MISSING"
+    end)
+    local disabled = mock.stub(C_AddOns, "DisableAddOn")
+    mock.login()
+    expect(BoogiesGuildSuiteBounties["7"]).toBe(bounties)
+    expect(BoogiesGuildSuiteCrafting["7"]).toBe(orders)
+    expect(BoogiesGuildSuiteDB.options.banner.x).toBe(1)
+    expect(BoogiesGuildSuiteDB.imported.EVILRises).toBe(true)
+    expect(BoogiesGuildSuiteDB.imported.ZugAndTheZugs).toBeNil()
+    expect(disabled).never.toHaveBeenCalled()
+    expect(loads).toHaveBeenCalledWith("EVILRises")
+end

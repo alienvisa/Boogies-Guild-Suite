@@ -1,0 +1,107 @@
+-- Copies converge after messages are lost: a guildmate whose live messages never arrived is
+-- caught up with by summaries alone in every area, and a guildmate who missed the player's
+-- catches up by asking (tests/SyncConvergence.lua simulates whole guilds in plain Lua; this is
+-- the same convergence seen from one copy).
+import test, beforeAll, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "../support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ timeout = 120 })
+
+local ada: s.Mate
+local RECIPE = 2329
+local item: number
+
+@beforeAll
+local function setup()
+    s.freshGuild()
+    ada = s.guildmate("Ada", "Lemon")
+    s.send(ada, "bounty", "hello", false)
+    mock.waitSeconds(5)
+    item = addon.Crafting.ProfCatalog.recipes[RECIPE][addon.Crafting.ProfCatalog.F.out]
+    s.clearSent()
+end
+
+local function whispered(area: string, action: string): s.Sent[]
+    mock.waitSeconds(3)
+    local out: s.Sent[] = {}
+    for _, m in ipairs(s.only(s.sent(), area, action)) do
+        if m.channel == "WHISPER" and m.target == ada.sender then out[#out + 1] = m end
+    end
+    return out
+end
+
+@test("a guildmate's lost bounty sheet: its revision is enough to ask for it")
+local function sheet()
+    local now = GetServerTime()
+    local theirs = { rev = now, posts = { { target = "Target A", faction = "Horde", reward = "1c", copper = 100, reason = "", mode = "kos", time = now } } }
+    s.send(ada, "bounty", "revision", now)
+    local gets = whispered("bounty", "get")
+    expect(#gets).toBe(1)
+    expect(gets[1].m.p).toBe(ada.name)
+    s.send(ada, "bounty", "sheet", theirs, { whisper = true })
+    expect(addon.Records()[ada.name].rev).toBe(now)
+    -- Heard again, the same revision asks for nothing.
+    s.send(ada, "bounty", "revision", now)
+    expect(#whispered("bounty", "get")).toBe(0)
+end
+
+@test("a guildmate's lost order, gear and recipes: their summaries are enough to ask for them")
+local function summaries()
+    local t = GetServerTime()
+    local order = { id = "ada" .. t, who = ada.name, item = item, n = 1, mode = "own", tip = 0, st = "open", ts = t, at = t }
+    s.send(ada, "craftorder", "sum", { l = { { order.id, t, "open", false, false, false } } })
+    expect(#whispered("craftorder", "get")).toBe(1)
+    s.send(ada, "craftorder", "fix", { l = { order } }, { to = s.me(), whisper = true })
+    expect(addon.Crafting.CraftOrders:Get(order.id)).never.toBeNil()
+
+    s.send(ada, "memberGear", "sum", { t = t })
+    expect(#whispered("memberGear", "request")).toBe(1)
+    s.send(ada, "memberGear", "gear", { time = t, items = { [1] = "item:77:0" } }, { whisper = true })
+    expect(addon.Profile.Get(ada.name).items[1]).toBe("item:77:0")
+
+    s.offerRecipes(ada, 171, 150, { RECIPE })
+    local held = addon.Crafting.Professions:Get(ada.name)
+    expect(held).never.toBeNil()
+    expect(held.profs[171]).never.toBeNil()
+end
+
+@test("a guildmate who missed the player's messages catches up by asking, and ends up with the same")
+local function theyAsk()
+    expect(addon:Post("Target P", 300, "", "kos", "Alliance", "")).toBeNil()
+    local order = addon.Crafting.CraftOrders:Place(item, { recipe = RECIPE, n = 2, mode = "own" })
+    addon.Profile.Request(s.me())
+    mock.waitSeconds(8)
+    s.clearSent()
+    -- Ada logs in having heard none of it.
+    s.send(ada, "bounty", "hello", false)
+    s.send(ada, "craftorder", "ask", {})
+    mock.waitSeconds(12)
+    local out = s.sent()
+    local revisions = s.only(out, "bounty", "revision")
+    expect(#revisions).toBe(1)
+    local own = addon.Records()[s.me()]
+    expect(revisions[1].m.p).toBe(own.rev)
+    local have = s.only(out, "craftorder", "have")
+    expect(#have).toBeGreaterThan(0)
+    local found = false
+    for _, o in ipairs(have[1].m.p.l) do
+        if o.id == order.id then found = o.st == "open" end
+    end
+    expect(found).toBe(true)
+    s.send(ada, "bounty", "get", s.me(), { to = s.me(), whisper = true })
+    s.send(ada, "memberGear", "request", {}, { to = s.me(), whisper = true })
+    mock.waitSeconds(5)
+    out = s.sent()
+    local sheets = s.only(out, "bounty", "sheet")
+    expect(#sheets).toBe(1)
+    expect(sheets[1].target).toBe(ada.sender)
+    expect(sheets[1].m.p.rev).toBe(own.rev)
+    expect(#sheets[1].m.p.posts).toBe(#own.posts)
+    local gear = s.only(out, "memberGear", "gear")
+    expect(#gear).toBe(1)
+    expect(gear[1].m.p.time).toBe(addon.Profile.Get(s.me()).time)
+end

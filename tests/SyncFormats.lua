@@ -34,7 +34,7 @@ local function client(first, surname, legacy)
     local env=setmetatable({
         LibStub=function(name) if name=="AceComm-3.0" then return comm end return LibStub(name) end,
         GetServerTime=function() return now end, UnitFullName=function() return first,surname end,
-        IsInGuild=function() return c.guild~=nil end, GetGuildInfo=function() return "EVIL" end,
+        IsInGuild=function() return c.guild~=nil end, GetGuildInfo=function() return "Zug and the Zugs" end,
         GetRealmName=function() return "Forever" end, C_Club={GetGuildClubId=function() return c.guild end},
         C_AddOns={GetAddOnMetadata=function() return legacy and "0.9.0" or "0.10.0" end},
         GetProfessions=function() if first=="Second" then return 1 end end,

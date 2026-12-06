@@ -1,0 +1,68 @@
+-- Craft orders placed by the player with a scripted crafter: recipe discovery, a directed order
+-- that is declined, accepted, supplied and completed, and a guild switch (tests/Crafting.lua).
+import test, beforeAll, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "../support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ timeout = 60 })
+
+local mate: s.Mate
+local A: any
+local RECIPE = 2329
+
+@beforeAll
+local function setup()
+    s.freshGuild()
+    mate = s.guildmate("Second", "Lemon")
+    A = addon.Crafting
+    mock.waitSeconds(20)
+    s.clearSent()
+end
+
+@test("a guildmate's recipes are learned from their summary and list")
+local function discovery()
+    s.offerRecipes(mate, 171, 150, { RECIPE })
+    expect(A.Professions:KnowsRecipe(mate.name, RECIPE)).toBe(true)
+    expect(A.Professions:KnowsRecipe(s.me(), RECIPE)).toBeFalsy()
+    expect(#A.ProfDirectory.RecipeRows(171, "guild")).toBe(1)
+    expect(s.logged("%[Craft In%]  Professions list %(line 171, 1 recipes%) from Second.Lemon  ·  addressed to you")).toBe(1)
+end
+
+@test("a directed order: declined, accepted, supplied and completed")
+local function orderFlow()
+    local item = A.ProfCatalog.recipes[RECIPE][A.ProfCatalog.F.out]
+    local order = A.CraftOrders:Place(item, { recipe = RECIPE, n = 3, mode = "mats", tip = 110, note = "Raid", to = mate.name })
+    expect(order).never.toBeNil()
+    local news = s.only(s.sent(), "craftorder", "new")
+    expect(#news).toBeGreaterThan(0)
+    expect(news[1].m.p.id).toBe(order.id)
+    expect(news[1].m.p.n).toBe(3)
+    expect(s.logged("%[Craft Out%]  Orders new %(order ")).toBeGreaterThan(0)
+
+    s.send(mate, "craftorder", "dec", { id = order.id, at = GetServerTime() })
+    expect(order.to).toBeNil()
+    expect(A.CraftOrders.StateOf(order)).toBe("open")
+
+    s.send(mate, "craftorder", "acc", { id = order.id, at = GetServerTime() })
+    expect(order.cr).toBe(mate.name)
+    expect(#A.CraftOrders:Needs(order)).toBeGreaterThan(0)
+    expect(s.logged("%[Orders%]  Applied acc from Second Lemon")).toBe(1)
+
+    expect(A.CraftOrders:Act(order.id, "mats")).toBe(true)
+    expect(#s.only(s.sent(), "craftorder", "mats")).toBeGreaterThan(0)
+    s.send(mate, "craftorder", "done", { id = order.id, at = GetServerTime() })
+    expect(order.st).toBe("done")
+end
+
+@test("another guild's orders are not this one's")
+local function guildSwitch()
+    local held = A.CraftOrders:Rows("mine")
+    expect(#held).toBeGreaterThan(0)
+    local id = held[1].id
+    s.switchGuild(8)
+    expect(A.CraftOrders:Get(id)).toBeNil()
+    expect(s.logged("%[Guild%]  Crafting and gear sync bound to guild 8")).toBe(1)
+end

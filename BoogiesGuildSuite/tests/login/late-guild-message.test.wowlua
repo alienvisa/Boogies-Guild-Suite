@@ -1,0 +1,26 @@
+-- At login the guild is not known yet, and a guildmate's message arrives first: it binds crafting
+-- and gear sync at once and is read, not dropped as from another guild (tests/LateGuild.lua).
+import test, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "../support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ lifecycle = "manual", timeout = 300 })
+
+@test("a guildmate's message before the retry binds the guild and is read")
+local function messageBinds()
+    s.alchemist()
+    local club: any = nil
+    local real = C_Club.GetGuildClubId
+    mock.fake("C_Club.GetGuildClubId", function() return club end)
+    mock.login()
+    expect(addon.Crafting.guild).toBeNil()
+    club = real()
+    local mate = s.guildmate("Second", "Lemon")
+    s.send(mate, "prof", "ask", {}, { g = tostring(club) })
+    expect(addon.Crafting.guild).toBe(tostring(club))
+    expect(s.logged("another guild")).toBe(0)
+    expect(s.logged("%[Craft In%]  Professions ask from Second")).toBe(1)
+end

@@ -505,7 +505,8 @@ local function attach()
     end
     expander=CreateFrame("Button",nil,card,"UIPanelButtonTemplate")
     expander:SetSize(158,20)
-    expander:SetPoint("TOP",card,"BOTTOM",0,0)
+    -- Under the card's right side: the guild window's side tabs run down beside its left one.
+    expander:SetPoint("TOPRIGHT",card,"BOTTOMRIGHT",0,0)
     expander:SetScript("OnClick",function() expanded=not expanded;render(true) end)
     hooksecurefunc(card,"DisplayMember",function() render(true) end)
     card:HookScript("OnHide",function() panel:Hide();modelKey=nil end)

@@ -1,0 +1,172 @@
+-- Gear snapshots between the player and scripted guildmates: the player's own (items, race and
+-- sex, carried gold unless switched off), guildmates' checked field by field, requests throttled
+-- and answered, live sightings remembered (tests/MemberGear.lua in plain Lua).
+import test, beforeAll, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "./support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ timeout = 120 })
+
+local P: any
+local mate: s.Mate
+local SWORD = 2139
+
+@beforeAll
+local function setup()
+    P = addon.Profile
+    s.freshGuild()
+    mate = s.guildmate("Other", "Lemon")
+    mock.waitSeconds(5)
+    s.clearSent()
+end
+
+local function gearSent(): s.Sent[]
+    return s.only(s.sent(), "memberGear", "gear")
+end
+
+local function gear(data: any)
+    s.send(mate, "memberGear", "gear", data)
+end
+
+@test("the player's own snapshot names its items, race and sex, and goes to the guild when gear changes")
+local function own()
+    mock.player:equip(16, SWORD)
+    mock.waitSeconds(6)
+    local out = gearSent()
+    expect(#out).toBeGreaterThan(0)
+    local snap = out[#out].m.p
+    expect(snap.items[16]:find("^item:" .. SWORD) ~= nil).toBe(true)
+    expect(type(snap.race)).toBe("number")
+    expect(snap.sex == 0 or snap.sex == 1).toBe(true)
+    expect(P.Get(s.me()).items[16]).toBe(snap.items[16])
+    -- Asked for itself, nothing changed: nothing goes out.
+    P.Request(s.me())
+    mock.waitSeconds(2)
+    expect(#gearSent()).toBe(0)
+end
+
+@test("a guildmate's snapshot is kept when newer and valid")
+local function theirs()
+    local now = GetServerTime()
+    gear({ time = now, display = 81, items = { [5] = "item:42:0" } })
+    expect(P.Get(mate.name).items[5]).toBe("item:42:0")
+    gear({ time = now - 1, items = {} })
+    expect(P.Get(mate.name).items[5]).toBe("item:42:0")
+    gear({ time = now + 1, race = 0, items = {} })
+    expect(P.Get(mate.name).time).toBe(now)
+    expect(s.logged("Ignored Other Lemon's gear: invalid race")).toBe(1)
+    gear({ time = now + 1, items = { [5] = "not an item" } })
+    gear({ time = now + 1, items = {}, mog = { [20] = { 1, 0, 0 } } })
+    gear({ time = now + 1, items = {}, mog = { [5] = { -1, 0, 0 } } })
+    gear({ time = now + 1.5, items = {} })
+    gear({ time = now + 9999, items = {} })
+    expect(P.Get(mate.name).time).toBe(now)
+    gear({ time = now + 2, items = {}, mog = { [5] = { 1, 2, 3 } } })
+    expect(P.Get(mate.name).items[5]).toBeNil()
+    expect(P.Get(mate.name).mog[5][3]).toBe(3)
+end
+
+@test("asking a guildmate for their gear: a whisper, at most once every thirty seconds")
+local function request()
+    P.Request(mate.name)
+    P.Request(mate.name)
+    mock.waitSeconds(1)
+    local asks = s.only(s.sent(), "memberGear", "request")
+    expect(#asks).toBe(1)
+    expect(asks[1].channel).toBe("WHISPER")
+    expect(asks[1].target).toBe(mate.sender)
+    mock.advanceTime(31)
+    P.Request(mate.name)
+    mock.waitSeconds(1)
+    expect(#s.only(s.sent(), "memberGear", "request")).toBe(1)
+end
+
+@test("asked for it, the player answers with its snapshot by whisper")
+local function answers()
+    s.send(mate, "memberGear", "request", {}, { to = s.me(), whisper = true })
+    mock.waitSeconds(5)
+    local out = gearSent()
+    expect(#out).toBe(1)
+    expect(out[1].channel).toBe("WHISPER")
+    expect(out[1].target).toBe(mate.sender)
+end
+
+@test("a guildmate's summary newer than what is held: the player asks for their snapshot")
+local function summary()
+    s.send(mate, "memberGear", "sum", { t = GetServerTime() + 10 })
+    mock.waitSeconds(1)
+    expect(#s.only(s.sent(), "memberGear", "request")).toBe(1)
+    s.send(mate, "memberGear", "sum", { t = 1 })
+    mock.waitSeconds(1)
+    expect(#s.only(s.sent(), "memberGear", "request")).toBe(0)
+end
+
+@test("carried gold goes out a while after it changes, and not at all once switched off")
+local function funds()
+    mock.player:setMoney(50709)
+    mock.waitSeconds(35)
+    local out = gearSent()
+    expect(#out).toBe(1)
+    expect(out[1].m.p.copper).toBe(50709)
+    addon.Options.Set("funds", false)
+    P.FundsChanged()
+    mock.waitSeconds(2)
+    out = gearSent()
+    expect(#out).toBe(1)
+    expect(out[1].m.p.copper).toBeNil()
+    expect(P.Get(s.me()).copper).toBeNil()
+    mock.player:setMoney(60000)
+    mock.waitSeconds(35)
+    expect(#gearSent()).toBe(0)
+    addon.Options.Set("funds", nil)
+    P.FundsChanged()
+    mock.waitSeconds(2)
+    out = gearSent()
+    expect(#out).toBe(1)
+    expect(out[1].m.p.copper).toBe(60000)
+end
+
+@test("a guildmate drawn live is remembered at most once every five minutes; the newer of that and their snapshot is drawn")
+local function sightings()
+    local unit = "nameplate3"
+    local realRace, realLink = UnitRace, GetInventoryItemLink
+    mock.fake("UnitRace", function(u: any) if u == unit then return "Night Elf", "NightElf", 4 end return realRace(u) end)
+    mock.fake("GetInventoryItemLink", function(u: any, slot: any)
+        if u == unit then return nil end
+        return realLink(u, slot)
+    end)
+    local appearance = 321
+    local model = { GetItemTransmogInfoList = function() return { [5] = { appearanceID = appearance } } end }
+    local who = "Seen Lemon"
+    P.Remember(who, unit, model)
+    expect(P.Preview(who).mog[5][1]).toBe(321)
+    expect(P.Preview(who).race).toBe(4)
+    appearance = 999
+    mock.advanceTime(60)
+    P.Remember(who, unit, model)
+    expect(P.Preview(who).mog[5][1]).toBe(321)
+    mock.advanceTime(300)
+    P.Remember(who, unit, model)
+    expect(P.Preview(who).mog[5][1]).toBe(999)
+    -- The player's own character, and a model with nothing loaded, are not remembered.
+    P.Remember(s.me(), "player", model)
+    P.Remember("Blank Lemon", unit, { GetItemTransmogInfoList = function() return {} end })
+    expect(P.Preview("Blank Lemon")).toBeNil()
+    -- Every guildmate's preview, each once, shared or only seen.
+    local listed: { [string]: number } = {}
+    P.EachPreview(function(key: string) listed[key] = (listed[key] or 0) + 1 end)
+    expect(listed[who]).toBe(1)
+    expect(listed[mate.name]).toBe(1)
+    expect(listed[s.me()]).toBe(1)
+end
+
+@test("gear is kept per guild")
+local function perGuild()
+    local home = C_Club.GetGuildClubId()
+    s.switchGuild(8)
+    expect(P.Get(mate.name)).toBeNil()
+    s.switchGuild(home)
+end

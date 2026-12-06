@@ -8,6 +8,7 @@ ignore:
   - .gitignore
   - AGENTS.md
   - art
+  - BoogiesGuildSuite/tests
   - BoogiesGuildSuite/wowlua.json
   - README.md
   - THEME.md

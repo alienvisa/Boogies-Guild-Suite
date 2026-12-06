@@ -1,0 +1,113 @@
+-- The bars under the trade and mail windows: where they sit, and what their button says and does
+-- for the picked order (tests/DeliveryBar.lua in plain Lua).
+import test, beforeEach, expect from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "./support"
+
+local _, addon = ...
+s.use(addon)
+
+local O: any
+local rows: any[]
+local filled: any
+
+@beforeEach
+local function setup()
+    O = addon.Crafting.CraftOrders
+    rows = {}
+    filled = nil
+    mock.stub(O, "MailRows", function() return rows end)
+    mock.stub(O, "OrdersWith", function() return rows end)
+    mock.stub(O, "FillMail", function(_: any, row: any) filled = row end)
+    mock.stub(O, "ToHand", function() return {}, 0 end)
+    mock.stub(O, "PutItems")
+    mock.stub(O, "SayMissing")
+    mock.stub(addon.Crafting.Compat, "GetItemInfo", function(id: any) return "Item " .. tostring(id) end)
+end
+
+local function barOf(send: any): any
+    return send:GetParent()
+end
+
+-- The bar's order picker: its other child.
+local function pickerOf(bar: any, send: any): any
+    for _, c in ipairs({ bar:GetChildren() }) do
+        if c ~= send then return c end
+    end
+    return nil
+end
+
+@test("the mail bar sits below the window's tabs and names what the picked order needs")
+local function mailBar()
+    ShowUIPanel(MailFrame)
+    O.uiMail(true)
+    rows = {
+        { o = { id = "t", item = 1, n = 1 }, role = "author", act = "tip" },
+        { o = { id = "m", item = 2, n = 1 }, role = "author", act = "mats" },
+        { o = { id = "d", item = 3, n = 1 }, role = "crafter", act = "done" },
+    }
+    O.uiMail(true)
+    local send = s.byText(MailFrame, "Pay Crafting Tip")
+    expect(send).never.toBeNil()
+    local bar = barOf(send)
+    expect(bar).toBeShown()
+    local point, to, toPoint, _, y = bar:GetPoint(1)
+    expect(point).toBe("TOPLEFT")
+    expect(to).toBe(MailFrameTab1)
+    expect(toPoint).toBe("BOTTOMLEFT")
+    expect(y).toBeLessThan(0)
+    local picker = pickerOf(bar, send)
+    s.pick(picker, "Item 2 x1")
+    expect(send).toHaveText("Mail Materials")
+    s.pick(picker, "Item 3 x1")
+    expect(send).toHaveText("Mail Crafted Items")
+    mock.click(send)
+    expect(filled.o.id).toBe("d")
+    s.pick(picker, "Item 1 x1")
+    mock.click(send)
+    expect(filled.o.id).toBe("t")
+    expect(send).toHaveText("Pay Crafting Tip")
+    table.remove(rows, 1)
+    O.uiMail(true)
+    expect(send).toHaveText("Mail Materials")
+    O.uiMail(false)
+    expect(bar).never.toBeShown()
+    -- Nothing left to mail: no bar.
+    rows = {}
+    O.uiMail(true)
+    expect(bar).never.toBeShown()
+    HideUIPanel(MailFrame)
+end
+
+@test("the trade bar fills the trade, and a tip the player cannot afford is said, not put in")
+local function tradeBar()
+    rows = { { o = { id = "m", item = 2, n = 1 }, role = "author", act = "mats" } }
+    O.trade = O.trade or {}
+    ShowUIPanel(TradeFrame)
+    O.uiTrade(true)
+    local send = s.byText(TradeFrame, "Fill trade")
+    local bar = barOf(send)
+    expect(bar).toBeShown()
+    local _, to = bar:GetPoint(1)
+    expect(to).toBe(TradeFrame)
+    mock.click(send)
+    expect(O.trade.pick).toBe("m")
+
+    mock.stub(O, "ToHand", function() return {}, 50 end)
+    local said: any = nil
+    mock.stub(O, "Say", function(_: any, tone: any) said = tone end)
+    local put = mock.fake("SetTradeMoney", function() end)
+    mock.player:setMoney(0)
+    O.trade.tipPut = nil
+    mock.click(send)
+    expect(said).toBe("warn")
+    expect(put).never.toHaveBeenCalled()
+    expect(O.trade.tipPut).toBeNil()
+    mock.player:setMoney(50)
+    mock.click(send)
+    expect(put).toHaveBeenCalledWith(50)
+    expect(O.trade.tipPut).toBe(true)
+    O.uiTrade(false)
+    expect(bar).never.toBeShown()
+    HideUIPanel(TradeFrame)
+end

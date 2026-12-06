@@ -1,0 +1,31 @@
+-- At login the client says the player is in a guild before it knows which: crafting and gear sync
+-- bind within seconds, once it does (tests/LateGuild.lua in plain Lua).
+import test, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "../support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ lifecycle = "manual", timeout = 300 })
+
+@test("the guild loads after login: the retry binds it, then stops")
+local function retryBinds()
+    s.alchemist()
+    local club: any = nil
+    local real = C_Club.GetGuildClubId
+    mock.fake("C_Club.GetGuildClubId", function() return club end)
+    mock.login()
+    expect(s.logged("%[Guild%]  Guild not loaded yet: crafting and gear sync wait for it")).toBe(1)
+    expect(addon.Crafting.guild).toBeNil()
+    mock.waitSeconds(2)
+    club = real()
+    mock.waitSeconds(60)
+    expect(addon.Crafting.guild).toBe(tostring(club))
+    expect(s.logged("%[Guild%]  Crafting and gear sync bound to guild " .. tostring(club))).toBe(1)
+    expect(s.logged("%[Craft Out%]  Professions sum")).toBeGreaterThan(0)
+    expect(s.logged("%[Craft Out%]  Orders ask")).toBeGreaterThan(0)
+    expect(s.logged("%[Gear%]  Sharing own snapshot")).toBeGreaterThan(0)
+    mock.waitSeconds(60)
+    expect(s.logged("%[Guild%]  Crafting and gear sync bound to guild")).toBe(1)
+end

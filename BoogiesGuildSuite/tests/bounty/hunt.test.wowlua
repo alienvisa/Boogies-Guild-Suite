@@ -1,0 +1,291 @@
+-- The hunt: world PvP kills and deaths, the bounties they fulfill, the guild's ledger, wanted
+-- players in sight, and shame and kudos in a group, between the player and scripted guildmates
+-- (tests/Hunt.lua in plain Lua).
+import test, beforeAll, beforeEach, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "../support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ timeout = 120 })
+
+-- COMBATLOG_OBJECT flags: an enemy player, and a friendly one.
+local HOSTILE_PLAYER = 0x548
+local FRIENDLY_PLAYER = 0x514
+local L: any
+local Hunt: any
+local PvP: any
+local me: string
+local poster: s.Mate
+local killer: s.Mate
+local mordrek: any
+
+local function ledgerSent(): s.Sent[]
+    mock.waitSeconds(3)
+    return s.only(s.sent(), "ledger", "sheet")
+end
+local function chat(pattern: string): boolean
+    for _, line in ipairs(mock.printed()) do
+        if line:find(pattern) then return true end
+    end
+    for _, f in ipairs({ DEFAULT_CHAT_FRAME }) do
+        local n = f.GetNumMessages and f:GetNumMessages() or 0
+        for i = 1, n do
+            local line = f:GetMessageInfo(i)
+            if type(line) == "string" and line:find(pattern) then return true end
+        end
+    end
+    return false
+end
+local function kill(name: string, flags: number?)
+    PvP.CombatEvent("PARTY_KILL", UnitGUID("player"), me, 0x511, "Player-" .. name, name, flags or HOSTILE_PLAYER)
+end
+local function postsOf(mate: s.Mate, posts: any[])
+    s.send(mate, "bounty", "sheet", { rev = GetServerTime(), posts = posts })
+    mock.nextFrame()
+end
+
+-- The player's name without its realm, as the emulator echoes it (see support.plainName).
+@beforeEach
+local function each()
+    s.plainName()
+end
+
+@beforeAll
+local function setup()
+    s.plainName()
+    L = addon.Ledger
+    Hunt = addon.Hunt
+    PvP = addon.PvP
+    me = s.me()
+    s.freshGuild()
+    poster = s.guildmate("Second", "Lemon")
+    killer = s.guildmate("Fourth", "Lemon")
+    mock.waitSeconds(3)
+    s.clearSent()
+end
+
+@test("names match loosely, and weeks start on Mondays")
+local function names()
+    expect(addon.Norm("Mordrek-Ironhide")).toBe("mordrek ironhide")
+    expect(addon.Norm("  Papa   Pahk ")).toBe("papa pahk")
+    expect(Hunt.Matches("mordrek", "mordrek ironhide")).toBeTruthy()
+    expect(Hunt.Matches("Mordrek Stone", "mordrek ironhide")).toBeFalsy()
+    local now = GetServerTime()
+    expect(addon.WeekStart(addon.Week(now)) <= now).toBe(true)
+    expect(date("!%w %H:%M", addon.WeekStart(addon.Week(now)))).toBe("1 00:00")
+end
+
+@test("shame and kudos: checked, sent to the guild, greeted once in a group, and removed")
+local function notes()
+    expect(L.AddNote("shame", "Grim Smith", "", "Warrior")).toBe("Give a reason.")
+    expect(L.AddNote("shame", me, "Myself", nil)).toBe("That is you.")
+    expect(L.AddNote("rumour", "Grim Smith", "x")).toBe("Choose shame or kudos.")
+    expect(L.AddNote("shame", "Grim Smith", "Ninja looted the chest", "Warrior")).toBeNil()
+    expect(L.AddNote("shame", "grim-smith", "Again", nil)).toContain("already")
+    local out = ledgerSent()
+    expect(#out).toBeGreaterThan(0)
+    expect(out[#out].m.p.shame[1].r).toBe("Ninja looted the chest")
+    -- A guildmate's note, and grouping with whom it is about.
+    s.send(poster, "ledger", "sheet", { rev = GetServerTime(), kudos = { { n = "Kind Healer", r = "Rezzed the whole raid", at = GetServerTime(), cl = "Priest" } } })
+    mock.nextFrame()
+    expect(#L.NotesOn("Kind Healer")).toBe(1)
+    local inGroup = true
+    local realName = UnitFullName
+    mock.fake("IsInGroup", function() return inGroup end)
+    mock.fake("GetNumSubgroupMembers", function() return inGroup and 1 or 0 end)
+    mock.fake("UnitFullName", function(unit: any) if unit == "party1" then return "Kind", "Healer" end return realName(unit) end)
+    local before = #mock.printed()
+    Hunt.CheckGroup()
+    expect(chat("Kudos.*Kind Healer.*Rezzed the whole raid")).toBe(true)
+    local lines = #mock.printed()
+    Hunt.CheckGroup()
+    expect(#mock.printed()).toBe(lines)
+    inGroup = false
+    Hunt.CheckGroup()
+    inGroup = true
+    Hunt.CheckGroup()
+    expect(#mock.printed()).toBeGreaterThan(lines)
+    expect(lines).toBeGreaterThan(before)
+    inGroup = false
+    Hunt.CheckGroup()
+    -- Removing one's own.
+    expect(L.RemoveNote("shame", L.Sheets()[me].shame[1])).toBeTruthy()
+    out = ledgerSent()
+    expect(#out[#out].m.p.shame).toBe(0)
+end
+
+@test("a kill fulfills a guildmate's bounty; not in an instance, not another's blow, not the same faction, not twice")
+local function fulfills()
+    postsOf(poster, {
+        { target = "Mordrek Ironhide", faction = "Horde", class = "Rogue", reward = "50g", copper = 500000, reason = "Camps the flight master", mode = "kos", time = GetServerTime() - 10 },
+        { target = "Sable Rook", faction = "Horde", class = "Hunter", reward = "25g", copper = 250000, reason = "", mode = "camp", time = GetServerTime() - 5 },
+    })
+    expect(#addon.Records()[poster.name].posts).toBe(2)
+    mock.fake("IsInInstance", function() return true, "pvp" end)
+    kill("Mordrek-Ironhide")
+    expect(L.Sheets()[me].claims[1]).toBeNil()
+    mock.fake("IsInInstance", function() return false, "none" end)
+    PvP.CombatEvent("PARTY_KILL", "Player-Other", "Other", 0x511, "Player-Mordrek", "Mordrek-Ironhide", HOSTILE_PLAYER)
+    kill("Some-Friend", FRIENDLY_PLAYER)
+    expect(next(PvP.Memory().foes)).toBeNil()
+    s.clearSent()
+    kill("Mordrek-Ironhide")
+    local claim = L.Sheets()[me].claims[1]
+    expect(claim.t).toBe("Mordrek Ironhide")
+    expect(claim.p).toBe(poster.name)
+    expect(claim.c).toBe(500000)
+    expect(claim.r).toBe("Camps the flight master")
+    expect(L.Sheets()[me].tot.c).toBe(500000)
+    expect(chat("You killed |cffffffffMordrek Ironhide|r and fulfilled a bounty%. Collect")).toBe(true)
+    mordrek = PvP.Memory().foes["mordrek ironhide"]
+    expect(mordrek.k).toBe(1)
+    expect(PvP.Memory().streak).toBe(1)
+    kill("Mordrek-Ironhide")
+    expect(#L.Sheets()[me].claims).toBe(1)
+    expect(mordrek.k).toBe(1)
+    -- The guild hears of it in the player's ledger.
+    local out = ledgerSent()
+    expect(#out).toBeGreaterThan(0)
+    expect(out[#out].m.p.claims[1].t).toBe("Mordrek Ironhide")
+    -- The poster closes it: the bounty is no longer open here.
+    postsOf(poster, { addon.Records()[poster.name].posts[2] })
+    expect(#Hunt.On("mordrek ironhide")).toBe(0)
+end
+
+@test("the leaderboard counts the player's claim this week and all time")
+local function leaderboard()
+    local rows = L.Standings(true)
+    expect(rows[1].name).toBe(me)
+    expect(rows[1].claims).toBe(1)
+    expect(rows[1].copper).toBe(500000)
+    expect(L.Standings(false)[1].claims).toBe(1)
+    expect(L.ResetsIn()).toBeGreaterThan(0)
+end
+
+@test("a wanted player in sight: a banner and a chat line, at most every so often; nobody friendly or without a bounty")
+local function nearby()
+    local sable = mock.spawnUnit({ name = "Sable", lastName = "Rook", player = true, class = "HUNTER", race = "Troll", reaction = "hostile", level = 60 })
+    mock.player:target(sable)
+    PvP.SeeUnit("target")
+    expect(chat("Wanted nearby:.*Sable Rook.*%(Hunter%)")).toBe(true)
+    local lines = #mock.printed()
+    PvP.SeeUnit("target")
+    mock.advanceTime(120)
+    PvP.SeeUnit("target")
+    expect(#mock.printed()).toBe(lines)
+    mock.advanceTime(Hunt.NEARBY_EVERY)
+    PvP.SeeUnit("target")
+    expect(#mock.printed()).toBe(lines + 1)
+    local plain = mock.spawnUnit({ name = "Plain", lastName = "Grunt", player = true, class = "WARRIOR", race = "Orc", reaction = "hostile", level = 60 })
+    mock.player:target(plain)
+    PvP.SeeUnit("target")
+    local friend = mock.spawnUnit({ name = "Sable", lastName = "Rook", player = true, class = "HUNTER", race = "Human", reaction = "friendly", level = 60 })
+    mock.player:target(friend)
+    PvP.SeeUnit("target")
+    expect(#mock.printed()).toBe(lines + 1)
+    expect(PvP.Known("Sable-Rook").race).toBe("Troll")
+    mock.player:target(nil)
+end
+
+@test("deaths: the last enemy to hurt the player, while recent; honor messages only without the combat log")
+local function deaths()
+    s.clearSent()
+    PvP.CombatEvent("SPELL_DAMAGE", "Player-Mordrek", "Mordrek-Ironhide", HOSTILE_PLAYER, UnitGUID("player"), me, 0x511)
+    PvP.Died()
+    expect(mordrek.d).toBe(1)
+    expect(PvP.Memory().streak).toBe(0)
+    expect(PvP.Memory().best).toBe(1)
+    PvP.CombatEvent("SWING_DAMAGE", "Player-Mordrek", "Mordrek-Ironhide", HOSTILE_PLAYER, UnitGUID("player"), me, 0x511)
+    mock.advanceTime(PvP.KILLER_WINDOW + 1)
+    PvP.Died()
+    expect(mordrek.d).toBe(1)
+    PvP.HonorMessage("Zug Zug dies, honorable kill Rank: Scout (Estimated Honor Points: 14)")
+    expect(PvP.Memory().foes["zug zug"]).toBeNil()
+    mock.waitSeconds(30)
+    local out = s.only(s.sent(), "ledger", "sheet")
+    expect(#out).toBeGreaterThan(0)
+    expect(out[#out].m.p.pvp.d).toBe(1)
+end
+
+@test("killing one's own bounty target closes it")
+local function ownTarget()
+    expect(addon:Post("Gorm Bloodfist", 10000, "", "kos", "Horde", "Warrior")).toBeNil()
+    kill("Gorm-Bloodfist")
+    expect(#addon.Records()[me].posts).toBe(0)
+    expect(chat("Gorm Bloodfist|r yourself")).toBe(true)
+    expect(#L.Sheets()[me].claims).toBe(1)
+end
+
+@test("backing a guildmate's bounty: checked, sent, taken back; seen, the pot and where it was go to the guild")
+local function backing()
+    postsOf(poster, { { target = "Dread Fang", faction = "Horde", class = "Rogue", reward = "10g", copper = 100000, reason = "", mode = "kos", time = GetServerTime() } })
+    local dread = Hunt.On("dread fang")[1]
+    expect(dread.author).toBe(poster.name)
+    expect(L.Back(dread.key, 0)).toBe("Enter at least one gold.")
+    expect(L.Back(dread.key, 1001 * 10000)).toContain("1000 gold")
+    expect(L.Back(dread.key, 30000)).toBeNil()
+    expect(L.Back(dread.key, 20000)).toBeNil()
+    expect(L.MyBack(dread.key)).toBe(50000)
+    local out = ledgerSent()
+    expect(out[#out].m.p.backs[1].c).toBe(50000)
+    expect(L.Unback(dread.key)).toBeTruthy()
+    expect(L.MyBack(dread.key)).toBeFalsy()
+    expect(L.Back(dread.key, 50000)).toBeNil()
+    expect(Hunt.Total(Hunt.On("dread fang")[1])).toBe(150000)
+    local fang = mock.spawnUnit({ name = "Dread", lastName = "Fang", player = true, class = "ROGUE", race = "Orc", reaction = "hostile", level = 60 })
+    mock.player:target(fang)
+    s.clearSent()
+    PvP.SeeUnit("target")
+    mock.waitSeconds(60)
+    local sheets = s.only(s.sent(), "ledger", "sheet")
+    expect(#sheets).toBeGreaterThan(0)
+    local seen = sheets[#sheets].m.p.seen
+    expect(seen).never.toBeNil()
+    mock.player:target(nil)
+end
+
+@test("a guildmate's kill of a bounty the player backed: the player owes their part, once, and marks it paid")
+local function owes()
+    local dread = Hunt.On("dread fang")[1]
+    local now = GetServerTime()
+    local lines = #mock.printed()
+    s.send(killer, "ledger", "sheet", { rev = now, claims = { { t = "Dread Fang", p = poster.name, pt = dread.post.time, c = 100000, at = now,
+        z = "Felwood", cl = "Rogue", m = "kos", r = "", bk = { { n = me, c = 50000 } } } }, tot = { n = 1, c = 150000 } })
+    mock.nextFrame()
+    expect(chat("fulfilled the bounty on |cffffffffDread Fang|r in Felwood%. You owe them .*, your part of it%.")).toBe(true)
+    local after = #mock.printed()
+    Hunt.Settle()
+    expect(#mock.printed()).toBe(after)
+    expect(after).toBeGreaterThan(lines)
+    local pays = L.Payments(L.Claimed()[dread.key])
+    expect(#pays).toBe(2)
+    expect(pays[2].payer).toBe(me)
+    expect(pays[2].copper).toBe(50000)
+    expect(#L.Debts("owe")).toBe(1)
+    Hunt.Remind()
+    expect(chat("You still owe |cffffffffFourth Lemon|r")).toBe(true)
+    L.MarkPaid(dread.key, killer.name)
+    expect(L.Payments(L.Claimed()[dread.key])[2].paid).toBeTruthy()
+end
+
+@test("what a sheet may hold, and another guild's ledger stays there")
+local function sheets()
+    local now = GetServerTime()
+    expect(L.Clean({ rev = now + 2 * 86400 })).toBeNil()
+    expect(L.Clean("x")).toBeNil()
+    local clean = L.Clean({ rev = now, claims = { { t = "A", p = "B", pt = 5, at = now, c = 7, ra = "Orc", sx = 9 }, { t = "", p = "B", pt = 5, at = now },
+        "junk" }, shame = { { n = "X", r = "", at = 1 }, { n = "Y|cff", r = "Bad|r", at = 2 } }, pvp = { k = -1, d = 2.5, s = 3 }, extra = true })
+    expect(#clean.claims).toBe(1)
+    expect(clean.claims[1].sx).toBeNil()
+    expect(#clean.shame).toBe(1)
+    expect(clean.shame[1].n).toBe("Ycff")
+    expect(clean.pvp.k).toBe(0)
+    expect(clean.extra).toBeNil()
+    expect(L.Import(killer.name, { rev = L.Sheets()[killer.name].rev })).toBeFalsy()
+    local home = C_Club.GetGuildClubId()
+    s.switchGuild(8)
+    expect(next(L.Sheets())).toBeNil()
+    s.switchGuild(home)
+end

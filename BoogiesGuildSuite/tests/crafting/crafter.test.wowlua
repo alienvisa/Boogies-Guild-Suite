@@ -1,0 +1,65 @@
+-- Craft orders for the player, an alchemist, from a scripted guildmate: the recipe list goes to
+-- whom asks, and the player declines, accepts and completes a directed order (tests/Crafting.lua).
+import test, beforeAll, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "../support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ lifecycle = "manual", timeout = 60 })
+
+local mate: s.Mate
+local B: any
+local RECIPE = 2329
+
+@beforeAll
+local function setup()
+    s.alchemist()
+    mock.login()
+    s.freshGuild()
+    mate = s.guildmate("First", "Lemon")
+    B = addon.Crafting
+    mock.waitSeconds(20)
+    s.clearSent()
+end
+
+@test("the player's recipe list goes to the guildmate who asks for it")
+local function answersList()
+    expect(B.Professions:KnowsRecipe(s.me(), RECIPE)).toBe(true)
+    s.send(mate, "prof", "req", { l = { 171 } }, { to = s.me() })
+    mock.waitSeconds(5)
+    local lists = s.only(s.sent(), "prof", "list")
+    expect(#lists).toBe(1)
+    expect(lists[1].m.p.l).toBe(171)
+    expect(lists[1].m.p.r).toEqual({ RECIPE })
+    expect(s.logged("%[Craft Out%]  Professions list %(line 171, 1 recipes%)  ·  to First")).toBe(1)
+end
+
+@test("a directed order: declined, then accepted and completed")
+local function orderFlow()
+    local item = B.ProfCatalog.recipes[RECIPE][B.ProfCatalog.F.out]
+    local t = GetServerTime()
+    local data = { id = "ord1", item = item, n = 3, mode = "mats", tip = 110, note = "Raid", to = s.me(), ts = t, at = t }
+    s.send(mate, "craftorder", "new", data)
+    local incoming = B.CraftOrders:Rows("forme")[1]
+    expect(incoming).never.toBeNil()
+    expect(incoming.id).toBe("ord1")
+    expect(incoming.who).toBe(mate.name)
+    expect(incoming.n).toBe(3)
+    expect(s.logged("%[Craft In%]  Orders new %(order ord1")).toBe(1)
+
+    expect(B.CraftOrders:Act("ord1", "decline")).toBe(true)
+    expect(B.CraftOrders:Rows("open")[1].id).toBe("ord1")
+    expect(B.CraftOrders:Act("ord1", "accept")).toBe(true)
+    expect(s.logged("%[Orders%]  Accepted order ord1")).toBe(1)
+    local acc = s.only(s.sent(), "craftorder", "acc")
+    expect(#acc).toBeGreaterThan(0)
+    expect(acc[1].m.p.rg).never.toBeNil()
+
+    s.send(mate, "craftorder", "mats", { id = "ord1", at = GetServerTime() })
+    expect(B.CraftOrders:Get("ord1").st).toBe("mats")
+    expect(B.CraftOrders:Act("ord1", "done")).toBe(true)
+    expect(B.CraftOrders:Get("ord1").st).toBe("done")
+    expect(#s.only(s.sent(), "craftorder", "done")).toBeGreaterThan(0)
+end

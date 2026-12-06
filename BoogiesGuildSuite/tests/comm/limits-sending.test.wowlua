@@ -1,0 +1,145 @@
+-- The limits of the guild channel and of whispers, on the sending side: whispers stay under the
+-- server's pace and go on the guild channel, addressed, once spent; long messages go compressed to
+-- copies that read them (tests/CommLimits.lua in plain Lua).
+import test, beforeAll, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "../support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ timeout = 60 })
+
+local Comm: any
+local b: s.Mate
+local c: s.Mate
+local long: number[] = {}
+
+@beforeAll
+local function setup()
+    Comm = addon.Comm
+    Comm:Register("test", { label = "Test", priority = "BULK", maxBytes = 96000, handle = function() end })
+    s.freshGuild()
+    b = s.guildmate("Second", "Lemon")
+    c = s.guildmate("Third", "Lemon")
+    s.send(b, "test", "hi", {})
+    s.send(c, "test", "hi", {})
+    mock.waitSeconds(1)
+    s.clearSent()
+    for i = 1, 400 do long[i] = (i * 7919) % 100003 end
+end
+
+local function count(list: s.Sent[], channel: string?, prefix: string?): number
+    local n = 0
+    for _, m in ipairs(list) do
+        if (channel == nil or m.channel == channel) and (prefix == nil or m.prefix == prefix) then n = n + 1 end
+    end
+    return n
+end
+
+-- What went out once ChatThrottleLib has let it all through.
+local function testMessages(): s.Sent[]
+    mock.waitSeconds(8)
+    return s.only(s.sent(), "test")
+end
+
+@test("guildmates heard are known to read the test area and compressed messages")
+local function caps()
+    expect(Comm:Supports(b.name, "z")).toBe(true)
+    expect(Comm:Supports(b.name, "test")).toBe(true)
+end
+
+@test("four whispers back to back, then the guild channel, addressed; then one every four seconds")
+local function pace()
+    local every, tokens = Comm:WhisperPace()
+    expect(every).toBe(4)
+    expect(tokens).toBe(4)
+    for i = 1, 10 do Comm:Send("test", "get", i, { target = b.name }) end
+    -- The bucket fills again: one part every four seconds.
+    mock.advanceTime(4)
+    Comm:Send("test", "get", 11, { target = b.name })
+    Comm:Send("test", "get", 12, { target = b.name })
+    local first, second = {}, {}
+    for _, m in ipairs(testMessages()) do
+        if m.m.p <= 10 then first[#first + 1] = m else second[#second + 1] = m end
+    end
+    expect(count(first, "WHISPER")).toBe(4)
+    expect(count(first, "GUILD")).toBe(6)
+    for _, m in ipairs(first) do
+        if m.channel == "GUILD" then expect(m.m.to).toBe(b.name) end
+    end
+    expect(count(second, "WHISPER")).toBe(1)
+    expect(count(second, "GUILD")).toBe(1)
+end
+
+@test("a long whisper counts every part, and leaves the bucket in debt")
+local function longWhisper()
+    mock.advanceTime(16)
+    local _, before = Comm:WhisperPace()
+    expect(before).toBe(4)
+    local bigger = {}
+    for i = 1, 3000 do bigger[i] = (i * 7919) % 100003 end
+    Comm:Send("test", "list", bigger, { target = b.name })
+    local _, tokens = Comm:WhisperPace()
+    local out = testMessages()
+    expect(count(out, "WHISPER")).toBe(1)
+    local n = #out[1].text
+    local parts = n <= 255 and 1 or math.ceil(n / 254)
+    expect(parts).toBeGreaterThan(4)
+    expect(tokens).toBe(before - parts)
+end
+
+@test("the server's \"too fast\" doubles the wait and empties the bucket, until a quiet spell")
+local function tooFast()
+    mock.advanceTime(60)
+    local tooFastText = ERR_GENERIC_THROTTLE or "You are doing that too fast."
+    mock.fireEvent("UI_ERROR_MESSAGE", 3, tooFastText)
+    local every, tokens = Comm:WhisperPace()
+    expect(every).toBe(8)
+    expect(tokens).toBe(0)
+    mock.fireEvent("UI_ERROR_MESSAGE", 3, tooFastText)
+    expect((Comm:WhisperPace())).toBe(16)
+    mock.advanceTime(60)
+    expect((Comm:WhisperPace())).toBe(8)
+    mock.advanceTime(60)
+    expect((Comm:WhisperPace())).toBe(4)
+    mock.fireEvent("UI_ERROR_MESSAGE", 3, "Not enough mana.")
+    expect((Comm:WhisperPace())).toBe(4)
+    mock.advanceTime(600)
+end
+
+@test("long messages go compressed to copies that read them, short ones as they are")
+local function compressed()
+    Comm:Send("test", "list", long, { target = b.name })
+    Comm:Send("test", "short", { 1, 2, 3 }, { target = b.name })
+    local out = testMessages()
+    expect(out[1].prefix).toBe("EVRSyncZ")
+    expect(out[1].channel).toBe("WHISPER")
+    expect(#out[1].m.p).toBe(400)
+    expect(out[1].m.p[400]).toBe(long[400])
+    expect(out[2].prefix).toBe("EVRSync2")
+    -- On the guild channel, when every guildmate heard lately reads it.
+    Comm:Send("test", "list", long)
+    out = testMessages()
+    expect(out[1].prefix).toBe("EVRSyncZ")
+    expect(out[1].channel).toBe("GUILD")
+end
+
+@test("a guildmate on an older copy, heard lately, gets plain messages; an hour later, compressed again")
+local function olderCopy()
+    local old = s.guildmate("Old", "Lemon", { ver = "0.18.1", caps = { test = 1 } })
+    s.send(old, "test", "hi", {})
+    expect(Comm:PeerCaps(old.name).test).toBe(1)
+    expect(Comm:Supports(old.name, "z")).toBeFalsy()
+    mock.advanceTime(30)
+    Comm:Send("test", "list", long)
+    Comm:Send("test", "list", long, { target = old.name })
+    local out = testMessages()
+    expect(out[1].prefix).toBe("EVRSync2")
+    expect(out[2].prefix).toBe("EVRSync2")
+    expect(out[2].channel).toBe("WHISPER")
+    mock.advanceTime(3601)
+    Comm:Send("test", "list", long)
+    out = testMessages()
+    expect(out[1].prefix).toBe("EVRSyncZ")
+end

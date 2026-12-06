@@ -1,0 +1,24 @@
+-- A release, its tag's "v" taken off: betas, release candidates and malformed versions never
+-- remind it (tests/VersionReminder.lua in plain Lua).
+import test, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "../support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ lifecycle = "manual", timeout = 60 })
+
+@test("a release ignores betas, release candidates and malformed versions")
+local function stable()
+    s.version("v0.9.0")
+    mock.login()
+    expect(addon.Version()).toBe("0.9.0")
+    addon.NoteVersion("Beta Lemon", "0.9.1-beta.1")
+    addon.NoteVersion("Odd Lemon", "0.9.1-rc.1")
+    addon.NoteVersion("Odd Lemon", "0.9.1-beta.")
+    mock.waitSeconds(15)
+    for _, line in ipairs(mock.printed()) do
+        expect(line).never.toContain("is out, and you have")
+    end
+end

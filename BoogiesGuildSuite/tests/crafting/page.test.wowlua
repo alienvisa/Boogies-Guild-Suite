@@ -1,0 +1,319 @@
+-- The Crafting Orders board in the guild window, beside a scripted crafter: the recipe book and
+-- its filter, linking, placing an order and following it, crafters, taking a guildmate's order,
+-- changing and withdrawing one's own, and orders opened from links (tests/CraftingPage.lua in
+-- plain Lua).
+import test, beforeAll, beforeEach, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "../support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ timeout = 120 })
+
+local C: any
+local O: any
+local b: s.Mate
+local RECIPE = 2329
+local placed: any
+local guildOrder: any
+local changed: any
+local mine: any
+
+local function root(): any return C.Frame() end
+local function text(caption: string): any return s.shown(root(), caption) end
+local function like(pattern: string): any return s.shownLike(root(), pattern) end
+local function press(caption: string)
+    expect(s.press(root(), caption)).toBe(true)
+end
+local function rowsOf(list: any): any[]
+    local out = {}
+    for _, r in ipairs(list.rows) do if r:IsVisible() then out[#out + 1] = r end end
+    return out
+end
+-- A word of a filter row, as the board writes it.
+local function filter(word: string)
+    for _, w in ipairs(s.widgets(root())) do
+        if w.label and w:IsVisible() and w.label:GetText() == word:upper() then
+            mock.click(w)
+            mock.nextFrame()
+            return
+        end
+    end
+    error("no filter " .. word)
+end
+local function box(value: string): any
+    for _, w in ipairs(s.ofType(root(), "EditBox")) do
+        if w:IsVisible() and w:GetText() == value then return w end
+    end
+    return nil
+end
+local function act(action: string, id: string)
+    s.send(b, "craftorder", action, { id = id, at = GetServerTime() })
+    mock.nextFrame()
+end
+
+-- The player's name without its realm, as the emulator echoes it (see support.plainName).
+local plainName = s.plainName
+
+@beforeEach
+local function each()
+    plainName()
+end
+
+@beforeAll
+local function setup()
+    plainName()
+    O = addon.Crafting.CraftOrders
+    s.freshGuild()
+    b = s.guildmate("Second", "Lemon")
+    s.offerRecipes(b, 171, 150, { RECIPE })
+    mock.waitSeconds(2)
+    SlashCmdList.BOOGIESGUILDSUITE("orders")
+    mock.nextFrame()
+    C = addon.Crafting.Board
+end
+
+@test("the recipe book, filtered to what the guild knows, with the first recipe shown")
+local function recipes()
+    expect(C.Current()).toBe("recipes")
+    local page = C.pages.recipes
+    expect(#rowsOf(page.list)).toBeGreaterThan(1)
+    filter("Known by the guild")
+    local rows = rowsOf(page.list)
+    expect(#rows).toBe(1)
+    expect(rows[1].crafters:GetText()).toContain("1 crafter")
+    expect(like("^1 recipe$")).never.toBeNil()
+    expect(text("WHO CAN CRAFT IT")).never.toBeNil()
+    expect(text("Second Lemon")).never.toBeNil()
+end
+
+@test("shift-click links the recipe in chat instead of choosing it")
+local function linking()
+    local page = C.pages.recipes
+    local linked: string[] = {}
+    local shift = true
+    mock.fake("IsModifiedClick", function(kind: any) return shift and kind == "CHATLINK" end)
+    mock.fake("ChatFrameUtil.InsertLink", function(l: any) linked[#linked + 1] = l return true end)
+    page.list.selected = nil
+    local row = rowsOf(page.list)[1]
+    mock.click(row)
+    expect(#linked).toBe(1)
+    expect(linked[1]:find(":2329", 1, true) ~= nil).toBe(true)
+    expect(page.list.selected).toBeNil()
+    shift = false
+    mock.click(row)
+    mock.nextFrame()
+    expect(page.list.selected).toBe(RECIPE)
+    expect(text("REAGENTS")).never.toBeNil()
+end
+
+@test("ordering it: the form takes the card's place, cancel puts it back, and the order opens on its page")
+local function ordering()
+    press("Place an order")
+    expect(text("Place an Order")).never.toBeNil()
+    local qty = box("1")
+    qty:SetText("3")
+    mock.nextFrame()
+    expect(text("REAGENTS FOR 3")).never.toBeNil()
+    press("Cancel")
+    expect(text("Place an order")).never.toBeNil()
+    press("Place an order")
+    qty = box("1")
+    expect(qty).never.toBeNil()
+    qty:SetText("3")
+    press("Place order")
+    local orders = C.pages.orders
+    expect(C.Current()).toBe("orders")
+    expect(orders.queue).toBe("mine")
+    placed = O:Rows("mine")[1]
+    expect(placed.n).toBe(3)
+    expect(orders.order.id).toBe(placed.id)
+    expect(text("OPEN")).never.toBeNil()
+    expect(text("Withdraw")).never.toBeNil()
+    expect(text("Modify")).never.toBeNil()
+    expect(text("Accept")).toBeNil()
+end
+
+@test("the crafter accepts and completes it; the open order follows along")
+local function follows()
+    act("acc", placed.id)
+    expect(text("ACCEPTED")).never.toBeNil()
+    expect(like("Trade or mail the materials")).never.toBeNil()
+    press("Materials sent")
+    act("done", placed.id)
+    expect(text("COMPLETED")).never.toBeNil()
+    local rows = rowsOf(C.pages.orders.list)
+    expect(#rows).toBe(1)
+    expect(rows[1].sub:GetText()).toContain("Completed")
+end
+
+@test("crafters: who has which profession, and their recipes; choosing one orders it from them")
+local function crafters()
+    local page = C.pages.crafters
+    mock.click(page.tab)
+    mock.nextFrame()
+    local rows = rowsOf(page.list)
+    expect(#rows).toBe(1)
+    expect(rows[1].name:GetText()).toContain("Second Lemon")
+    expect(rows[1].sub:GetText()).toContain("150/150")
+    expect(text("ALCHEMY")).never.toBeNil()
+    expect(text("THEIR RECIPES")).never.toBeNil()
+    local theirs = rowsOf(page.recipes)
+    expect(#theirs).toBe(1)
+    mock.click(theirs[1])
+    mock.nextFrame()
+    expect(text("Place an Order")).never.toBeNil()
+    press("Cancel")
+    expect(text("THEIR RECIPES")).never.toBeNil()
+end
+
+@test("a recipe link from chat opens that recipe, whatever the filters")
+local function recipeLink()
+    local Compat = addon.Crafting.Compat
+    expect(Compat.RecipeFromLink("spell:2329:0")).toBe(RECIPE)
+    expect(Compat.RecipeFromLink("enchant:2329")).toBe(RECIPE)
+    expect(Compat.RecipeFromLink("item:2329:0")).toBeNil()
+    mock.click(C.pages.recipes.tab)
+    mock.nextFrame()
+    filter("Nobody knows")
+    C.ShowRecipe(RECIPE)
+    mock.nextFrame()
+    expect(C.Current()).toBe("recipes")
+    expect(C.pages.recipes.coverage).toBe("all")
+    expect(C.pages.recipes.list.selected).toBe(RECIPE)
+    C.ShowRecipe(1)
+    expect(C.pages.recipes.list.selected).toBe(RECIPE)
+end
+
+@test("a guildmate's order: listed under Guild, taken, partly delivered, released, and changed by its author")
+local function guildmates()
+    local t = GetServerTime()
+    guildOrder = { id = "g" .. t, item = placed.item, n = 2, mode = "own", tip = 0, note = "Thank you", ts = t, at = t }
+    s.send(b, "craftorder", "new", guildOrder)
+    mock.nextFrame()
+    local orders = C.pages.orders
+    mock.click(orders.tab)
+    mock.nextFrame()
+    filter("Guild")
+    local rows = rowsOf(orders.list)
+    expect(#rows).toBe(1)
+    expect(rows[1].item.id).toBe(guildOrder.id)
+    mock.click(rows[1])
+    mock.nextFrame()
+    expect(like("do not know this recipe")).never.toBeNil()
+    expect(like("Thank you")).never.toBeNil()
+    for _, label in ipairs({ "Decline", "Release", "Complete", "Modify", "Withdraw" }) do expect(text(label)).toBeNil() end
+    expect(text("Whisper Second")).never.toBeNil()
+    s.clearSent()
+    press("Accept")
+    expect(O:Get(guildOrder.id).cr).toBe(O:MyKey())
+    mock.waitSeconds(1)
+    expect(#s.only(s.sent(), "craftorder", "acc")).toBeGreaterThan(0)
+    expect(like("0 of 2")).never.toBeNil()
+    expect(text("Release")).never.toBeNil()
+    expect(text("Complete")).never.toBeNil()
+    O:OnTradeDone(b.name, { { id = guildOrder.item, n = 1 } }, {})
+    mock.nextFrame()
+    expect(like("1 of 2")).never.toBeNil()
+    press("Release")
+    expect(O:Get(guildOrder.id).st).toBe("open")
+    expect(text("Accept")).never.toBeNil()
+    -- Its author changes it: withdrawn and placed again; the board follows.
+    local fresh = "g2" .. t
+    s.send(b, "craftorder", "can", { id = guildOrder.id, at = t + 1, next = fresh })
+    s.send(b, "craftorder", "new", { id = fresh, prev = guildOrder.id, item = placed.item, n = 6, mode = "own", tip = 0, ts = t + 1, at = t + 1 })
+    mock.nextFrame()
+    guildOrder = O:Get(fresh)
+    expect(guildOrder).never.toBeNil()
+end
+
+@test("changing an order of the player's: the form opens with its terms, and saves only what changed")
+local function changing()
+    mine = O:Place(placed.item, { recipe = RECIPE, n = 2, mode = "mats", tip = 50, note = "Soon" })
+    filter("Mine")
+    C.ShowOrder(mine.id)
+    mock.nextFrame()
+    expect(like("Waiting for a guildmate")).never.toBeNil()
+    press("Modify")
+    expect(text("Change Your Order")).never.toBeNil()
+    expect(text("Keep as it is")).never.toBeNil()
+    press("Keep as it is")
+    expect(text("Save changes")).toBeNil()
+    press("Modify")
+    press("Save changes")
+    expect(O:Get(mine.id).st).toBe("open")
+    press("Modify")
+    local qty, note = box("2"), box("Soon")
+    qty:SetText("0")
+    press("Save changes")
+    expect(like("Enter a quantity")).never.toBeNil()
+    qty:SetText("4")
+    note:SetText("Later")
+    s.clearSent()
+    press("Save changes")
+    changed = O:Current(O:Get(mine.id))
+    expect(changed.id).never.toBe(mine.id)
+    expect(changed.n).toBe(4)
+    expect(changed.note).toBe("Later")
+    expect(changed.tip).toBe(50)
+    mock.waitSeconds(1)
+    local out = s.sent()
+    expect(#s.only(out, "craftorder", "can")).toBeGreaterThan(0)
+    expect(#s.only(out, "craftorder", "new")).toBeGreaterThan(0)
+    expect(C.pages.orders.list.selected).toBe(changed.id)
+end
+
+@test("accepted while being changed: saving asks that crafter again; not once the materials went; withdrawing asks first")
+local function acceptedMeanwhile()
+    press("Modify")
+    act("acc", changed.id)
+    expect(like("has accepted this order")).never.toBeNil()
+    box("4"):SetText("5")
+    press("Save changes")
+    changed = O:Current(O:Get(changed.id))
+    expect(changed.n).toBe(5)
+    expect(changed.to).toBe(b.name)
+    expect(changed.st).toBe("open")
+    act("acc", changed.id)
+    press("Materials sent")
+    expect(text("Modify")).toBeNil()
+    expect(like("is crafting it")).never.toBeNil()
+    press("Withdraw")
+    expect(like("has your materials")).never.toBeNil()
+    press("Keep order")
+    expect(text("Withdraw")).never.toBeNil()
+    press("Withdraw")
+    press("Yes, withdraw")
+    expect(O:Get(changed.id).st).toBe("cancelled")
+    expect(text("WITHDRAWN")).never.toBeNil()
+end
+
+@test("a banner or a chat link opens one order, in the list it belongs in")
+local function links()
+    C.ShowOrder(guildOrder.id)
+    mock.nextFrame()
+    expect(C.Current()).toBe("orders")
+    expect(C.pages.orders.queue).toBe("guild")
+    expect(text("Accept")).never.toBeNil()
+    C.ShowOrder("none")
+    expect(table.concat(mock.printed(), "\n")).toContain("no longer listed")
+    local t = GetServerTime()
+    local asked = { id = "ask" .. t, item = placed.item, n = 1, mode = "own", tip = 0, to = s.me(), ts = t, at = t }
+    s.send(b, "craftorder", "new", asked)
+    mock.nextFrame()
+    C.ShowOrder(asked.id)
+    mock.nextFrame()
+    expect(C.pages.orders.queue).toBe("forme")
+    expect(text("Decline")).never.toBeNil()
+    expect(C.pages.orders.tab.label:GetText():find("^Orders %(%d+%)$") ~= nil).toBe(true)
+    C.ShowOrder(mine.id)
+    mock.nextFrame()
+    expect(C.pages.orders.order.id).toBe(changed.id)
+    C.ShowRecipe(RECIPE)
+    mock.nextFrame()
+    expect(text("Place an order")).never.toBeNil()
+    expect(text("WITHDRAWN")).toBeNil()
+    addon.Crafting.ResetPage()
+    expect(C.pages.orders.order).toBeNil()
+end

@@ -18,7 +18,7 @@ local function client(first, surname, version, files)
     local env=setmetatable({
         LibStub=function(name) if name=="AceComm-3.0" then return comm end return LibStub(name) end,
         GetServerTime=function() return now end, UnitFullName=function() return first,surname end,
-        IsInGuild=function() return true end, GetGuildInfo=function() return "EVIL" end,
+        IsInGuild=function() return true end, GetGuildInfo=function() return "Zug and the Zugs" end,
         GetRealmName=function() return "Forever" end, C_Club={GetGuildClubId=function() return c.guild end},
         C_AddOns={GetAddOnMetadata=function() return version end},
         print=function(text) c.printed[#c.printed+1]=text end,

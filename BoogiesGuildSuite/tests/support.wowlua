@@ -1,0 +1,486 @@
+-- Shared helpers for the wowlua tests. The emulated client runs one copy of the addon, the
+-- player's; other guildmates are scripted: their messages are built with the addon's own encoder
+-- (Comm.Pack) and arrive through the real transport (CHAT_MSG_ADDON, AceComm), and what the
+-- player's copy sends is read back and decoded.
+import * as mock from "wowlua:mock"
+
+local addon: any = nil
+local seen = 0
+
+-- The addon's private table (`local _, addon = ...` in a test file): call once at the top.
+export function use(ns: any)
+    addon = ns
+end
+
+-- The player's name as the addon keys it ("First Surname").
+export function me(): string
+    return addon.Owner()
+end
+
+export function guildID(): string?
+    return addon.GuildID()
+end
+
+-- The player leads a guild of their own with no other members yet, and what the joining sent is
+-- forgotten.
+export function freshGuild(name: string?)
+    mock.joinGuild({ name = name ?? "Zug and the Zugs", members = {} })
+    mock.waitSeconds(2)
+    seen = #mock.sentAddonMessages()
+end
+
+-- AceComm's parts: a message over 255 bytes goes in parts that start with \001, \002 and \003.
+local function parts(text: string): string[]
+    if #text <= 255 and not text:match("^[\001-\009]") then
+        return { text }
+    end
+    if #text + 1 <= 255 then
+        return { "\004" .. text }
+    end
+    local out: string[] = {}
+    local pos = 1
+    while pos <= #text do
+        local chunk = text:sub(pos, pos + 253)
+        pos = pos + 254
+        local mark = #out == 0 and "\001" or (pos > #text and "\003" or "\002")
+        out[#out + 1] = mark .. chunk
+    end
+    return out
+end
+
+-- A message as it reaches the client, in parts: `prefix`, the encoded text, the channel and the
+-- sender ("First-Surname").
+export function deliver(prefix: string, text: string, channel: string, sender: string)
+    for _, part in ipairs(parts(text)) do
+        mock.receiveAddonMessage(prefix, part, channel, sender)
+    end
+end
+
+export type Mate = {
+    first: string,
+    last: string,
+    name: string,
+    sender: string,
+    handle: number,
+    caps: any,
+    ver: any,
+    guild: any,
+}
+
+local mates: { [string]: Mate } = {}
+
+-- A guildmate on the roster (online by default). `opts`: any guild member field (class, level,
+-- rank, online), `ver` the addon version it reports, `caps` the areas it reads
+-- ({ [area] = version }; the player's own by default), `guild` the guild ID it sends under.
+export function guildmate(first: string, last: string, opts: any?): Mate
+    local o = opts or {}
+    local data: any = { name = first, lastName = last, online = o.online ~= false }
+    for k, v in pairs(o) do
+        if k ~= "ver" and k ~= "caps" and k ~= "guild" and k ~= "online" then
+            data[k] = v
+        end
+    end
+    local handle = mock.defineGuildMember(data)
+    local mate: Mate = {
+        first = first,
+        last = last,
+        name = first .. " " .. last,
+        sender = first .. "-" .. last,
+        handle = handle,
+        caps = o.caps,
+        ver = o.ver ?? "1.0.1",
+        guild = o.guild,
+    }
+    mates[mate.name] = mate
+    return mate
+end
+
+-- A sender who is not on the roster (another guild's player, a stranger).
+export function stranger(first: string, last: string, opts: any?): Mate
+    local o = opts or {}
+    return {
+        first = first,
+        last = last,
+        name = first .. " " .. last,
+        sender = first .. "-" .. last,
+        handle = 0,
+        caps = o.caps,
+        ver = o.ver ?? "1.0.1",
+        guild = o.guild,
+    }
+end
+
+-- The guildmate sends `action` of `area` with `payload`. `opts`: `to` (the member it is for),
+-- `whisper` (true: by whisper to the player), `caps`, `ver`, `v` (protocol), `g` (guild ID),
+-- `extra` (more fields).
+export function send(mate: Mate, area: string, action: string, payload: any, opts: any?)
+    local o = opts or {}
+    local message: any = {
+        v = o.v ?? addon.Comm.PROTOCOL,
+        g = o.g ?? mate.guild ?? addon.GuildID(),
+        d = area,
+        a = action,
+        p = payload,
+        ver = o.ver ?? mate.ver,
+        to = o.to,
+        c = o.caps ?? mate.caps ?? addon.Comm:Caps(),
+    }
+    for k, v in pairs(o.extra or {}) do
+        message[k] = v
+    end
+    local text, prefix = addon.Comm.Pack(message, o.z)
+    deliver(prefix, text, o.whisper and "WHISPER" or "GUILD", mate.sender)
+end
+
+-- The encoded text of a message (to deliver by hand).
+export function pack(message: any, z: boolean?): (string, string)
+    return addon.Comm.Pack(message, z)
+end
+
+local codec: any = nil
+local wire: any = nil
+local function libs()
+    codec = codec or LibStub("EVRFeatures-LibSerialize")
+    wire = wire or LibStub("LibDeflate")
+end
+
+-- A sent message's text decoded: the table (new format) or the list of values (old format).
+export function decode(prefix: string, text: string): any
+    libs()
+    local raw = wire:DecodeForWoWAddonChannel(text)
+    if raw and prefix == addon.Comm.ZPREFIX then
+        raw = wire:DecompressDeflate(raw)
+    end
+    if not raw then
+        return nil
+    end
+    local values = { codec:Deserialize(raw) }
+    if not values[1] then
+        return nil
+    end
+    if prefix == addon.Comm.PREFIX or prefix == addon.Comm.ZPREFIX then
+        return values[2]
+    end
+    table.remove(values, 1)
+    return values
+end
+
+export type Sent = { prefix: string, channel: string, target: string?, m: any, text: string }
+
+-- The messages the player's copy sent since the last call (or since `all` is true: all of them),
+-- put together from their parts and decoded. `m` is the message table for the new prefixes.
+export function sent(all: boolean?): Sent[]
+    local list = mock.sentAddonMessages()
+    local out: Sent[] = {}
+    local open: { [string]: string } = {}
+    local from = all and 1 or seen + 1
+    for i = from, #list do
+        local s = list[i]
+        local key = s.prefix .. "|" .. s.chatType .. "|" .. tostring(s.target)
+        local text = s.message
+        local mark = text:sub(1, 1)
+        local whole: string? = nil
+        if mark == "\001" then
+            open[key] = text:sub(2)
+        elseif mark == "\002" then
+            open[key] = (open[key] ?? "") .. text:sub(2)
+        elseif mark == "\003" then
+            whole = (open[key] ?? "") .. text:sub(2)
+            open[key] = nil
+        elseif mark == "\004" then
+            whole = text:sub(2)
+        else
+            whole = text
+        end
+        if whole then
+            out[#out + 1] = { prefix = s.prefix, channel = s.chatType, target = s.target, text = whole,
+                m = decode(s.prefix, whole) }
+        end
+    end
+    seen = #list
+    return out
+end
+
+-- Forgets what was sent so far.
+export function clearSent()
+    seen = #mock.sentAddonMessages()
+end
+
+-- The new-format messages of `area` (and `action`) among `list`.
+export function only(list: Sent[], area: string, action: string?): Sent[]
+    local out: Sent[] = {}
+    for _, s in ipairs(list) do
+        local m = s.m
+        if (s.prefix == addon.Comm.PREFIX or s.prefix == addon.Comm.ZPREFIX) and type(m) == "table"
+            and m.d == area and (action == nil or m.a == action) then
+            out[#out + 1] = s
+        end
+    end
+    return out
+end
+
+-- Lets the timers and frames run for `sec` seconds.
+export function pass(sec: number)
+    mock.waitSeconds(sec)
+end
+
+-- How many lines of the debug log match `pattern` (a Lua pattern).
+export function logged(pattern: string): number
+    local n = 0
+    for _, line in ipairs(addon.DebugLog.Lines()) do
+        if line:find(pattern) then
+            n = n + 1
+        end
+    end
+    return n
+end
+
+-- The player knows Alchemy at 150 (and the recipe 2329), as the plain-Lua tests had it. Call
+-- before logging in.
+export function alchemist()
+    mock.fake("GetProfessions", function() return 1 end)
+    mock.fake("GetProfessionInfo", function() return "Alchemy", nil, 150, 150, nil, nil, 171 end)
+    local known = IsPlayerSpell
+    mock.fake("IsPlayerSpell", function(id: any) return id == 2329 or known(id) end)
+end
+
+-- The addon's version as its TOC says it (C_AddOns.GetAddOnMetadata). Call before logging in.
+export function version(v: string)
+    local real = C_AddOns.GetAddOnMetadata
+    mock.fake("C_AddOns.GetAddOnMetadata", function(name: any, field: any)
+        if name == "BoogiesGuildSuite" and field == "Version" then return v end
+        return real(name, field)
+    end)
+end
+
+-- The widgets under `root` (its regions and children, depth first), `root` included.
+export function widgets(root: any): any[]
+    local out: any[] = {}
+    local function walk(w: any)
+        out[#out + 1] = w
+        if w.GetRegions then
+            for _, r in ipairs({ w:GetRegions() }) do
+                out[#out + 1] = r
+            end
+        end
+        if w.GetChildren then
+            for _, c in ipairs({ w:GetChildren() }) do
+                walk(c)
+            end
+        end
+    end
+    walk(root)
+    return out
+end
+
+local function textOf(w: any): string?
+    if type(w.GetText) ~= "function" then
+        return nil
+    end
+    local ok, t = pcall(w.GetText, w)
+    if ok and type(t) == "string" then
+        return t
+    end
+    return nil
+end
+
+-- The first widget under `root` whose text is `caption` (or contains it, with `partial`).
+export function byText(root: any, caption: string, partial: boolean?): any
+    for _, w in ipairs(widgets(root)) do
+        local t = textOf(w)
+        if t and (t == caption or (partial and t:find(caption, 1, true))) then
+            return w
+        end
+    end
+    return nil
+end
+
+-- Whether a shown widget under `root` says `caption` (or a text containing it).
+export function says(root: any, caption: string): boolean
+    for _, w in ipairs(widgets(root)) do
+        local t = textOf(w)
+        if t and t:find(caption, 1, true) and w:IsShown() then
+            return true
+        end
+    end
+    return false
+end
+
+-- The widgets under `root` of a type ("Slider", "CheckButton", "EditBox").
+export function ofType(root: any, kind: string): any[]
+    local out: any[] = {}
+    for _, w in ipairs(widgets(root)) do
+        if w.GetObjectType and w:GetObjectType() == kind then
+            out[#out + 1] = w
+        end
+    end
+    return out
+end
+
+-- The frame among all the client's frames that holds a text `caption` and passes `test`.
+export function frameWith(caption: string, test: ((f: any) -> boolean)?): any
+    for _, f in ipairs(mock.frames()) do
+        local ok, kind = pcall(function() return f:GetObjectType() end)
+        if ok and kind == "Frame" and (test == nil or test(f)) then
+            for _, r in ipairs({ f:GetRegions() }) do
+                if textOf(r) == caption then
+                    return f
+                end
+            end
+        end
+    end
+    return nil
+end
+
+-- A shown widget anywhere in the client whose text is `caption` (as a dropdown menu's entry).
+export function shownWithText(caption: string): any
+    for _, f in ipairs(mock.frames()) do
+        local ok, shown = pcall(function() return f:IsVisible() end)
+        if ok and shown then
+            if textOf(f) == caption then
+                return f
+            end
+            for _, r in ipairs({ f:GetRegions() }) do
+                if textOf(r) == caption and r:IsVisible() then
+                    return f
+                end
+            end
+        end
+    end
+    return nil
+end
+
+-- Picks `caption` in a dropdown: opens it and clicks the entry.
+export function pick(dropdown: any, caption: string)
+    mock.click(dropdown)
+    mock.nextFrame()
+    local entry = shownWithText(caption)
+    if entry == nil then
+        error("no menu entry " .. caption, 2)
+    end
+    mock.click(entry)
+    mock.nextFrame()
+end
+
+-- The guildmate announces a profession `line` at `rank` with `recipes`, then answers the player's
+-- request for the list: the player stores it.
+export function offerRecipes(mate: Mate, line: number, rank: number, recipes: number[])
+    local P = addon.Crafting.Professions
+    local h = P.Hash(recipes, {})
+    send(mate, "prof", "sum", { p = { [line] = { r = rank, m = rank, h = h, n = #recipes } } })
+    mock.waitUntil(function()
+        for _, m in ipairs(only(sent(), "prof", "req")) do
+            if m.target == mate.sender or m.m.to == mate.name or m.m.to == mate.sender then return true end
+        end
+        return nil
+    end, "the player asks for the recipe list")
+    send(mate, "prof", "list", { l = line, h = h, r = recipes, x = {} }, { to = me() })
+    mock.nextFrame()
+end
+
+-- The player is now in another guild, with club ID `id` (the emulated client keeps one club ID
+-- for every guild): PLAYER_GUILD_UPDATE tells the addon.
+export function switchGuild(id: any)
+    mock.fake("C_Club.GetGuildClubId", function() return id end)
+    mock.fireEvent("PLAYER_GUILD_UPDATE", "player")
+    mock.nextFrame()
+end
+
+-- A message in the old format of a 0.9.0 copy (no version, no copy marker): `kind` "bounty"
+-- (EVRBounty1: guild, action, payload) or "crafts" (EVRCrafts1: guild, area, action, payload,
+-- target). `marker` (a number) marks it as a newer copy's old-format duplicate, sent with `ver`.
+export function sendLegacy(mate: Mate, kind: string, area: string, action: string, payload: any, target: string?, marker: number?)
+    libs()
+    local guild = mate.guild or addon.GuildID()
+    local raw: string
+    if kind == "bounty" then
+        if marker then
+            raw = codec:Serialize(guild, action, payload, mate.ver, marker)
+        else
+            raw = codec:Serialize(guild, action, payload)
+        end
+        deliver("EVRBounty1", wire:EncodeForWoWAddonChannel(raw), "GUILD", mate.sender)
+    else
+        if marker then
+            raw = codec:Serialize(guild, area, action, payload, target, mate.ver, marker)
+        else
+            raw = codec:Serialize(guild, area, action, payload, target)
+        end
+        deliver("EVRCrafts1", wire:EncodeForWoWAddonChannel(raw), "GUILD", mate.sender)
+    end
+end
+
+-- The priority AceComm was given for each message sent from now on, in order: { prefix, prio }.
+export function priorities(): any[]
+    local list: any[] = {}
+    local ace = LibStub("AceComm-3.0")
+    local real = ace.SendCommMessage
+    mock.stub(ace, "SendCommMessage", function(self: any, prefix: any, text: any, channel: any, target: any, prio: any, ...: any)
+        list[#list + 1] = { prefix = prefix, prio = prio, bytes = #text, target = target }
+        return real(self, prefix, text, channel, target, prio, ...)
+    end)
+    return list
+end
+
+-- The visible widget under `root` whose text is `caption`.
+export function shown(root: any, caption: string): any
+    for _, w in ipairs(widgets(root)) do
+        local ok, t = pcall(function() return w:GetText() end)
+        if ok and t == caption and w:IsVisible() then return w end
+    end
+    return nil
+end
+-- The visible widget under `root` whose text matches `pattern`.
+export function shownLike(root: any, pattern: string): any
+    for _, w in ipairs(widgets(root)) do
+        local ok, t = pcall(function() return w:GetText() end)
+        if ok and type(t) == "string" and t:find(pattern) and w:IsVisible() then return w end
+    end
+    return nil
+end
+-- Whether `w` handles clicks.
+export function clickable(w: any): boolean
+    local ok, has = pcall(function() return w:HasScript("OnClick") and w:GetScript("OnClick") ~= nil end)
+    return ok and has == true
+end
+-- Clicks the visible control under `root` captioned `caption`, or the one that caption belongs to;
+-- false when there is none.
+export function press(root: any, caption: string, button: string?): boolean
+    local target: any = nil
+    -- A control with that caption first, then the control a caption with that text sits on.
+    for _, w in ipairs(widgets(root)) do
+        local ok, t = pcall(function() return w:GetText() end)
+        if ok and t == caption and w:IsVisible() and clickable(w) then
+            target = w
+            break
+        end
+    end
+    if not target then
+        for _, w in ipairs(widgets(root)) do
+            local ok, t = pcall(function() return w:GetText() end)
+            if ok and t == caption and w:IsVisible() then
+                local up = w:GetParent()
+                if up and clickable(up) then
+                    target = up
+                    break
+                end
+            end
+        end
+    end
+    if not target then return false end
+    mock.click(target, button)
+    mock.nextFrame()
+    return true
+end
+
+-- The emulator hands the player's own guild messages back from its plain name ("Player"), as it
+-- names every sender of the player's realm, where the addon tells its own echo by the name it
+-- makes of UnitFullName ("Player Realm"). This makes that name plain too, so the echo is known for
+-- what it is. Fakes last one test: call it before login or the guild join, and before each test.
+export function plainName()
+    local real = UnitFullName
+    mock.fake("UnitFullName", function(unit: any)
+        if unit == "player" then return "Player", nil end
+        return real(unit)
+    end)
+end

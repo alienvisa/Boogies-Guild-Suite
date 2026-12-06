@@ -1,0 +1,67 @@
+-- The debug log: formatting, bounty sync in, out and dropped, own echoes, its ring limit and
+-- clearing (tests/DebugLog.lua in plain Lua).
+import test, beforeAll, expect from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "./support"
+
+local _, addon = ...
+s.use(addon)
+
+local function has(pattern: string): boolean
+    return s.logged(pattern) > 0
+end
+
+@beforeAll
+local function setup()
+    s.freshGuild()
+end
+
+@test("formatting survives nil arguments and strips control characters")
+local function formatting()
+    addon.Log("Test", "value %s and %d", nil, 3)
+    expect(has("%[Test%]  value nil and 3")).toBe(true)
+    addon.Log("Test", "line\nbreak")
+    expect(has("line break")).toBe(true)
+end
+
+@test("posting logs the bounty and the sheet that goes out; a guildmate's sheet is logged in")
+local function bountySync()
+    expect(addon:Post("Target Lemon", 10000, "Ganked", "kos", "Horde", "")).toBeNil()
+    s.pass(1)
+    expect(has("%[Bounty%]  Posted a bounty on Target Lemon")).toBe(true)
+    expect(has("%[Bounty Out%]  sheet rev %d+, 1 posts")).toBe(true)
+    -- Own messages come back on the guild channel and are not logged as incoming.
+    expect(has("Bounty In%]  sheet rev %d+, 1 posts from " .. s.me())).toBe(false)
+
+    local mate = s.guildmate("Second", "Lemon")
+    local now = GetServerTime()
+    s.send(mate, "bounty", "sheet", { rev = now, posts = {
+        { target = "Other target", faction = "Horde", reward = "1g", reason = "Bridge", mode = "kos", time = now },
+    } })
+    s.pass(1)
+    expect(has("%[Bounty In%]  sheet rev %d+, 1 posts from Second")).toBe(true)
+    expect(has("Stored Second Lemon's sheet")).toBe(true)
+end
+
+@test("another guild's traffic is only logged as dropped")
+local function otherGuild()
+    local outsider = s.stranger("Other", "Guild", { guild = "8" })
+    local now = GetServerTime()
+    s.send(outsider, "bounty", "sheet", { rev = now, posts = {} })
+    s.pass(1)
+    expect(has("%[Bounty Drop%]  from Other")).toBe(true)
+    expect(has("Bounty In%].*from Other")).toBe(false)
+end
+
+@test("the log keeps the newest 500 lines, and clearing empties it")
+local function ring()
+    for i = 1, 600 do
+        addon.Log("Fill", "line %d", i)
+    end
+    local lines = addon.DebugLog.Lines()
+    expect(#lines).toBe(500)
+    expect(lines[1]:find("line 101$") ~= nil).toBe(true)
+    expect(lines[500]:find("line 600$") ~= nil).toBe(true)
+    addon.DebugLog.Clear()
+    expect(#addon.DebugLog.Lines()).toBe(0)
+end

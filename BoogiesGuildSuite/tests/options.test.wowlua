@@ -1,0 +1,179 @@
+-- The addon's page in the game's Options window: registration, opening, account settings, the
+-- banners, the bounty settings and reporting an issue (tests/Options.lua in plain Lua).
+import test, beforeAll, expect from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "./support"
+
+local _, addon = ...
+s.use(addon)
+
+local panel: any
+
+@beforeAll
+local function find()
+    panel = s.frameWith("Boogie's Guild Suite", function(f: any) return type(f.OnDefault) == "function" end)
+end
+
+local function show()
+    panel:Hide()
+    panel:Show()
+end
+
+@test("the page is registered under AddOns and opens there, but not in combat")
+local function opens()
+    expect(panel).never.toBeNil()
+    local logo = false
+    for _, t in ipairs(s.ofType(panel, "Texture")) do
+        if t:GetTextureFilePath() == "Interface\\AddOns\\BoogiesGuildSuite\\Logo" then logo = true end
+    end
+    expect(logo).toBe(true)
+    mock.player:enterCombat()
+    addon.Options.Open()
+    expect(panel).never.toBeVisible()
+    local said = table.concat(mock.printed(), "\n")
+    expect(said).toContain("combat")
+    mock.player:leaveCombat()
+    addon.Options.Open()
+    mock.nextFrame()
+    expect(panel).toBeVisible()
+    expect(s.says(panel, addon.Version() or "")).toBe(true)
+end
+
+@test("settings are kept for the account, whatever an older version left there")
+local function settings()
+    local saved = BoogiesGuildSuiteDB
+    BoogiesGuildSuiteDB = nil
+    expect(addon.Options.Get("banner")).toBeNil()
+    addon.Options.Set("banner", { x = 1, y = 2 })
+    expect(BoogiesGuildSuiteDB.options.banner.y).toBe(2)
+    expect(addon.Options.Get("banner").x).toBe(1)
+    BoogiesGuildSuiteDB = { old = true, options = "none" }
+    expect(addon.Options.Get("banner")).toBeNil()
+    expect(BoogiesGuildSuiteDB.old).toBe(true)
+    BoogiesGuildSuiteDB = saved
+end
+
+@test("moving the order banner and putting it back")
+local function orderBanner()
+    addon.Options.Set("banner", nil)
+    show()
+    local move, reset = s.byText(panel, "Move banner"), s.byText(panel, "Reset position")
+    expect(move).never.toBeNil()
+    expect(reset:IsEnabled()).toBe(false)
+    mock.click(move)
+    expect(addon.Crafting.BannerMoving()).toBe(true)
+    expect(move).toHaveText("Done moving")
+    expect(s.says(panel, "Drag the banner where you want it, then right-click it.")).toBe(true)
+    addon.Options.Set("banner", { x = 5, y = 5 })
+    mock.click(move)
+    expect(addon.Crafting.BannerMoving()).toBe(false)
+    expect(move).toHaveText("Move banner")
+    expect(reset:IsEnabled()).toBe(true)
+    expect(s.says(panel, "Drag the banner where you want it, then right-click it.")).toBe(false)
+    mock.click(reset)
+    expect(addon.Options.Get("banner")).toBeNil()
+    expect(reset:IsEnabled()).toBe(false)
+end
+
+@test("Defaults resets both banners")
+local function defaults()
+    addon.Options.Set("banner", { x = 5, y = 5 })
+    addon.Options.Set("bountyScale", 1.5)
+    panel.OnCommit()
+    panel.OnRefresh()
+    panel.OnDefault()
+    expect(addon.Options.Get("banner")).toBeNil()
+    expect(addon.Options.Get("bountyScale")).toBeNil()
+end
+
+@test("bounty banners are moved, previewed, sized and timed, and reset")
+local function bountyBanner()
+    show()
+    local move, reset = s.byText(panel, "Move bounty banner"), s.byText(panel, "Reset")
+    expect(move).never.toBeNil()
+    expect(reset:IsEnabled()).toBe(false)
+    mock.click(move)
+    expect(addon.BountyBanner.Moving()).toBe(true)
+    expect(move).toHaveText("Done moving")
+    expect(s.says(panel, "Drag it, then right-click it.")).toBe(true)
+    mock.click(move)
+    expect(addon.BountyBanner.Moving()).toBe(false)
+    expect(move).toHaveText("Move bounty banner")
+    local preview = mock.spy()
+    mock.stub(addon.BountyBanner, "Preview", preview)
+    mock.click(s.byText(panel, "Preview"))
+    expect(preview).toHaveBeenCalled()
+    local sliders = s.ofType(panel, "Slider")
+    expect(#sliders).toBe(2)
+    mock.slide(sliders[1], 1.234)
+    expect(addon.Options.Get("bountyScale")).toBeCloseTo(1.25, 6)
+    expect(s.says(panel, "125%")).toBe(true)
+    mock.slide(sliders[2], 11.6)
+    expect(addon.Options.Get("bountyHold")).toBe(12)
+    expect(s.says(panel, "12 seconds")).toBe(true)
+    expect(reset:IsEnabled()).toBe(true)
+    mock.click(reset)
+    expect(addon.Options.Get("bountyScale")).toBeNil()
+    expect(addon.Options.Get("bountyHold")).toBeNil()
+end
+
+@test("chat lines, sharing where wanted players are seen, and carried gold: on until switched off")
+local function checkboxes()
+    show()
+    local boxes = s.ofType(panel, "CheckButton")
+    expect(#boxes).toBe(3)
+    local chat, where, gold = boxes[1], boxes[2], boxes[3]
+    expect(chat:GetChecked()).toBe(true)
+    mock.click(chat)
+    expect(addon.Options.Get("bountyChat")).toBe(false)
+    mock.click(chat)
+    expect(addon.Options.Get("bountyChat")).toBe(true)
+    expect(where:GetChecked()).toBe(true)
+    mock.click(where)
+    expect(addon.Options.Get("bountyWhere")).toBe(false)
+    mock.click(where)
+    expect(addon.Options.Get("bountyWhere")).toBe(true)
+    -- Guildmates hear at once when carried gold is switched off.
+    local told = mock.stub(addon.Profile, "FundsChanged")
+    expect(gold:GetChecked()).toBe(true)
+    mock.click(gold)
+    show()
+    expect(told).toHaveBeenCalledTimes(1)
+    expect(addon.Options.Get("funds")).toBe(false)
+    expect(gold:GetChecked()).toBe(false)
+    mock.click(gold)
+end
+
+@test("Report an issue shows the issues address, selected, to copy")
+local function report()
+    show()
+    local URL = "https://github.com/alienvisa/Boogies-Guild-Suite/issues"
+    local button = s.byText(panel, "Report an issue")
+    local field = s.ofType(panel, "EditBox")[1]
+    local copy = field:GetParent()
+    expect(copy).never.toBeShown()
+    mock.click(button)
+    expect(copy).toBeShown()
+    expect(field).toHaveText(URL)
+    expect(field:HasFocus()).toBe(true)
+    expect(s.says(panel, "Press Ctrl+C to copy, then paste it into your browser.")).toBe(true)
+    mock.typeText(field, "oops")
+    expect(field).toHaveText(URL)
+    mock.pressKey("ESCAPE")
+    expect(copy).never.toBeShown()
+    mock.click(button)
+    expect(copy).toBeShown()
+    mock.click(button)
+    expect(copy).never.toBeShown()
+    mock.click(button)
+    mock.pressKey("ENTER")
+    expect(copy).never.toBeShown()
+    mock.click(button)
+    panel:Hide()
+    expect(copy).never.toBeShown()
+end
+
+@test("bounties never leave the guild: there is no setting to share them")
+local function noSharing()
+    expect(s.says(panel, "other guilds")).toBe(false)
+end
