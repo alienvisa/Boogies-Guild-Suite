@@ -110,26 +110,45 @@ merging. Protect `main` by restricting updates to the maintainers. Put any
 `BREAKING CHANGE:` footer in the PR description so it carries through to the
 squash commit.
 
-After CI passes on `main`, the workflow builds and validates a versioned ZIP with
-BigWigs and stages it on a draft GitHub release. It publishes the draft after
-checking the staged ZIP against its `release.json`. The workflow does not
-publish to CurseForge: upload the release ZIP there separately.
+Merging to `main` publishes nothing. To publish, open **Actions → Publish release
+→ Run workflow** on `main` and choose a channel:
 
-Pushes to `main` trigger publishing after CI passes. The latest stable Git tag
-sets the version baseline. A Conventional Commit with `!` or a `BREAKING CHANGE:`
-footer selects a major bump. A `feat` title selects a minor bump. Other messages,
-including ordinary commit titles, default to patch. The largest bump applies if
-several commits accumulated since the last release.
+| Channel | Tag | GitHub | CurseForge |
+|---|---|---|---|
+| release | `v0.23.0` | Latest release | Release file |
+| beta | `v0.23.0-beta.1` | Prerelease | Beta file |
+| alpha | `v0.23.0-alpha.1` | Prerelease | Alpha file |
 
-The release build writes the version into the TOC inside the ZIP. The version in
-the source TOC is not updated after a release.
+The workflow runs the tests, then builds and validates a versioned ZIP with
+BigWigs, stages it on a draft GitHub release and publishes the draft after
+checking the ZIP against its `release.json`. CurseForge's webhook packages the
+new tag itself, as a file of the type the tag names.
+
+The latest stable tag sets the version baseline. A Conventional Commit with `!`
+or a `BREAKING CHANGE:` footer selects a major bump. A `feat` title selects a
+minor bump. Other messages, including ordinary commit titles, default to patch.
+The largest bump since the last release applies. Betas and alphas count up
+toward that next release (`-beta.1`, `-beta.2`, …), and the release itself ends
+them.
+
+The source TOC's version is `@project-version@`. CurseForge's packager replaces
+it with the tag, and the GitHub build writes the version into the TOC inside its
+ZIP. The in-game update reminder only points players to releases.
+
+### CurseForge
+
+The repository's CurseForge webhook (**Settings → Webhooks**) sends every push
+to CurseForge, which packages only tags. Keep CurseForge from packaging untagged
+commits as alphas, so that only the tags published here become files.
 
 ### Recovering a release
 
-Rerun the original release job. It reuses the staged ZIP. A push to `main` also
-resumes the pending release from its original tag before allocating another
-version. If staging never finished, the job rebuilds from that tagged commit.
-The run's **release-files** artifact keeps the ZIP and `release.json` either way.
+Rerun the failed run, or run **Publish release** again with the same channel. It
+finishes the unfinished release from its original tag, reusing the staged ZIP,
+before allocating another version. If staging never finished, it rebuilds from
+that tagged commit. The run's **release-files** artifact keeps the ZIP and
+`release.json` either way. A run on another channel stops until the unfinished
+release is published, or its draft release and tag are deleted.
 
 ## License
 

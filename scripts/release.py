@@ -18,6 +18,10 @@ TITLE = re.compile(
 )
 GITHUB_MERGE_SUBJECT = re.compile(r"Merge pull request #[1-9][0-9]* from \S+/\S+")
 TAG = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+# A beta or alpha of the next version, such as v0.23.0-beta.2. CurseForge files a tag containing
+# "beta" or "alpha" as that type, and any other tag as a release.
+PRERELEASE = re.compile(TAG.pattern + r"-(alpha|beta)\.([1-9][0-9]*)")
+CHANNELS = ("release", "beta", "alpha")
 LEVELS = ("patch", "minor", "major")
 LEGACY_RELEASE = "v0.4.4"
 RELEASE_DIRECTORY = Path(".release").resolve()
@@ -42,11 +46,19 @@ def git(*args):
     return subprocess.check_output(["git", *args], text=True, encoding="utf-8").strip()
 
 
+def channel_of(tag):
+    if TAG.fullmatch(tag):
+        return "release"
+    match = PRERELEASE.fullmatch(tag)
+    return match[4] if match else None
+
+
+def release_tags():
+    return [tag for tag in git("tag", "--list", "--sort=-version:refname").splitlines() if channel_of(tag)]
+
+
 def stable_tags():
-    return [
-        tag for tag in git("tag", "--list", "--sort=-version:refname").splitlines()
-        if TAG.fullmatch(tag)
-    ]
+    return [tag for tag in release_tags() if TAG.fullmatch(tag)]
 
 
 def release_source(tag):
@@ -56,14 +68,18 @@ def release_source(tag):
     return source
 
 
-def next_tag(tags):
+def next_tag(tags, channel="release"):
+    """The tag for HEAD on a channel: the next version from the latest release and the commits
+    since, with -beta.N or -alpha.N counting that version's earlier betas or alphas."""
     if not tags:
         raise ValueError("Expected an existing stable tag to seed versioning")
-    existing = set(tags).intersection(git("tag", "--points-at", "HEAD").splitlines())
+    existing = [
+        tag for tag in git("tag", "--points-at", "HEAD").splitlines() if channel_of(tag) == channel
+    ]
     if len(existing) > 1:
-        raise ValueError("Multiple stable tags point to HEAD")
+        raise ValueError(f"Multiple {channel} tags point to HEAD")
     if existing:
-        return existing.pop()
+        return existing[0]
 
     latest = tags[0]
     release_source(latest)
@@ -75,7 +91,16 @@ def next_tag(tags):
             # GitHub puts the PR title on the first line of the default merge body.
             subject = body.lstrip().partition("\n")[0]
         levels.append(release_level(subject, body))
-    return bump(latest, max(levels, key=LEVELS.index))
+    if not levels:
+        raise ValueError(f"Nothing to publish: no commits since {latest}")
+    version = bump(latest, max(levels, key=LEVELS.index))
+    if channel == "release":
+        return version
+    earlier = [
+        int(match[5]) for match in map(PRERELEASE.fullmatch, release_tags())
+        if match and match[4] == channel and match[0].startswith(f"{version}-")
+    ]
+    return f"{version}-{channel}.{max(earlier, default=0) + 1}"
 
 
 def build_at_tag(tag, directory):
@@ -88,13 +113,25 @@ def build_at_tag(tag, directory):
         return build_archive(checkout, tag, directory)
 
 
-def prepare(github, directory):
-    tags = stable_tags()
+def prepare(github, directory, channel="release"):
+    if channel not in CHANNELS:
+        raise ValueError(f"Expected a channel of {', '.join(CHANNELS)}")
+    everything = release_tags()
+    tags = [tag for tag in everything if TAG.fullmatch(tag)]
     if not tags:
         raise ValueError("Expected an existing stable tag to seed versioning")
     latest = tags[0]
     release_source(latest)
     releases = github.releases()
+    # A run that stopped part way left a tag without a published release: finish that one first.
+    pending = [tag for tag in everything if not releases.get(tag) or releases[tag]["draft"]]
+    if len(pending) > 1:
+        raise ValueError(f"Several releases are unfinished: {', '.join(pending)}")
+    if pending and channel_of(pending[0]) != channel:
+        raise ValueError(
+            f"{pending[0]} is not published yet: run the publish again as {channel_of(pending[0])}, "
+            "or delete its draft release and tag"
+        )
     previous = releases.get(latest)
     if latest == LEGACY_RELEASE and (not previous or previous["draft"]):
         raise ValueError(f"Expected the published baseline release {LEGACY_RELEASE}")
@@ -109,7 +146,7 @@ def prepare(github, directory):
         if not archives & previous_assets or METADATA not in previous_assets:
             raise ValueError(f"Release {latest} is missing published assets")
 
-    tag = latest if not previous or previous["draft"] else next_tag(tags)
+    tag = pending[0] if pending else next_tag(tags, channel)
     directory.mkdir(parents=True, exist_ok=True)
     entry = releases.get(tag)
     release = GitHubRelease(github, entry) if entry else None
@@ -122,14 +159,16 @@ def prepare(github, directory):
             raise ValueError(f"The published release {tag} is missing {filename}")
         if release and any(name != filename for name in release.assets):
             raise ValueError(f"The draft {tag} has assets but is missing {filename}")
-        if tag not in tags:
+        if tag not in everything:
             git("tag", tag)
         package = build_at_tag(tag, directory)
         if not release:
             source = release_source(tag)
-            if tag not in tags:
+            if tag not in everything:
                 github.reserve(tag, source)
-            release = GitHubRelease(github, github.create_draft(tag, source, package.changelog))
+            release = GitHubRelease(
+                github, github.create_draft(tag, source, package.changelog, channel != "release"),
+            )
         release.upload(package.archive)
 
     metadata = release.download(METADATA, directory)
@@ -142,12 +181,15 @@ def prepare(github, directory):
 
 
 def publish(github, tag, release_id, directory):
-    if not TAG.fullmatch(tag) or not re.fullmatch(r"[1-9][0-9]*", release_id):
-        raise ValueError("Expected a stable tag and numeric GitHub release ID")
+    channel = channel_of(tag)
+    if not channel or not re.fullmatch(r"[1-9][0-9]*", release_id):
+        raise ValueError("Expected a release, beta or alpha tag and numeric GitHub release ID")
     release_source(tag)
     release = github.release(release_id)
     if release.tag != tag:
         raise ValueError(f"GitHub release {release_id} belongs to {release.tag}, expected {tag}")
+    if release.prerelease != (channel != "release"):
+        raise ValueError(f"GitHub release {tag} must {'' if channel != 'release' else 'not '}be a prerelease")
     archive = release.download(f"BoogiesGuildSuite-{tag}.zip", directory)
     metadata = release.download(METADATA, directory)
     if not archive or not metadata:
@@ -160,7 +202,8 @@ def publish(github, tag, release_id, directory):
     if summary:
         with Path(summary).open("a", encoding="utf-8") as stream:
             stream.write(
-                f"Published [Boogie's Guild Suite {tag}](https://github.com/{github.repository}/releases/tag/{tag}).\n"
+                f"Published [Boogie's Guild Suite {tag}](https://github.com/{github.repository}/releases/tag/{tag})"
+                f" as a {channel}. CurseForge packages the tag as a {channel} file.\n"
                 f"ZIP SHA-256: `{package.sha256}`\n"
             )
 
@@ -168,17 +211,19 @@ def publish(github, tag, release_id, directory):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--title", help="Preview the version bump for a PR title")
+    parser.add_argument("--channel", choices=CHANNELS, default="release",
+                        help="Preview the next tag for this channel")
     parser.add_argument("command", nargs="?", choices=("package", "publish"))
     args = parser.parse_args()
     try:
         if args.title is not None:
             print(release_level(args.title))
         elif not args.command:
-            print(next_tag(stable_tags()))
+            print(next_tag(stable_tags(), args.channel))
         else:
             github = GitHub(os.environ["GITHUB_REPOSITORY"])
             if args.command == "package":
-                release = prepare(github, RELEASE_DIRECTORY)
+                release = prepare(github, RELEASE_DIRECTORY, os.environ.get("RELEASE_CHANNEL", ""))
                 with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as stream:
                     stream.write(f"tag={release.tag}\nrelease_id={release.id}\n")
             else:

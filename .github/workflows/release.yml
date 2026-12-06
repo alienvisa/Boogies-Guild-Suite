@@ -1,8 +1,15 @@
 name: Publish release
 
+# Run by hand from the Actions tab, on main. The channel picks the tag (v0.23.0, v0.23.0-beta.1 or
+# v0.23.0-alpha.1), and CurseForge's webhook packages that tag as a release, beta or alpha file.
 on:
-  push:
-    branches: [main]
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Release type on GitHub and CurseForge
+        type: choice
+        options: [release, beta, alpha]
+        default: release
 
 permissions:
   contents: read
@@ -16,7 +23,7 @@ jobs:
     uses: ./.github/workflows/ci.yml
 
   deploy:
-    name: Publish stable WoW Forever release
+    name: Publish WoW Forever ${{ inputs.channel }}
     needs: checks
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -28,10 +35,17 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Publish from main only
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Run Publish release on main, not ${GITHUB_REF_NAME}."
+          exit 1
+
       - name: Build, validate, and stage the release ZIP
         id: package
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_CHANNEL: ${{ inputs.channel }}
         run: python3 -B -m scripts.release package
 
       - name: Verify the staged release and publish to GitHub

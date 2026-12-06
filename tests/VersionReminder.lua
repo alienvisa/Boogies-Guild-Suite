@@ -83,3 +83,29 @@ for _,line in ipairs(old.DebugLog.Lines()) do
 end
 assert(found)
 print("Update reminder: newer versions seen in sync, one reminder then every 30 minutes, forged versions and older clients passed.")
+
+-- Betas and alphas: CurseForge writes the tag (with its "v") into the TOC, a copy from source has
+-- the packager's token, and only a release is worth a reminder; a release beats its own betas.
+local function quiet(version)
+    local c=client("Quiet","Lemon",version,{"Debug","Version"})
+    pending,later={},{}
+    return c
+end
+assert(quiet("v0.9.0").Version()=="0.9.0")
+assert(quiet("0.9.1-beta.2").Version()=="0.9.1-beta.2")
+assert(quiet("@project-version@").Version()==nil)
+local beta=quiet("v0.9.1-beta.2")
+beta.NoteVersion("Release Lemon","0.9.0")             -- older than the beta
+beta.NoteVersion("Alpha Lemon","0.9.1-alpha.1")       -- betas and alphas never remind
+beta.NoteVersion("Beta Lemon","0.9.2-beta.1")
+assert(#later==0)
+beta.NoteVersion("Release Lemon","0.9.1")             -- the release the beta led to
+assert(#later==1)
+later[1].fn()
+assert(beta.printed[1]:find("version 0.9.1 is out, and you have 0.9.1-beta.2", 1, true))
+local stable=quiet("0.9.0")
+stable.NoteVersion("Beta Lemon","0.9.1-beta.1")
+stable.NoteVersion("Odd Lemon","0.9.1-rc.1")
+stable.NoteVersion("Odd Lemon","0.9.1-beta.")
+assert(#later==0)
+print("Update reminder: tag versions, unpackaged copies, betas and alphas passed.")
