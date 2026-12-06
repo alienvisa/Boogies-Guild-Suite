@@ -1,0 +1,353 @@
+-- The order banner: what it says, how long it stays, what a click does, queueing, combat, the
+-- preview and moving it (tests/OrderBanner.lua in plain Lua). The tests run in order and share the
+-- banner, as the plain-Lua test's sections do.
+import test, beforeEach, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "./support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ timeout = 60 })
+
+local orders: { [string]: any } = {}
+local known: { [number]: string } = {}
+local opened: string[] = {}
+local O: any
+local craft: any
+
+@beforeEach
+local function setup()
+    craft = addon.Crafting
+    O = craft.CraftOrders
+    mock.stub(O, "Get", function(_: any, id: any) return orders[id] end)
+    mock.stub(O, "StateOf", function(o: any) return o.st end)
+    mock.stub(O, "MyKey", function() return "Me" end)
+    mock.stub(O, "ItemName", function(id: any) return "recipe " .. tostring(id) end)
+    mock.stub(O, "NameOf", function(k: any) return "<" .. tostring(k) .. ">" end)
+    mock.stub(O, "Rows", function() return {} end)
+    mock.stub(craft.Compat, "GetItemInfo", function(id: any) return known[id] end)
+    mock.stub(craft.Compat, "Coins", function(c: any) return tostring(c) .. "c" end)
+    mock.stub(addon, "ShowOrder", function(id: any) opened[#opened + 1] = id end)
+end
+
+-- The banner: the addon's Button with a title, an item line and a note.
+local function banner(): any
+    for _, f in ipairs(mock.frames()) do
+        local ok, kind = pcall(function() return f:GetObjectType() end)
+        if ok and kind == "Button" and f.title and f.item and f.note and f.hint then
+            return f
+        end
+    end
+    return nil
+end
+
+local function shown(): boolean
+    local f = banner()
+    return f ~= nil and f:IsShown()
+end
+
+local function text(region: any): string
+    return region:GetText() or ""
+end
+
+local function request(id: string, extra: any?): any
+    local o: any = { id = id, st = "open", who = "Asker", to = "Me", item = 7, n = 2, mode = "mats", tip = 0 }
+    for k, v in pairs(extra or {}) do o[k] = v end
+    orders[id] = o
+    O.uiBanner("request", o)
+    return o
+end
+
+local function done(id: string, extra: any?): any
+    local o: any = { id = id, st = "done", who = "Me", cr = "Smith", item = 7, n = 1, mode = "own", tip = 50 }
+    for k, v in pairs(extra or {}) do o[k] = v end
+    orders[id] = o
+    O.uiBanner("done", o)
+    return o
+end
+
+local function click(button: string)
+    mock.click(banner(), button)
+end
+
+-- The pointer away from the banner.
+local function away()
+    mock.hover(nil)
+end
+
+@test("a request shows for about five seconds, then fades")
+local function requestShows()
+    request("r1", { tip = 30 })
+    expect(shown()).toBe(false)
+    mock.waitSeconds(1.2)
+    local f = banner()
+    expect(shown()).toBe(true)
+    expect(text(f.title)).toBe("CRAFTING REQUEST")
+    expect(text(f.item)).toContain("recipe 7")
+    expect(text(f.item)).toContain("x2")
+    expect(text(f.who)).toContain("<Asker>")
+    expect(text(f.who)).toContain("brings the materials")
+    expect(text(f.note)).toContain("Tip: 30c")
+    known[7] = "Winter Boots"
+    mock.fireEvent("GET_ITEM_INFO_RECEIVED", 7, true)
+    expect(text(f.item)).toContain("Winter Boots")
+    mock.waitSeconds(4.5)
+    expect(shown()).toBe(true)
+    expect(f:GetAlpha()).toBe(1)
+    mock.waitSeconds(1)
+    expect(shown()).toBe(true)
+    expect(f:GetAlpha()).toBeLessThan(1)
+    expect(f:GetAlpha()).toBeGreaterThan(0)
+    mock.waitSeconds(1)
+    expect(shown()).toBe(false)
+    expect(#opened).toBe(0)
+end
+
+@test("left-click opens its order; right-click only dismisses it, at once")
+local function clicks()
+    request("r2", { mode = "own" })
+    mock.waitSeconds(1.5)
+    local f = banner()
+    expect(shown()).toBe(true)
+    expect(text(f.who)).toContain("your materials")
+    expect(text(f.note)).toContain("No tip")
+    click("LeftButton")
+    expect(shown()).toBe(false)
+    expect(opened).toEqual({ "r2" })
+    request("r3")
+    mock.waitSeconds(1.5)
+    click("RightButton")
+    expect(shown()).toBe(false)
+    expect(opened).toEqual({ "r2" })
+    mock.waitSeconds(1)
+end
+
+@test("the pointer holds it; it fades a little after the pointer leaves")
+local function hover()
+    request("r4")
+    mock.waitSeconds(5.5)
+    local f = banner()
+    mock.hover(f)
+    mock.waitSeconds(20)
+    expect(shown()).toBe(true)
+    expect(f:GetAlpha()).toBe(1)
+    away()
+    mock.waitSeconds(1)
+    expect(shown()).toBe(true)
+    expect(f:GetAlpha()).toBe(1)
+    mock.waitSeconds(2)
+    expect(shown()).toBe(false)
+    -- A pointer that was over a dismissed one does not hold the next.
+    request("r4b")
+    mock.waitSeconds(1.5)
+    mock.hover(banner())
+    click("RightButton")
+    away()
+    request("r4c")
+    mock.waitSeconds(9)
+    expect(shown()).toBe(false)
+end
+
+@test("a completed order, with the tip it promised")
+local function completed()
+    done("d1")
+    mock.waitSeconds(1.5)
+    local f = banner()
+    expect(shown()).toBe(true)
+    expect(text(f.title)).toContain("COMPLETED")
+    expect(text(f.who)).toContain("<Smith> finished")
+    expect(text(f.note)).toContain("pay your promised tip: 50c")
+    click("LeftButton")
+    expect(opened[#opened]).toBe("d1")
+    local paid = done("d2")
+    paid.paid = true
+    mock.waitSeconds(1.5)
+    expect(shown()).toBe(true)
+    expect(text(f.note)).toContain("Tip paid: 50c")
+    click("RightButton")
+    mock.waitSeconds(1)
+    done("d3", { tip = 0 })
+    mock.waitSeconds(1.5)
+    expect(text(f.note)).toContain("No tip was promised")
+    click("RightButton")
+    mock.waitSeconds(1)
+end
+
+@test("one at a time, in order; the same news is told once; one no longer true is dropped")
+local function queueing()
+    local before = #opened
+    request("q1")
+    request("q1")
+    request("q2")
+    request("q3")
+    mock.waitSeconds(1.5)
+    orders.q2.st = "cancelled"
+    O.uiBanner("request", orders.q1)
+    click("LeftButton")
+    expect(opened[before + 1]).toBe("q1")
+    mock.waitSeconds(1)
+    click("LeftButton")
+    expect(opened[before + 2]).toBe("q3")
+    mock.waitSeconds(1)
+    expect(shown()).toBe(false)
+    -- Each waits its moment, also right after another was dismissed.
+    request("s1")
+    mock.waitSeconds(1.5)
+    local late = done("s2")
+    click("RightButton")
+    mock.waitSeconds(0.6)
+    expect(shown()).toBe(false)
+    late.paid = true
+    mock.waitSeconds(1)
+    expect(shown()).toBe(true)
+    expect(text(banner().note)).toContain("Tip paid")
+    click("RightButton")
+    mock.waitSeconds(1)
+    request("q4")
+    orders.q4.to = nil
+    request("q5")
+    orders.q5 = nil
+    mock.waitSeconds(2)
+    expect(shown()).toBe(false)
+end
+
+@test("none in combat: they wait for its end, and the newest few are kept")
+local function combat()
+    mock.player:enterCombat()
+    request("c1")
+    mock.waitSeconds(10)
+    expect(shown()).toBe(false)
+    mock.player:leaveCombat()
+    mock.nextFrame()
+    expect(shown()).toBe(true)
+    click("RightButton")
+    mock.waitSeconds(1)
+    mock.player:enterCombat()
+    for i = 1, 9 do request("m" .. i) end
+    mock.waitSeconds(2)
+    mock.player:leaveCombat()
+    mock.nextFrame()
+    for i = 5, 9 do
+        expect(shown()).toBe(true)
+        click("LeftButton")
+        expect(opened[#opened]).toBe("m" .. i)
+        mock.waitSeconds(1)
+    end
+    expect(shown()).toBe(false)
+end
+
+@test("the preview shows both, with no order placed")
+local function preview()
+    craft.PreviewBanners()
+    mock.waitSeconds(1.5)
+    expect(shown()).toBe(true)
+    expect(text(banner().title)).toBe("CRAFTING REQUEST")
+    click("RightButton")
+    mock.waitSeconds(1)
+    expect(shown()).toBe(true)
+    expect(text(banner().title)).toContain("COMPLETED")
+    click("RightButton")
+    mock.waitSeconds(1)
+end
+
+local function at(point: string, x: number, y: number): boolean
+    local f = banner()
+    if f:GetNumPoints() ~= 1 then return false end
+    local p, to, _, px, py = f:GetPoint(1)
+    return p == point and to == UIParent and math.abs(px - x) < 0.5 and math.abs(py - y) < 0.5
+end
+
+@test("moving it: a stand-in shows, banners wait, and its place is kept once dropped")
+local function moving()
+    addon.Options.Set("banner", nil)
+    local changes = mock.stub(craft, "bannerChanged")
+    request("v1")
+    mock.waitSeconds(1.5)
+    local f = banner()
+    expect(at("TOP", 0, -110)).toBe(true)
+    expect(craft.BannerMoving()).toBe(false)
+    expect(shown()).toBe(true)
+    expect(text(f.item)).toContain("Winter Boots")
+    craft.MoveBanner(true)
+    expect(craft.BannerMoving()).toBe(true)
+    expect(shown()).toBe(true)
+    expect(text(f.title)).toBe("CRAFTING BANNER")
+    expect(f:GetAlpha()).toBe(1)
+    expect(changes).toHaveBeenCalledTimes(1)
+    expect(f:GetFrameStrata()).toBe("FULLSCREEN_DIALOG")
+    expect(text(f.hint)).toContain("Drag")
+    request("v2")
+    mock.waitSeconds(10)
+    expect(text(f.title)).toBe("CRAFTING BANNER")
+    local before = #opened
+    click("LeftButton")
+    expect(craft.BannerMoving()).toBe(true)
+    expect(#opened).toBe(before)
+    local x0, y0 = f:GetCenter()
+    local scale = f:GetEffectiveScale()
+    mock.drag(f, 240 * scale, 160 * scale)
+    local pos = addon.Options.Get("banner")
+    local midX, midY = UIParent:GetCenter()
+    local x1, y1 = f:GetCenter()
+    expect(pos.x).toBe(math.floor(x1 - midX + 0.5))
+    expect(pos.y).toBe(math.floor(y1 - midY + 0.5))
+    expect(at("CENTER", pos.x, pos.y)).toBe(true)
+    expect(x1 - x0).toBeCloseTo(240, 0)
+    expect(y1 - y0).toBeCloseTo(160, 0)
+    click("RightButton")
+    expect(craft.BannerMoving()).toBe(false)
+    expect(shown()).toBe(false)
+    expect(f:GetFrameStrata()).toBe("DIALOG")
+    mock.waitSeconds(1)
+    expect(shown()).toBe(true)
+    expect(text(f.title)).toBe("CRAFTING REQUEST")
+    expect(text(f.hint)).toContain("Left-click")
+    expect(at("CENTER", pos.x, pos.y)).toBe(true)
+    click("LeftButton")
+    expect(opened[#opened]).toBe("v1")
+    mock.waitSeconds(1)
+    click("LeftButton")
+    expect(opened[#opened]).toBe("v2")
+end
+
+@test("resetting puts it back at the top, also mid-drag; a place that is not one is ignored")
+local function resetting()
+    local f = banner()
+    -- Finishing mid-drag keeps where it was let go.
+    craft.MoveBanner(true)
+    mock.script(f, "OnDragStart")
+    f:ClearAllPoints()
+    f:SetPoint("CENTER", UIParent, "CENTER", 0, -440)
+    craft.MoveBanner(false)
+    expect(addon.Options.Get("banner")).toEqual({ x = 0, y = -440 })
+    expect(at("CENTER", 0, -440)).toBe(true)
+    -- Resetting mid-drag puts it back, and the drop that follows changes nothing.
+    craft.MoveBanner(true)
+    mock.script(f, "OnDragStart")
+    craft.ResetBanner()
+    mock.script(f, "OnDragStop")
+    expect(addon.Options.Get("banner")).toBeNil()
+    expect(at("TOP", 0, -110)).toBe(true)
+    expect(craft.BannerMoving()).toBe(true)
+    craft.MoveBanner(false)
+    craft.MoveBanner(true)
+    craft.ResetBanner()
+    expect(addon.Options.Get("banner")).toBeNil()
+    expect(at("TOP", 0, -110)).toBe(true)
+    expect(craft.BannerMoving()).toBe(true)
+    local changes = mock.stub(craft, "bannerChanged")
+    craft.MoveBanner(false)
+    craft.MoveBanner(false)
+    expect(changes).toHaveBeenCalledTimes(1)
+    -- A place that is not one is ignored.
+    addon.Options.Set("banner", { x = "left" })
+    craft.MoveBanner(true)
+    expect(at("TOP", 0, -110)).toBe(true)
+    mock.stub(craft.Compat, "IsSecret", function() return true end)
+    mock.drag(f, 50, 50)
+    expect(at("TOP", 0, -110)).toBe(true)
+    expect(addon.Options.Get("banner").x).toBe("left")
+    craft.MoveBanner(false)
+    addon.Options.Set("banner", nil)
+end
