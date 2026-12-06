@@ -9,10 +9,7 @@ import tempfile
 from zipfile import BadZipFile
 
 from scripts.package_release import build_archive, validate_archive
-from scripts.publish_release import (
-    METADATA, RECEIPT, CurseForge, GitHub, GitHubRelease, publish_curseforge, publish_github,
-    read_json, write_json,
-)
+from scripts.publish_release import METADATA, GitHub, GitHubRelease, read_json, write_json
 
 
 TITLE = re.compile(
@@ -109,7 +106,7 @@ def prepare(github, directory):
         }
         # Releases up to v0.13.0 carry the addon's old name.
         archives = {f"BoogiesGuildSuite-{latest}.zip", f"EVILRises-{latest}.zip"}
-        if not archives & previous_assets or not {METADATA, RECEIPT} <= previous_assets:
+        if not archives & previous_assets or METADATA not in previous_assets:
             raise ValueError(f"Release {latest} is missing published assets")
 
     tag = latest if not previous or previous["draft"] else next_tag(tags)
@@ -144,18 +141,10 @@ def prepare(github, directory):
     return release
 
 
-def curseforge_project_id():
-    project_id = os.environ.get("CF_PROJECT_ID", "")
-    if not re.fullmatch(r"[1-9][0-9]*", project_id):
-        raise ValueError("Set CF_PROJECT_ID to the numeric CurseForge project ID")
-    return int(project_id)
-
-
-def publish(github, tag, release_id, directory, target):
+def publish(github, tag, release_id, directory):
     if not TAG.fullmatch(tag) or not re.fullmatch(r"[1-9][0-9]*", release_id):
         raise ValueError("Expected a stable tag and numeric GitHub release ID")
-    source = release_source(tag)
-    project_id = curseforge_project_id()
+    release_source(tag)
     release = github.release(release_id)
     if release.tag != tag:
         raise ValueError(f"GitHub release {release_id} belongs to {release.tag}, expected {tag}")
@@ -166,33 +155,20 @@ def publish(github, tag, release_id, directory, target):
     package = validate_archive(archive, tag)
     if read_json(metadata) != package.metadata(tag):
         raise ValueError("release.json does not match the staged ZIP")
-    identity = {
-        "version": tag,
-        "sourceCommit": source,
-        "filename": archive.name,
-        "sha256": package.sha256,
-        "releaseType": "release",
-        "projectId": project_id,
-    }
-    if target == "publish-curseforge":
-        curseforge = CurseForge(project_id, package.interface, os.environ.get("CF_API_TOKEN"))
-        publish_curseforge(release, curseforge, archive, identity, package.changelog)
-    else:
-        receipt = publish_github(release, archive, identity)
-        summary = os.environ.get("GITHUB_STEP_SUMMARY")
-        if summary:
-            with Path(summary).open("a", encoding="utf-8") as stream:
-                stream.write(
-                    f"Published [Boogie's Guild Suite {tag}](https://github.com/{github.repository}/releases/tag/{tag})"
-                    f" and recorded CurseForge file {receipt['id']}.\n"
-                    f"ZIP SHA-256: `{package.sha256}`\n"
-                )
+    release.publish()
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with Path(summary).open("a", encoding="utf-8") as stream:
+            stream.write(
+                f"Published [Boogie's Guild Suite {tag}](https://github.com/{github.repository}/releases/tag/{tag}).\n"
+                f"ZIP SHA-256: `{package.sha256}`\n"
+            )
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--title", help="Preview the version bump for a PR title")
-    parser.add_argument("command", nargs="?", choices=("package", "publish-curseforge", "publish-github"))
+    parser.add_argument("command", nargs="?", choices=("package", "publish"))
     args = parser.parse_args()
     try:
         if args.title is not None:
@@ -202,15 +178,11 @@ def main():
         else:
             github = GitHub(os.environ["GITHUB_REPOSITORY"])
             if args.command == "package":
-                curseforge_project_id()
                 release = prepare(github, RELEASE_DIRECTORY)
                 with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as stream:
                     stream.write(f"tag={release.tag}\nrelease_id={release.id}\n")
             else:
-                publish(
-                    github, os.environ["RELEASE_TAG"], os.environ["RELEASE_ID"],
-                    RELEASE_DIRECTORY, args.command,
-                )
+                publish(github, os.environ["RELEASE_TAG"], os.environ["RELEASE_ID"], RELEASE_DIRECTORY)
     except (ValueError, OSError, KeyError, BadZipFile, subprocess.SubprocessError) as error:
         parser.exit(1, f"{error}\n")
 
