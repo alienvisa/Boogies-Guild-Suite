@@ -38,9 +38,15 @@ class GitHub:
         return {entry["tag_name"]: entry for page in pages for entry in page}
 
     def reserve(self, tag, sha):
+        # An annotated tag carries a date: where a release shares a commit with an earlier beta or
+        # alpha, packagers (CurseForge's webhook among them) take the newest tag of the commit.
+        annotated = json.loads(self.command(
+            "api", f"repos/{self.repository}/git/tags", "--method", "POST", "--input", "-",
+            payload={"tag": tag, "message": f"Boogie's Guild Suite {tag}", "object": sha, "type": "commit"},
+        ))
         self.command(
             "api", f"repos/{self.repository}/git/refs",
-            "-f", f"ref=refs/tags/{tag}", "-f", f"sha={sha}",
+            "-f", f"ref=refs/tags/{tag}", "-f", f"sha={annotated['sha']}",
         )
 
     def create_draft(self, tag, source, changelog, prerelease=False):

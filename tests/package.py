@@ -28,6 +28,9 @@ class PackageTests(unittest.TestCase):
             self.git(root, "-c", "user.name=Package test", "-c", "user.email=test@example.invalid",
                      "commit", "-qm", "fix: package fixture")
             self.git(root, "tag", "v0.4.5")
+            # A release cut from the commit an alpha was published from: BigWigs must not take
+            # the alpha's tag for the ZIP.
+            self.git(root, "tag", "v0.4.5-alpha.1")
 
             (root / "BoogiesGuildSuite/Future.lua").write_text("-- A later commit\n", encoding="utf-8")
             self.git(root, "add", ".")
@@ -40,6 +43,8 @@ class PackageTests(unittest.TestCase):
             self.assertEqual(package.archive.name, "BoogiesGuildSuite-v0.4.5.zip")
             self.assertEqual(package.interface, 16001)
             self.assertEqual(toc.read_bytes(), original)
+            tags = subprocess.run(["git", "tag"], cwd=root, check=True, capture_output=True, text=True)
+            self.assertIn("v0.4.5-alpha.1", tags.stdout.split(), "only the packaging copy loses the tag")
             with ZipFile(package.archive) as archive:
                 self.assertIn(b"## Version: 0.4.5", archive.read("BoogiesGuildSuite/BoogiesGuildSuite.toc"))
                 self.assertNotIn("BoogiesGuildSuite/Future.lua", archive.namelist())
