@@ -1,0 +1,99 @@
+-- The limits of the guild channel, on the receiving side: a compressed message that unpacks too
+-- large, or is not compressed at all, is dropped; an area's messages may wait out combat and are
+-- handled a few each frame (tests/CommLimits.lua in plain Lua).
+import test, beforeAll, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "../support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ timeout = 60 })
+
+local Comm: any
+local a: s.Mate
+local heard: any[] = {}
+local order: any[] = {}
+
+@beforeAll
+local function setup()
+    Comm = addon.Comm
+    Comm:Register("test", { label = "Test", priority = "BULK", maxBytes = 96000, handle = function(_: any, payload: any)
+        heard[#heard + 1] = payload
+    end })
+    Comm:Register("slow", { label = "Slow", priority = "BULK", maxBytes = 96000, defer = true, handle = function(_: any, payload: any)
+        order[#order + 1] = payload
+    end })
+    s.freshGuild()
+    a = s.guildmate("First", "Lemon")
+end
+
+@test("a compressed message that unpacks past the largest message is dropped, and so is one that is not compressed")
+local function bombs()
+    local huge = {}
+    for i = 1, 60000 do huge[i] = 1000 end
+    local codec, wire = LibStub("EVRFeatures-LibSerialize"), LibStub("LibDeflate")
+    local bomb = { v = 2, g = s.guildID(), d = "test", a = "list", p = huge, ver = "1.0.1" }
+    s.deliver("EVRSyncZ", wire:EncodeForWoWAddonChannel(wire:CompressDeflate(codec:Serialize(bomb))), "GUILD", a.sender)
+    s.deliver("EVRSyncZ", "not compressed at all", "GUILD", a.sender)
+    mock.nextFrame()
+    expect(#heard).toBe(0)
+    -- A control: a small compressed one is read.
+    s.send(a, "test", "list", { 1, 2, 3 }, { z = true })
+    mock.nextFrame()
+    expect(#heard).toBe(1)
+end
+
+@test("out of combat, at once; in combat they wait, in the order they came")
+local function combat()
+    s.send(a, "slow", "x", 1)
+    mock.nextFrame()
+    expect(order).toEqual({ 1 })
+    expect(Comm:Waiting()).toBe(0)
+    mock.player:enterCombat()
+    for i = 2, 4 do s.send(a, "slow", "x", i) end
+    mock.nextFrame()
+    expect(#order).toBe(1)
+    expect(Comm:Waiting()).toBe(3)
+    mock.waitSeconds(5)
+    expect(#order).toBe(1)
+    mock.player:leaveCombat()
+    mock.waitSeconds(2)
+    expect(order).toEqual({ 1, 2, 3, 4 })
+    expect(Comm:Waiting()).toBe(0)
+end
+
+@test("a message for another guild than the one it came in is not handled after all")
+local function guildChanged()
+    local home = C_Club.GetGuildClubId()
+    mock.player:enterCombat()
+    s.send(a, "slow", "x", 5)
+    mock.nextFrame()
+    s.switchGuild(8)
+    mock.player:leaveCombat()
+    mock.waitSeconds(2)
+    s.switchGuild(home)
+    expect(#order).toBe(4)
+    expect(Comm:Waiting()).toBe(0)
+end
+
+@test("little time each frame: what does not fit waits for the next")
+local function frameBudget()
+    local before = #order
+    mock.player:enterCombat()
+    for i = 6, 10 do s.send(a, "slow", "x", i) end
+    mock.nextFrame()
+    expect(Comm:Waiting()).toBeGreaterThan(4)
+    -- Each takes 5 ms of the frame's 8: two fit in a frame.
+    local clock = 0
+    mock.fake("debugprofilestop", function() clock = clock + 5 return clock end)
+    mock.player:leaveCombat()
+    -- In combat the queue is looked at each second: the first frame after that handles two.
+    mock.waitUntil(function() return #order > before or nil end, "the queue to move")
+    expect(#order).toBe(before + 2)
+    mock.nextFrame()
+    expect(#order).toBe(before + 4)
+    mock.nextFrame()
+    expect(#order).toBe(before + 5)
+    expect(order[#order]).toBe(10)
+end

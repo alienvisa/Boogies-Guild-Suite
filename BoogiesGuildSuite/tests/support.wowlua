@@ -380,7 +380,7 @@ end
 
 -- The player is now in another guild, with club ID `id` (the emulated client keeps one club ID
 -- for every guild): PLAYER_GUILD_UPDATE tells the addon.
-export function switchGuild(id: number)
+export function switchGuild(id: any)
     mock.fake("C_Club.GetGuildClubId", function() return id end)
     mock.fireEvent("PLAYER_GUILD_UPDATE", "player")
     mock.nextFrame()
