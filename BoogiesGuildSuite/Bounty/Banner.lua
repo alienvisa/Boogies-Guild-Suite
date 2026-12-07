@@ -8,8 +8,7 @@ local T = board.Theme
 -- one of theirs ("owed"), and when an enemy player with a bounty comes into sight ("nearby").
 -- Left-click opens that bounty on the board, right-click dismisses it. It shows for the time set
 -- in the options and fades; the pointer over it holds it. One at a time, MAX_WAITING more queued.
--- Unlike the craft banners these show in combat too; there the board opens in a guild window
--- already open.
+-- Unlike the craft banners these show in combat too, and open the board there.
 --
 -- Settings (Options.lua): "bountyBanner" = { x, y } offset of its center from the screen's,
 -- "bountyScale" its size, "bountyHold" seconds on screen.

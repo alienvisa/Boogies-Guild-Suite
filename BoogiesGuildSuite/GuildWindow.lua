@@ -54,6 +54,15 @@ local function lowerCorner()
         raised[f] = nil
     end
 end
+-- A guild window shown by hand in combat is one Escape closes (see openWindow), until it hides.
+local byHand = false
+local function release()
+    if not byHand then return end
+    byHand = false
+    for i = #UISpecialFrames, 1, -1 do
+        if UISpecialFrames[i] == "CommunitiesFrame" then table.remove(UISpecialFrames, i) end
+    end
+end
 local function hideInfoChild(child)
     if child:IsShown() then
         restoreShown[child] = true
@@ -226,7 +235,10 @@ local function attach()
         if not guildSelected() then close() end
         updateTabs()
     end)
-    host:HookScript("OnHide",hideBoard)
+    host:HookScript("OnHide",function()
+        hideBoard()
+        release()
+    end)
     host:HookScript("OnShow",updateTabs)
     updateTabs()
 end
@@ -236,23 +248,51 @@ events:SetScript("OnEvent",function(self)
     attach()
     if host then self:UnregisterEvent("ADDON_LOADED") end
 end)
+-- Opens the guild window. In combat the client's panel manager refuses an addon ("Interface action
+-- failed because of an AddOn"), but the window itself is not protected: there it is shown by hand,
+-- where it was last, or where the manager puts its first panel when it never showed. Escape
+-- closes it meanwhile, as it closes the client's own panels, and once combat ends the manager
+-- takes it over, on the page it shows.
+local function openWindow()
+    if not InCombatLockdown() then
+        ToggleGuildFrame()
+        return
+    end
+    if not CommunitiesFrame and C_AddOns and C_AddOns.LoadAddOn then C_AddOns.LoadAddOn("Blizzard_Communities") end
+    local f = CommunitiesFrame
+    if not f then return end
+    if not f:GetPoint(1) then f:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 16, -116) end
+    if not byHand then
+        byHand = true
+        table.insert(UISpecialFrames, "CommunitiesFrame")
+    end
+    f:Show()
+    log("Window", "Opened the guild window in combat")
+end
+local function handOver()
+    if not byHand then return end
+    release()
+    local f = CommunitiesFrame
+    if not (f and f:IsShown()) then return end
+    local shown = host and boardShown() and page
+    f:Hide()
+    ShowUIPanel(f)
+    if shown and f:IsShown() then open(shown) end
+    log("Window", "Combat over: the guild window is the client's again")
+end
+local regen = CreateFrame("Frame")
+regen:RegisterEvent("PLAYER_REGEN_ENABLED")
+regen:SetScript("OnEvent", handOver)
 -- Shows a board's page in the guild window, opening the window when needed: get() returns the page,
 -- which exists once the window does; `label` names the board for the messages. Says whether the
--- page is up. In combat too, but only in a guild window already open: the client does not let an
--- addon open the window itself in combat.
+-- page is up. In combat too.
 local function showHost(get, label)
     if get() and get():IsShown() then return true end
     if not IsInGuild() then
         board.Crafting:Print(label .. " opens in the guild window: join a guild to use it.")
         return false
     end
-    if not CommunitiesFrame or not CommunitiesFrame:IsShown() then
-        if InCombatLockdown() then
-            board.Crafting:Print(label .. " can be opened in combat once the guild window is open.")
-            return false
-        end
-        ToggleGuildFrame()
-    end
+    if not CommunitiesFrame or not CommunitiesFrame:IsShown() then openWindow() end
     attach()
     local id, which = C_Club.GetGuildClubId(), get()
     if not (host and host:IsShown() and id and which) then return false end

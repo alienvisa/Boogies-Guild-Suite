@@ -9,6 +9,7 @@ local function frame(parent)
     function f:SetScript(k,fn) self[k]=fn end
     f.HookScript=f.SetScript
     function f:SetPoint(_,other) self.anchor=other end
+    function f:GetPoint() if self.anchor then return "TOPLEFT",self.anchor end end
     function f:GetFrameLevel() return self.level or (self.parent and self.parent:GetFrameLevel()+1) or 1 end
     function f:SetFrameLevel(value) self.level=value end
     function f:SetFrameStrata(value) self.strata=value end
@@ -18,10 +19,12 @@ local function frame(parent)
     f.RegisterEvent,f.UnregisterEvent,f.ClearAllPoints=noop,noop,noop
     return f
 end
-local event,tab,craftTab,bankTab,dungeonTab
+local event,regen,tab,craftTab,bankTab,dungeonTab
 function CreateFrame(_,_,parent,template)
     local f=frame(parent)
-    if not parent then event=f end
+    -- GuildWindow.lua's own two: the one that waits for the guild window, and the one that hears
+    -- combat end.
+    if not parent then if event then regen=f else event=f end end
     if template=="CommunitiesFrameTabTemplate" then
         if bankTab then dungeonTab=f elseif craftTab then bankTab=f elseif tab then craftTab=f else tab=f end
         f.Icon={SetTexture=function(self,id) self.id=id end}
@@ -58,6 +61,9 @@ b.GuildBank={Build=function(p)
     b.bank=p
 end}
 SetItemRef=noop
+UISpecialFrames={}
+local managed
+ShowUIPanel=function(f) managed=f; f:Show() end
 local combat=false
 InCombatLockdown=function() return combat end
 IsInGuild=function() return true end
@@ -203,13 +209,18 @@ SlashCmdList.BOOGIESGUILDSUITE("bank")
 assert(b.bank:IsShown() and not b.bounty:IsShown())
 SlashCmdList.BOOGIESGUILDSUITE("")
 assert(b.bounty:IsShown() and not b.printed)
--- But the window itself an addon may not open in combat: it says so, and leaves it closed.
+-- A closed window opens too, by hand (the client's panel manager refuses an addon in combat),
+-- and Escape closes it meanwhile.
 h:Hide()
 b.bounty:Hide()
+b.printed=nil
 SlashCmdList.BOOGIESGUILDSUITE("")
-assert(not h:IsShown() and not b.bounty:IsShown() and b.printed:find("once the guild window is open"))
-h:Show()
+assert(h:IsShown() and b.bounty:IsShown() and not b.printed and managed==nil)
+assert(#UISpecialFrames==1 and UISpecialFrames[1]=="CommunitiesFrame")
+-- Once combat ends the manager takes it over, on the same page, and Escape is the manager's again.
 combat=false
+regen.OnEvent(regen,"PLAYER_REGEN_ENABLED")
+assert(managed==h and h:IsShown() and b.bounty:IsShown() and #UISpecialFrames==0)
 SlashCmdList.BOOGIESGUILDSUITE("banner")
 assert(b.previewed)
 b.Options={Open=function() b.optionsOpened=true end}

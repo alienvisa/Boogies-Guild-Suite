@@ -8,7 +8,7 @@ local log = addon.Log or function() end
 -- A banner at the top of the screen when a guildmate asks me to craft something ("request"), and
 -- when an order of mine is completed ("done", with a reminder of the promised tip). It stays HOLD
 -- seconds and fades; the pointer over it holds it. Left-click opens the order, right-click
--- dismisses it. One at a time; none in combat, when the guild window cannot open: they wait.
+-- dismisses it. One at a time; none in combat: they wait for it to end.
 -- The options page moves it: a stand-in is dragged to its place, kept in the "banner" setting as
 -- the offset of its center from the screen's.
 --
