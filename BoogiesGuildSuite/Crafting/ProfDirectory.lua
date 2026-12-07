@@ -57,9 +57,31 @@ function ProfDirectory.Lines()
     return out
 end
 
+-- The orders RecipeRows sorts in, for a dropdown: { key, label }, the default first.
+ProfDirectory.SORTS = { { "skill", "By skill" }, { "name", "By name" }, { "crafters", "Most crafters" } }
+local SORT = {
+    -- The yellow rank, then name.
+    skill = function(a, b)
+        if a.yellow ~= b.yellow then return a.yellow < b.yellow end
+        if a.name ~= b.name then return a.name < b.name end
+        return a.id < b.id
+    end,
+    name = function(a, b)
+        if a.name ~= b.name then return a.name < b.name end
+        return a.id < b.id
+    end,
+    -- The most guildmates who know it first, then by skill.
+    crafters = function(a, b)
+        if #a.crafters ~= #b.crafters then return #a.crafters > #b.crafters end
+        if a.yellow ~= b.yellow then return a.yellow < b.yellow end
+        if a.name ~= b.name then return a.name < b.name end
+        return a.id < b.id
+    end,
+}
+
 -- The catalog's recipes on `line` (every line when nil), filtered by `mode` ("all", "guild":
 -- someone knows it, "gaps": nobody does) and a plain-text, case-insensitive `query` on the
--- localized name; sorted by the yellow rank, then name.
+-- localized name; sorted by `sort` (a key of SORTS, "skill" when nil or unknown).
 local function recipeRow(id, l, crafters)
     local cat = catalog()
     local F, r = cat.F, cat.recipes[id]
@@ -78,7 +100,7 @@ function ProfDirectory.RecipeRow(id)
     return recipeRow(id, r[cat.F.line], craft.Professions:CraftersOf(id))
 end
 
-function ProfDirectory.RecipeRows(line, mode, query)
+function ProfDirectory.RecipeRows(line, mode, query, sort)
     local cat, P = catalog(), craft.Professions
     local F = cat.F
     local q = (query and query ~= "") and query:lower() or nil
@@ -98,10 +120,7 @@ function ProfDirectory.RecipeRows(line, mode, query)
             end
         end
     end
-    table.sort(rows, function(a, b)
-        if a.yellow ~= b.yellow then return a.yellow < b.yellow end
-        return a.name < b.name
-    end)
+    table.sort(rows, SORT[sort] or SORT.skill)
     return rows
 end
 

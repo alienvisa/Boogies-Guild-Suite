@@ -74,18 +74,50 @@ local function setup()
     C = addon.Crafting.Board
 end
 
-@test("the recipe book, filtered to what the guild knows, with the first recipe shown")
+@test("the recipe book opens on what the guild knows, with the first recipe shown; All lists every one")
 local function recipes()
     expect(C.Current()).toBe("recipes")
     local page = C.pages.recipes
-    expect(#rowsOf(page.list)).toBeGreaterThan(1)
-    filter("Known by the guild")
+    expect(page.coverage).toBe("guild")
     local rows = rowsOf(page.list)
     expect(#rows).toBe(1)
     expect(rows[1].crafters:GetText()).toContain("1 crafter")
     expect(like("^1 recipe$")).never.toBeNil()
     expect(text("WHO CAN CRAFT IT")).never.toBeNil()
     expect(text("Second Lemon")).never.toBeNil()
+    filter("All")
+    expect(#rowsOf(page.list)).toBeGreaterThan(1)
+end
+
+@test("the sort dropdown orders the book by skill (at first), by name, or the most crafters first")
+local function sorting()
+    local page = C.pages.recipes
+    expect(s.says(page.sorts, "By skill")).toBe(true)
+    local function shown(): any[]
+        local out = {}
+        for _, r in ipairs(rowsOf(page.list)) do out[#out + 1] = r.item end
+        return out
+    end
+    local function ordered(before: (x: any, y: any) -> boolean)
+        local list = shown()
+        expect(#list).toBeGreaterThan(2)
+        for i = 2, #list do expect(before(list[i], list[i - 1])).toBe(false) end
+    end
+    ordered(function(x: any, y: any) return x.yellow < y.yellow end)
+    s.pick(page.sorts, "By name")
+    mock.nextFrame()
+    expect(page.sort).toBe("name")
+    ordered(function(x: any, y: any) return x.name < y.name end)
+    s.pick(page.sorts, "Most crafters")
+    mock.nextFrame()
+    expect(shown()[1].id).toBe(RECIPE)
+    ordered(function(x: any, y: any) return #x.crafters > #y.crafters end)
+    -- The filters keep the order chosen.
+    filter("Nobody knows")
+    expect(page.sort).toBe("crafters")
+    s.pick(page.sorts, "By skill")
+    filter("Known by the guild")
+    expect(shown()[1].id).toBe(RECIPE)
 end
 
 @test("shift-click links the recipe in chat instead of choosing it")

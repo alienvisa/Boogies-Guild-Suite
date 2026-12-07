@@ -155,13 +155,22 @@ local function menus()
 end
 local function choose(label) assert(menus()[label], label).choose() end
 
--- Recipes: the guild's recipe book, filtered to what the guild knows.
-assert(#rowsOf(recipes.list) > 1 and shownText("recipes$"), "every recipe at first")
-assert(menus()["All professions"])
-filter("Known by the guild")
+-- Recipes: the guild's recipe book, at first only what the guild knows, sorted by skill.
+assert(menus()["All professions"] and menus()["By skill"].selected(), "sorted by skill at first")
 local rows = rowsOf(recipes.list)
 assert(#rows == 1, "one recipe the guild knows, got " .. #rows)
 assert(rows[1].crafters.text:find("1 crafter") and shownText("^1 recipe$"))
+-- All lists every recipe; the sort dropdown orders them, and the filters keep its order.
+filter("All")
+assert(#rowsOf(recipes.list) > 1 and shownText("recipes$"), "every recipe under All")
+choose("Most crafters")
+assert(recipes.sort == "crafters" and rowsOf(recipes.list)[1].item.id == 2329, "the known recipe first")
+choose("By name")
+local named = rowsOf(recipes.list)
+for i = 2, #named do assert(not (named[i].item.name < named[i - 1].item.name), "sorted by name") end
+choose("By skill")
+filter("Known by the guild")
+rows = rowsOf(recipes.list)
 -- The first recipe of the list shows on the right.
 assert(shownText("Who can craft it") == nil and shownText("WHO CAN CRAFT IT") and shownText("Second Lemon"))
 

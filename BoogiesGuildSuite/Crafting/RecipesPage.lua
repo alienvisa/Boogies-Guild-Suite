@@ -4,18 +4,28 @@ local C, D, O = craft.Board, craft.ProfDirectory, craft.CraftOrders
 ----------------------------------------------------------------------
 -- Boogie's Guild Suite - the Recipes page
 --
--- Left: the guild's recipe book, every recipe of every profession or of one, all of them, those
--- the guild knows or those nobody knows yet, searchable by name. Right: the chosen recipe, its
--- reagents and who can craft it, and the form that orders it from the guild.
+-- Left: the guild's recipe book, every recipe of every profession or of one: those the guild knows
+-- (at first), all of them or those nobody knows yet, searchable by name and sorted by skill, by name
+-- or by how many know it. Right: the chosen recipe, its reagents and who can craft it, and the form
+-- that orders it from the guild.
 ----------------------------------------------------------------------
 local function build(left, right)
-    local page = { line = 0, coverage = "all", query = "" }
+    local page = { line = 0, coverage = "guild", query = "", sort = D.SORTS[1][1] }
     local list, card, none, form
 
     ------------------------------------------------------------------
     -- The recipe book
     ------------------------------------------------------------------
     local _, count = C.Heading(left, "Recipes")
+    -- The sort order across from the heading, the count beside it.
+    local sorts = C.Menu(left, 120, function() return D.SORTS end, function() return page.sort end, function(v)
+        page.sort = v
+        page:Refresh()
+    end)
+    sorts:SetPoint("TOPRIGHT", -14, -15)
+    page.sorts = sorts
+    count:ClearAllPoints()
+    count:SetPoint("RIGHT", sorts, "LEFT", -10, 0)
     local filters = T.Filters(left, { { "all", "All" }, { "guild", "Known by the guild" }, { "gaps", "Nobody knows" } },
         function(key)
             page.coverage, page.focused = key, nil
@@ -167,9 +177,12 @@ local function build(left, right)
         C.Badge()
         filters:Select(self.coverage)
         lines:Update()
-        local rows = D.RecipeRows(self.line ~= 0 and self.line or nil, self.coverage, self.query)
+        sorts:Update()
+        local rows = D.RecipeRows(self.line ~= 0 and self.line or nil, self.coverage, self.query, self.sort)
         count:SetText(C.Count(#rows, "recipe", "recipes"))
-        list:SetItems(rows, self.query ~= "" and "No recipes match your search." or "No recipes for this filter.")
+        list:SetItems(rows, self.query ~= "" and "No recipes match your search."
+            or self.coverage == "guild" and "None known by the guild yet: try All."
+            or "No recipes for this filter.")
         local id = self.recipe and self.recipe.id
         local chosen = id and (list:Select(id) or (self.focused == id and D.RecipeRow(id)))
         if not chosen then
