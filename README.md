@@ -8,11 +8,15 @@ A guild addon for WoW Forever, for any guild. It adds a Dungeons & Raids leaderb
 
 ## Dungeons & Raids
 
-Select the dragon's head below the built-in tabs on the right of the guild window, or type `/bgs dungeons`. The board has the same two parchment panels as the Bounty Board, with **Leaderboard**, **Dungeons** and **Raids** on the left and **Records** on the right. Each dungeon and raid has its own emblem.
+Select the dragon's head below the built-in tabs on the right of the guild window, or type `/bgs dungeons`. The board has the same two parchment panels as the Bounty Board, with **Leaderboard**, **PvP**, **Dungeons** and **Raids** on the left and **Records** on the right. `/bgs pvp` opens it on **PvP**. Each dungeon, raid and battleground has its own emblem.
 
 A dungeon or raid counts as cleared when you kill its end boss. The counts come from the game's own statistics, so nothing has to be switched on: your kills before you installed the addon count too. Each tab shows **All time** or **This week**; the week starts again on Monday at 00:00 UTC.
 
-- **Leaderboard** ranks guildmates by the dungeons they cleared, then the raids, then their end-boss kills, with their deaths in dungeons and raids. Select a member to see their totals and every dungeon and raid, ticked off as they cleared it and with how many times.
+- **Leaderboard** has three rankings, chosen above the list:
+  - **Dungeons & Raids** ranks guildmates by the dungeons they cleared, then the raids, then their end-boss kills, with their deaths in dungeons and raids. Select a member to see their totals and every dungeon and raid, ticked off as they cleared it and with how many times.
+  - **World PvP** ranks them by their honorable kills outside battlegrounds, then their killing blows, then the fewest deaths to the other faction. Select a member for their kills per death, duels won and lost, all their PvP kills, and the bounties they fulfilled.
+  - **Battlegrounds** ranks them by their victories, then their honorable kills and killing blows there. Select a member for their win rate and each battleground: battles won and played, kills, and the flags, bases and towers they took or held.
+- **PvP** lists the open world and each battleground, with how many guildmates fought there and the guild's honorable kills. Select one for the guild's totals there (kills and duels in the open world; victories, win rate, and flags, bases and towers in a battleground) and who fought there, best first. Select a name to open them on the leaderboard.
 - **Dungeons** and **Raids** list every instance in level order, with how many guildmates cleared it and how often its end boss died. Select one for its end bosses and who in the guild cleared it, most kills first.
 - **Records** shows the guild's totals and its six titles, each held by whoever has the most: **Dungeon Veteran** (dungeons cleared), **Boss Hunter** (end bosses slain), **Raider** (raid bosses slain), **Regular** (dungeons entered), **Cannon Fodder** (deaths), and **Unbroken**, for the fewest deaths per dungeon among those who entered at least ten.
 

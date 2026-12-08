@@ -1,0 +1,281 @@
+-- Player vs. player on the leaderboard: the game's PvP statistics are read into the progress sheet
+-- (and only the counts among them), a sheet read before them starts their week where they stand,
+-- world PvP and the battlegrounds are ranked, and the leaderboard switches between its rankings.
+import test, beforeAll, beforeEach, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "../support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ timeout = 120 })
+
+-- The game's statistics, as Forever lists them: a dungeon, then the PvP categories with the
+-- statistics that are not counts ("Continent with the most ...") or not about players (Vanndar).
+local CATEGORIES: { [number]: any } = {
+    [14821] = { { 63570, "Edwin VanCleef Kills (Deadmines)" } },
+    [14807] = { { 932, "Total 5-player dungeons entered" } },
+    [125] = { { 321, "Total raid and dungeon deaths" } },
+    [153] = { { 839, "Battlegrounds played" }, { 840, "Battlegrounds won" }, { 52, "Warsong Gulch battles" },
+        { 105, "Warsong Gulch victories" }, { 55, "Arathi Basin battles" }, { 51, "Arathi Basin victories" },
+        { 395, "Warsong Gulch flags captured" }, { 586, "Warsong Gulch flags returned" } },
+    [136] = { { 588, "Total Honorable Kills" }, { 381, "World Honorable Kills" },
+        { 1458, "Continent with the most Honorable Kills" }, { 382, "Battleground Honorable Kills" },
+        { 1115, "Warsong Gulch Honorable Kills" } },
+    [137] = { { 1487, "Total Killing Blows" }, { 1488, "World Killing Blows" },
+        { 1489, "Continent with the most Killing Blows" }, { 1491, "Battleground Killing Blows" },
+        { 1497, "Warsong Gulch Killing Blows" } },
+    [124] = { { 56, "Deaths in Warsong Gulch" }, { 593, "Deaths from Vanndar Stormpike" } },
+    [21] = { { 1501, "Total deaths from other players" }, { 318, "Total deaths from opposite faction" } },
+    [154] = { { 319, "Duels won" }, { 320, "Duels lost" } },
+}
+local NAMES: { [number]: string } = {}
+for _, list in pairs(CATEGORIES) do for _, st in ipairs(list) do NAMES[st[1]] = st[2] end end
+-- How the statistics window shows the ones that are not counts.
+local TEXTS: { [number]: string } = { [1458] = "20 (Kalimdor)", [1489] = "9 (Kalimdor)" }
+
+local counts: { [number]: number } = {
+    [63570] = 2, [932] = 3, [321] = 1,
+    [839] = 10, [840] = 6, [52] = 10, [105] = 6, [395] = 4, [586] = 1,
+    [588] = 50, [381] = 20, [1458] = 20, [382] = 30, [1115] = 30,
+    [1487] = 15, [1488] = 9, [1489] = 9, [1491] = 6, [1497] = 6,
+    [56] = 7, [593] = 2, [1501] = 12, [318] = 12, [319] = 3, [320] = 1,
+}
+local P: any
+local S: any
+local mate: s.Mate
+local old: s.Mate
+
+local function statistics()
+    mock.fake("GetStatisticsCategoryList", function()
+        local ids = {}
+        for id in pairs(CATEGORIES) do ids[#ids + 1] = id end
+        return ids
+    end)
+    mock.fake("GetCategoryNumAchievements", function(cat: any) return CATEGORIES[cat] and #CATEGORIES[cat] or 0 end)
+    mock.fake("GetStatistic", function(cat: any, i: any)
+        local st = CATEGORIES[cat] and CATEGORIES[cat][i]
+        if not st then return nil end
+        local n = counts[st[1]] or 0
+        return TEXTS[st[1]] or (n > 0 and tostring(n) or "--"), nil, st[1]
+    end)
+    mock.fake("GetAchievementInfo", function(id: any) if NAMES[id] then return id, NAMES[id] end return nil end)
+    mock.fake("IsInInstance", function() return false, "none" end)
+end
+
+local function sheetOf(v: any, pv: boolean?): any
+    local now = GetServerTime()
+    return { rev = now, v = v, wk = addon.Week(now), b = {}, pv = pv and 1 or nil }
+end
+
+local function names(rows: any): string
+    local out = {}
+    for _, row in ipairs(rows) do out[#out + 1] = row.name end
+    return table.concat(out, ",")
+end
+
+-- Fakes last one test: each test gets the game's statistics again.
+@beforeEach
+local function each()
+    statistics()
+end
+
+@beforeAll
+local function setup()
+    statistics()
+    P = addon.Progress
+    S = addon.PvPStats
+    s.freshGuild()
+    mate = s.guildmate("Second", "Lemon", { level = 42 })
+    old = s.guildmate("Third", "Lemon", { level = 30 })
+    mock.waitSeconds(3)
+    s.clearSent()
+end
+
+@test("the player's sheet keeps the PvP counts, not the statistics that are no counts")
+local function read()
+    local mine = P.Sheets()[s.me()]
+    expect(mine.pv).toBe(1)
+    expect(mine.v[63570]).toBe(2)
+    expect(mine.v[381]).toBe(20)
+    expect(mine.v[1488]).toBe(9)
+    expect(mine.v[105]).toBe(6)
+    expect(mine.v[395]).toBe(4)
+    expect(mine.v[56]).toBe(7)
+    expect(mine.v[318]).toBe(12)
+    expect(mine.v[320]).toBe(1)
+    -- Not counts, or not about players.
+    expect(mine.v[1458]).toBeNil()
+    expect(mine.v[1489]).toBeNil()
+    expect(mine.v[593]).toBeNil()
+    expect(mine.v[1501]).toBeNil()
+    -- A sheet keeps pv through the guild's checks.
+    expect(P.Clean(mine).pv).toBe(1)
+    expect(P.Clean({ rev = mine.rev, v = {}, pv = "yes" }).pv).toBeNil()
+end
+
+@test("world PvP and the battlegrounds, counted and ranked")
+local function standings()
+    local mine = P.Sheets()[s.me()]
+    local w = S.World(s.me(), mine, false)
+    expect(w.hk).toBe(20)
+    expect(w.kb).toBe(9)
+    -- Deaths to the other faction, less those in battlegrounds.
+    expect(w.deaths).toBe(5)
+    expect(w.duelsWon).toBe(3)
+    expect(w.allHK).toBe(50)
+    local b = S.Battles(s.me(), mine, false)
+    expect(b.played).toBe(10)
+    expect(b.won).toBe(6)
+    expect(b.hk).toBe(30)
+    expect(b.deaths).toBe(7)
+    expect(b.by["Warsong Gulch"].goals[1]).toBe(4)
+    expect(b.by["Arathi Basin"].played).toBe(0)
+    expect(S.Rate(6, 10)).toBe("60%")
+    expect(S.Rate(0, 0)).toBe("—")
+    expect(S.Ratio(9, 0)).toBe("Never died")
+
+    -- A guildmate with more world kills, whose battleground deaths outnumber the other faction's
+    -- kills (never below zero); one whose copy does not read PvP yet.
+    s.send(mate, "progress", "sheet", sheetOf({ [381] = 25, [1488] = 3, [318] = 2, [56] = 5, [839] = 1 }, true))
+    s.send(old, "progress", "sheet", sheetOf({ [63570] = 1 }))
+    mock.waitSeconds(1)
+    local world = S.WorldStandings(false)
+    expect(names(world)).toBe(mate.name .. "," .. s.me())
+    expect(world[1].deaths).toBe(0)
+    expect(world[1].rank).toBe(1)
+    expect(names(S.BattleStandings(false))).toBe(s.me() .. "," .. mate.name)
+    -- Left off the PvP rankings, kept on the dungeons'.
+    expect(#P.Standings(false)).toBe(3)
+end
+
+@test("a sheet read before the PvP statistics starts their week where they stand")
+local function seeded()
+    local wk = addon.Week(GetServerTime())
+    P.Sheets()[s.me()] = { rev = GetServerTime() - 10, v = { [63570] = 2, [932] = 3, [321] = 1 }, wk = wk, b = { [63570] = 1 } }
+    P.Update()
+    local mine = P.Sheets()[s.me()]
+    expect(mine.pv).toBe(1)
+    expect(mine.b[381]).toBe(20)
+    expect(mine.b[63570]).toBe(1)
+    expect(S.World(s.me(), mine, true).hk).toBe(0)
+    expect(S.Battles(s.me(), mine, true).won).toBe(0)
+    -- The dungeons' week is as it was.
+    expect(P.Record(s.me(), mine, true).kills).toBe(1)
+    -- What comes after counts.
+    counts[381] = 22
+    P.Update()
+    expect(S.World(s.me(), P.Sheets()[s.me()], true).hk).toBe(2)
+    expect(names(S.WorldStandings(true))).toBe(mate.name .. "," .. s.me())
+end
+
+@test("honorable kills are read a while after the fight, in one sheet")
+local function afterFight()
+    counts[381] = 24
+    counts[588] = 54
+    s.clearSent()
+    mock.fireEvent("PLAYER_PVP_KILLS_CHANGED", "player")
+    mock.fireEvent("PLAYER_PVP_KILLS_CHANGED", "player")
+    mock.waitSeconds(5)
+    expect(P.Sheets()[s.me()].v[381]).toBe(22)
+    mock.waitSeconds(60)
+    expect(P.Sheets()[s.me()].v[381]).toBe(24)
+    mock.waitSeconds(1)
+    expect(#s.only(s.sent(), "progress", "sheet")).toBe(1)
+end
+
+@test("the leaderboard switches between dungeons, world PvP and battlegrounds")
+local function page()
+    local D = addon.Dungeons
+    SlashCmdList.BOOGIESGUILDSUITE("dungeons")
+    mock.nextFrame()
+    expect(D.Current()).toBe("progress")
+    local root = D.Frame()
+    expect(s.shown(root, "DUNGEONS")).never.toBeNil()
+
+    expect(s.press(root, "WORLD PVP")).toBe(true)
+    expect(D.pages.progress.view).toBe("world")
+    for _, text in ipairs({ "HKS", "KBS", "K/D", "DEATHS" }) do
+        expect(s.shown(root, text)).never.toBeNil()
+    end
+    D.Show("progress", { name = s.me(), view = "world" })
+    mock.nextFrame()
+    expect(D.pages.progress.member.name).toBe(s.me())
+    expect(s.shown(root, "#2 ALL TIME")).never.toBeNil()
+    expect(s.shown(root, "HONORABLE KILLS")).never.toBeNil()
+    expect(s.shown(root, "3 won, 1 lost")).never.toBeNil()
+    expect(s.shown(root, "54 honorable kills, 15 killing blows")).never.toBeNil()
+
+    expect(s.press(root, "BATTLEGROUNDS")).toBe(true)
+    expect(D.pages.progress.view).toBe("battles")
+    expect(s.shown(root, "WON")).never.toBeNil()
+    expect(s.shown(root, "Warsong Gulch")).never.toBeNil()
+    expect(s.shownLike(root, "^6 won of 10")).never.toBeNil()
+    expect(s.shown(root, "30 HKs  ·  6 KBs  ·  4 flags captured  ·  1 flag returned")).never.toBeNil()
+    expect(s.shown(root, "Not fought here")).never.toBeNil()
+    expect(s.shown(root, "60%")).never.toBeNil()
+
+    -- This week: the player's battles came before the PvP statistics were first read, the
+    -- guildmate's one this week.
+    expect(s.press(root, "THIS WEEK")).toBe(true)
+    expect(names(S.BattleStandings(true))).toBe(mate.name)
+    expect(s.shown(root, "#1 THIS WEEK")).never.toBeNil()
+    expect(s.shown(root, mate.name)).never.toBeNil()
+    expect(s.press(root, "ALL TIME")).toBe(true)
+
+    -- The records and the dungeon pages open a member on Dungeons & Raids.
+    D.Show("progress", mate.name)
+    mock.nextFrame()
+    expect(D.pages.progress.view).toBe("dungeons")
+    expect(s.shown(root, "DUNGEONS")).never.toBeNil()
+end
+
+@test("the PvP tab: the open world and each battleground, and who fought there")
+local function pvpTab()
+    local D = addon.Dungeons
+    local world, wt = S.Ranking(S.WORLD, false)
+    expect(names(world)).toBe(mate.name .. "," .. s.me())
+    expect(wt.hk).toBe(49)
+    local wsg, gt = S.Ranking(S.BATTLEGROUNDS[1], false)
+    -- The guildmate's battleground deaths say nothing of where they fought: only the player counts.
+    expect(names(wsg)).toBe(s.me())
+    expect(gt.goals[1]).toBe(4)
+    -- Each has its own emblem.
+    local EMBLEMS = "Interface\\AddOns\\BoogiesGuildSuite\\Textures\\Battlegrounds\\"
+    local files = {}
+    for _, place in ipairs(S.Places()) do files[#files + 1] = place.emblem end
+    expect(table.concat(files, ",")).toBe(table.concat({ EMBLEMS .. "WorldPvP", EMBLEMS .. "WarsongGulch",
+        EMBLEMS .. "ArathiBasin", EMBLEMS .. "AlteracValley", EMBLEMS .. "DarkspearIslands" }, ","))
+
+    SlashCmdList.BOOGIESGUILDSUITE("pvp")
+    mock.nextFrame()
+    expect(D.Current()).toBe("pvp")
+    local root = D.Frame()
+    -- Its tab sits between the leaderboard's and the dungeons'.
+    local x = function(key: string): number return D.pages[key].tab:GetLeft() end
+    expect(x("progress") < x("pvp")).toBe(true)
+    expect(x("pvp") < x("dungeons")).toBe(true)
+    expect(s.shown(root, "FOUGHT BY")).never.toBeNil()
+    expect(s.shown(root, "Warsong Gulch")).never.toBeNil()
+    expect(s.shown(root, "OPEN WORLD")).never.toBeNil()
+    expect(s.shown(root, "Duels: 3 won, 1 lost")).never.toBeNil()
+    expect(s.shown(root, "25 HKs  ·  3 KBs")).never.toBeNil()
+
+    D.Show("pvp", "Warsong Gulch")
+    mock.nextFrame()
+    expect(s.shown(root, "BATTLEGROUND")).never.toBeNil()
+    expect(s.shown(root, "4 flags captured  ·  1 flag returned")).never.toBeNil()
+    expect(s.shown(root, "6 won of 10  ·  30 HKs")).never.toBeNil()
+    expect(s.shown(root, "60%")).never.toBeNil()
+    D.Show("pvp", "Arathi Basin")
+    mock.nextFrame()
+    expect(s.shown(root, "Nobody in the guild has fought in Arathi Basin yet.")).never.toBeNil()
+
+    -- A name opens them on the leaderboard's ranking for that place.
+    D.Show("pvp", "Warsong Gulch")
+    mock.nextFrame()
+    expect(s.press(root, s.me())).toBe(true)
+    expect(D.Current()).toBe("progress")
+    expect(D.pages.progress.view).toBe("battles")
+    expect(D.pages.progress.member.name).toBe(s.me())
+end

@@ -129,7 +129,7 @@ local function client(first, surname)
     c.env = env
     c.Crafting = { Compat = { IsSecret = function() return false end, Coins = function(n) return n .. "c" end }, Print = noop }
     for _, file in ipairs({ "Comm", "Repair", "Bounty", "Bounty/Ledger", "Bounty/Theme", "Bounty/Window",
-        "Dungeons/Progress", "Dungeons/Window", "Dungeons/LeaderboardPage", "Dungeons/InstancesPage", "Dungeons/RecordsPage" }) do
+        "Dungeons/Progress", "Dungeons/PvPStats", "Dungeons/Window", "Dungeons/LeaderboardPage", "Dungeons/PvPPage", "Dungeons/InstancesPage", "Dungeons/RecordsPage" }) do
         local chunk = assert(loadfile("BoogiesGuildSuite/" .. file .. ".lua"))
         setfenv(chunk, env)("BoogiesGuildSuite", c)
     end

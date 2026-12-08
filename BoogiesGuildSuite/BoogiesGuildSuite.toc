@@ -41,8 +41,10 @@ Bounty\LeaderboardPage.lua
 Bounty\MemoryPage.lua
 Bounty\StandingPage.lua
 Dungeons\Progress.lua
+Dungeons\PvPStats.lua
 Dungeons\Window.lua
 Dungeons\LeaderboardPage.lua
+Dungeons\PvPPage.lua
 Dungeons\InstancesPage.lua
 Dungeons\RecordsPage.lua
 Crafting\Window.lua

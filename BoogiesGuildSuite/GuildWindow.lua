@@ -378,6 +378,8 @@ SlashCmdList.BOOGIESGUILDSUITE = function(command)
         board.ShowGuildBank()
     elseif (word == "dungeons" or word == "raids" or word == "progress") and board.Dungeons then
         board.Dungeons.Open(word == "raids" and "raids" or nil)
+    elseif (word == "pvp" or word == "battlegrounds") and board.Dungeons then
+        board.Dungeons.Open("pvp")
     elseif word == "options" then
         board.Options.Open()
     else
