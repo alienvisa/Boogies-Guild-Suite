@@ -2,11 +2,19 @@ local _, board = ...
 local log = board.Log or function() end
 local host, tab, page, craftTab, craftPage, bountyPage, bankTab, bankPage, dungeonTab, dungeonPage
 local sides = {"ChatTab","RosterTab","GuildBenefitsTab","GuildInfoTab","GuildPreferredPlaySettingsTab"}
--- These are the native children listed by Forever's GUILD_INFO display mode.
--- The boards (Crafting Orders, Dungeons & Raids and the Bounty Board) and the Guild Bank need the
--- room and cover the communities sidebar too. The side tabs stay visible to switch back.
-local infoChildren = {"GuildDetailsFrame","GuildLogButton","CommunitiesControlFrame"}
-local restoreShown = {}
+-- The native side tab of each display mode.
+local sideOf = {CHAT = "ChatTab", ROSTER = "RosterTab", GUILD_BENEFITS = "GuildBenefitsTab",
+    GUILD_INFO = "GuildInfoTab", GUILD_PREFERRED_PLAY_SETTINGS = "GuildPreferredPlaySettingsTab"}
+-- The boards (Crafting Orders, Dungeons & Raids and the Bounty Board) and the Guild Bank cover the
+-- whole inside of the window, the communities sidebar too, over whatever page the window shows:
+-- the side tabs stay visible to switch back.
+--
+-- Nothing here calls the window's own methods (SetDisplayMode, SelectClub,
+-- UpdateCommunitiesTabs, its maximize button) or shows or hides its frames. Called from an
+-- addon, they run tainted and write the window's fields tainted: Blizzard's next change of page
+-- reads them, rebuilds the member list tainted, and the member card it opens can no longer edit
+-- another member's note (C_GuildInfo.SetNote: "blocked by an action only available to the
+-- Blizzard UI").
 -- The window's own corner, the guild's emblem in its metal ring, the metal edge it belongs to and
 -- the close button draw over the window's content. The pages go above the window, so these are raised above the page
 -- while one shows, and put back when it hides. They go well above the page, clear of everything the
@@ -63,12 +71,6 @@ local function release()
         if UISpecialFrames[i] == "CommunitiesFrame" then table.remove(UISpecialFrames, i) end
     end
 end
-local function hideInfoChild(child)
-    if child:IsShown() then
-        restoreShown[child] = true
-        child:Hide()
-    end
-end
 local function boardShown()
     return craftPage:IsShown() or bountyPage:IsShown() or bankPage:IsShown() or dungeonPage:IsShown()
 end
@@ -78,11 +80,13 @@ local function hideBoard()
     bankPage:Hide()
     dungeonPage:Hide()
     lowerCorner()
-    for child in pairs(restoreShown) do
-        if host:GetDisplayMode() == COMMUNITIES_FRAME_DISPLAY_MODES.GUILD_INFO then
-            child:Show()
-        end
-        restoreShown[child] = nil
+end
+-- The native side tab of the page the window shows, as UpdateCommunitiesTabs checks it.
+local function nativeSide()
+    if host:IsShowingApplicantList() then return host.RosterTab end
+    local mode = host:GetDisplayMode()
+    for name, key in pairs(sideOf) do
+        if mode == COMMUNITIES_FRAME_DISPLAY_MODES[name] then return host[key] end
     end
 end
 local function guildSelected()
@@ -114,7 +118,12 @@ local function updateTabs()
     else
         hideBoard()
     end
-    if boardShown() then host.GuildInfoTab:SetChecked(false) end
+    -- While a board shows, its tab is the checked one.
+    if boardShown() then
+        for _, key in ipairs(sides) do
+            if host[key] then host[key]:SetChecked(false) end
+        end
+    end
     tab:SetChecked(bountyPage:IsShown())
     dungeonTab:SetChecked(dungeonPage:IsShown())
     craftTab:SetChecked(craftPage:IsShown())
@@ -123,7 +132,9 @@ end
 local function close()
     if boardShown() then
         hideBoard()
-        host:UpdateCommunitiesTabs()
+        updateTabs()
+        local native = nativeSide()
+        if native then native:SetChecked(true) end
     end
 end
 -- Opens Crafting Orders, or the Bounty Board, the Dungeons & Raids board or the Guild Bank when
@@ -134,12 +145,15 @@ local function open(which)
     if which == bountyPage and not board.Window then return end
     if which == bankPage and not (board.GuildBank and board.GuildBank.Build) then return end
     if which == dungeonPage and not board.Dungeons then return end
+    -- The minimized window has no room for a board, and maximizing it here would taint it.
     if host:GetDisplayMode() == COMMUNITIES_FRAME_DISPLAY_MODES.MINIMIZED then
-        host.MaximizeMinimizeFrame.MaximizeButton:Click()
+        board.Crafting:Print("Maximize the guild window to open its boards.")
+        return
     end
-    -- Use the guild-info pane as the backing surface so chat input never
-    -- captures keys while someone is filling out a posting.
-    host:SetDisplayMode(COMMUNITIES_FRAME_DISPLAY_MODES.GUILD_INFO)
+    -- One board at a time.
+    for _, other in ipairs({craftPage, bountyPage, bankPage, dungeonPage}) do
+        if other ~= which then other:Hide() end
+    end
     page = which
     -- The native content has multiple frame levels, and UI skins can
     -- change them after load. Stack with the visible side tabs on each open.
@@ -160,7 +174,6 @@ local function open(which)
     page:Show()
     log("Window", page == craftPage and "Opened Crafting Orders" or page == bankPage and "Opened the Guild Bank"
         or page == dungeonPage and "Opened Dungeons & Raids" or "Opened the Bounty Board")
-    for _, key in ipairs(infoChildren) do hideInfoChild(host[key]) end
     if page == bankPage then page:Refresh() end
     updateTabs()
 end
@@ -222,13 +235,6 @@ local function attach()
         RightSideTabMixin.OnClick(self)
         if board.Dungeons then board.Dungeons.Open() end
     end)
-    for _, key in ipairs(infoChildren) do
-        host[key]:HookScript("OnShow",function(child)
-            if page:IsShown() and host:GetDisplayMode() == COMMUNITIES_FRAME_DISPLAY_MODES.GUILD_INFO then
-                hideInfoChild(child)
-            end
-        end)
-    end
     hooksecurefunc(host,"UpdateCommunitiesTabs",updateTabs)
     hooksecurefunc(host,"SetDisplayMode",close)
     hooksecurefunc(host,"UpdateSelectedClubInfo",function()
@@ -296,7 +302,11 @@ local function showHost(get, label)
     attach()
     local id, which = C_Club.GetGuildClubId(), get()
     if not (host and host:IsShown() and id and which) then return false end
-    host:SelectClub(id)
+    -- Selecting the guild here would taint the window (see the top of this file).
+    if not guildSelected() then
+        board.Crafting:Print(label .. " opens over your guild: select it in the guild window.")
+        return false
+    end
     open(which)
     return which:IsShown()
 end

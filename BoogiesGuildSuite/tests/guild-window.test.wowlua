@@ -22,6 +22,30 @@ local function page(): any
     return found
 end
 
+-- The native side tab of the page the window shows.
+local function nativeTab(): any
+    local mode = host:GetDisplayMode()
+    for name, key in pairs({ CHAT = "ChatTab", ROSTER = "RosterTab", GUILD_BENEFITS = "GuildBenefitsTab",
+        GUILD_INFO = "GuildInfoTab", GUILD_PREFERRED_PLAY_SETTINGS = "GuildPreferredPlaySettingsTab" }) do
+        if mode == COMMUNITIES_FRAME_DISPLAY_MODES[name] then return host[key] end
+    end
+end
+
+-- The window's fields its pages, its member list and its member card read, that are tainted.
+local function tainted(): string
+    local found = {}
+    local function check(t: any, key: string, label: string)
+        if t and not issecurevariable(t, key) then found[#found + 1] = label end
+    end
+    check(host, "displayMode", "displayMode")
+    check(host, "selectedClubId", "selectedClubId")
+    check(host.MemberList, "allMemberList", "MemberList.allMemberList")
+    check(host.MemberList, "sortedMemberList", "MemberList.sortedMemberList")
+    check(host.GuildMemberDetailFrame, "clubId", "GuildMemberDetailFrame.clubId")
+    check(host.GuildMemberDetailFrame, "memberId", "GuildMemberDetailFrame.memberId")
+    return table.concat(found, ", ")
+end
+
 local function slash(text: string)
     SlashCmdList.BOOGIESGUILDSUITE(text)
     mock.nextFrame()
@@ -49,8 +73,7 @@ local function opens()
     end
     expect(tabs["Bounty Board"]:GetChecked()).toBe(true)
     expect(page()).never.toBeNil()
-    expect(host.GuildDetailsFrame).never.toBeShown()
-    expect(host.GuildInfoTab:GetChecked()).toBeFalsy()
+    expect(nativeTab():GetChecked()).toBeFalsy()
     local _, anchor = tabs["Dungeons & Raids"]:GetPoint(1)
     expect(anchor == host.GuildInfoTab or anchor == host.GuildPreferredPlaySettingsTab).toBe(true)
     local _, under = tabs["Bounty Board"]:GetPoint(1)
@@ -75,7 +98,7 @@ local function corner()
     addon.HideBountyHost()
     expect(page()).toBeNil()
     expect(host.NineSlice:GetFrameStrata()).never.toBe("DIALOG")
-    expect(host.GuildDetailsFrame).toBeShown()
+    expect(nativeTab():GetChecked()).toBe(true)
     expect(tabs["Bounty Board"]:GetChecked()).toBeFalsy()
 end
 
@@ -86,9 +109,6 @@ local function each()
     expect(tabs["Bounty Board"]:GetChecked()).toBeFalsy()
     local crafts = page()
     expect(crafts).never.toBeNil()
-    expect(host.GuildDetailsFrame).never.toBeShown()
-    host.GuildDetailsFrame:Show()
-    expect(host.GuildDetailsFrame).never.toBeShown()
     mock.click(tabs["Guild Bank"])
     expect(tabs["Guild Bank"]:GetChecked()).toBe(true)
     expect(crafts).never.toBeShown()
@@ -97,13 +117,38 @@ local function each()
     expect(tabs["Guild Bank"]:GetChecked()).toBeFalsy()
     slash("bank")
     expect(tabs["Guild Bank"]:GetChecked()).toBe(true)
-    host:SetDisplayMode(COMMUNITIES_FRAME_DISPLAY_MODES.ROSTER)
+    mock.click(host.RosterTab)
     expect(page()).toBeNil()
     expect(tabs["Guild Bank"]:GetChecked()).toBeFalsy()
+    expect(host.RosterTab:GetChecked()).toBe(true)
     mock.click(tabs["Crafting Orders"])
-    host:SetDisplayMode(COMMUNITIES_FRAME_DISPLAY_MODES.GUILD_INFO)
+    expect(host.RosterTab:GetChecked()).toBeFalsy()
+    mock.click(host.GuildInfoTab)
     expect(page()).toBeNil()
     expect(host.GuildDetailsFrame).toBeShown()
+    -- The tab of the page the window shows closes the board too.
+    mock.click(tabs["Guild Bank"])
+    mock.click(host.GuildInfoTab)
+    expect(page()).toBeNil()
+    expect(host.GuildInfoTab:GetChecked()).toBe(true)
+end
+
+@test("the boards leave the window's own pages untainted, so another member's note can still be edited")
+local function untainted()
+    expect(tainted()).toBe("")
+    for _, name in ipairs({ "Crafting Orders", "Guild Bank", "Dungeons & Raids", "Bounty Board" }) do
+        mock.click(tabs[name])
+        mock.click(host.RosterTab)
+        expect(tainted()).toBe("")
+    end
+    slash("bank")
+    mock.click(host.ChatTab)
+    expect(tainted()).toBe("")
+    mock.click(host.CloseButton)
+    mock.nextFrame()
+    slash("crafting")
+    mock.click(host.RosterTab)
+    expect(tainted()).toBe("")
 end
 
 @test("chat links: a bounty opens the board, a recipe the Crafting Orders page; modified clicks and other links do not")

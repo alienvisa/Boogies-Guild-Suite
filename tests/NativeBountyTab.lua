@@ -71,7 +71,7 @@ local modifier=false
 IsModifierKeyDown=function() return modifier end
 C_Club={GetGuildClubId=function() return 5 end}
 SlashCmdList={}
-COMMUNITIES_FRAME_DISPLAY_MODES={GUILD_INFO="info",MINIMIZED="min"}
+COMMUNITIES_FRAME_DISPLAY_MODES={CHAT="chat",ROSTER="roster",GUILD_INFO="info",MINIMIZED="min"}
 RightSideTabMixin={OnClick=noop}
 assert(loadfile("BoogiesGuildSuite/GuildWindow.lua"))("BoogiesGuildSuite",b)
 local h=frame()
@@ -79,6 +79,7 @@ CommunitiesFrame=h
 for _,key in ipairs({"PortraitOverlay","NineSlice","GuildDetailsFrame","GuildLogButton","CommunitiesControlFrame","CommunitiesList","ChatTab","RosterTab","GuildBenefitsTab","GuildInfoTab","GuildPreferredPlaySettingsTab"}) do h[key]=frame(h) end
 h.GuildPreferredPlaySettingsTab:Hide()
 function h:GetDisplayMode() return self.mode end
+function h:IsShowingApplicantList() return false end
 function h:UpdateCommunitiesTabs() self.GuildInfoTab:SetChecked(self.mode=="info") end
 function h:SetDisplayMode(mode)
     if self.mode==mode then return end
@@ -91,7 +92,16 @@ end
 function h:UpdateSelectedClubInfo(id) self.id=id end
 function h:GetSelectedClubId() return self.id end
 function h:SelectClub(id) self:UpdateSelectedClubInfo(id) end
-h:UpdateSelectedClubInfo(5)
+-- The addon never calls the window's own methods: run from an addon they would taint its fields,
+-- and with them the member card's note editing. Only the player (asUser) does.
+local byUser=false
+for _,key in ipairs({"SetDisplayMode","UpdateCommunitiesTabs","SelectClub","UpdateSelectedClubInfo"}) do
+    local fn=h[key]
+    h[key]=function(...) assert(byUser,"the addon called the guild window's "..key); return fn(...) end
+end
+local function asUser(fn,...) byUser=true; fn(...); byUser=false end
+asUser(h.SetDisplayMode,h,"info")
+asUser(h.UpdateSelectedClubInfo,h,5)
 event:OnEvent()
 assert(tab:IsShown() and dungeonTab:IsShown() and dungeonTab.anchor==h.GuildInfoTab and tab.anchor==dungeonTab and not b.crafts)
 assert(dungeonTab.tooltip=="Dungeons & Raids")
@@ -100,7 +110,8 @@ h.NineSlice:SetFrameLevel(500)
 dungeonTab:OnClick()
 assert(b.dungeons:IsShown() and b.dungeons.parent==h and b.dungeons:GetFrameStrata()=="DIALOG")
 assert(dungeonTab.checked and not tab.checked and not craftTab.checked and not h.GuildInfoTab.checked)
-assert(not h.GuildDetailsFrame:IsShown())
+-- The board covers the window's page, which is left as it was.
+assert(h.mode=="info" and h.GuildDetailsFrame:IsShown())
 -- The guild's emblem and the window's metal ring stay over the board, and go back when it hides.
 for _,key in ipairs({"PortraitOverlay","NineSlice"}) do
     assert(h[key]:GetFrameStrata()=="DIALOG" and h[key]:GetFrameLevel()>b.dungeons:GetFrameLevel(), key)
@@ -121,7 +132,7 @@ assert(h.PortraitOverlay:GetFrameStrata()=="DIALOG" and #logged==2)
 SlashCmdList.BOOGIESGUILDSUITE("raids")
 assert(b.dungeonKey=="raids" and b.dungeons:IsShown())
 b.HideDungeonHost()
-assert(not b.dungeons:IsShown() and not dungeonTab.checked and h.GuildDetailsFrame:IsShown())
+assert(not b.dungeons:IsShown() and not dungeonTab.checked and h.GuildDetailsFrame:IsShown() and h.GuildInfoTab.checked)
 assert(h.NineSlice:GetFrameStrata()=="MEDIUM" and h.NineSlice:GetFrameLevel()==500)
 -- The Bounty Board tab takes over the guild window, the communities list included.
 tab:SetFrameLevel(510)
@@ -130,7 +141,7 @@ tab:OnClick()
 assert(opened[1].key=="bounties" and opened[1].arg==nil and b.attached==1)
 assert(b.bounty:IsShown() and b.bounty.parent==h and b.bounty:GetFrameStrata()=="DIALOG" and b.bounty:GetFrameLevel()>700)
 assert(tab.checked and not craftTab.checked and not h.GuildInfoTab.checked)
-assert(not h.GuildDetailsFrame:IsShown() and not h.GuildLogButton:IsShown() and not h.CommunitiesControlFrame:IsShown())
+assert(h.GuildDetailsFrame:IsShown() and h.GuildLogButton:IsShown() and h.CommunitiesControlFrame:IsShown())
 tab:OnClick()
 assert(b.bounty:IsShown() and b.attached==1 and #opened==2)
 -- Crafting Orders takes its place.
@@ -138,16 +149,12 @@ assert(craftTab.anchor==tab and craftTab.Icon.id==132763)
 craftTab:OnClick()
 assert(b.crafts:GetFrameStrata()=="DIALOG" and b.crafts:GetFrameLevel()>700)
 assert(craftTab.checked and not tab.checked and b.crafts:IsShown() and not b.bounty:IsShown() and not h.GuildInfoTab.checked)
-assert(not h.GuildDetailsFrame:IsShown() and not h.GuildLogButton:IsShown() and not h.CommunitiesControlFrame:IsShown())
-h.GuildDetailsFrame:Show()
-assert(not h.GuildDetailsFrame:IsShown())
 -- The Guild Bank, under Crafting Orders, takes its place beside the sidebar.
 assert(b.crafts.parent==h)
 assert(bankTab:IsShown() and bankTab.anchor==craftTab and bankTab.tooltip=="Guild Bank")
 bankTab:OnClick()
 assert(b.bank:IsShown() and b.bankRefreshed==1 and b.bank:GetFrameStrata()=="DIALOG" and b.bank:GetFrameLevel()>700)
 assert(bankTab.checked and not craftTab.checked and not tab.checked and not b.crafts:IsShown() and not h.GuildInfoTab.checked)
-assert(not h.GuildDetailsFrame:IsShown())
 bankTab:OnClick()
 assert(b.bankRefreshed==2)
 craftTab:OnClick()
@@ -155,23 +162,28 @@ assert(b.crafts:IsShown() and not b.bank:IsShown() and not bankTab.checked)
 SlashCmdList.BOOGIESGUILDSUITE("bank")
 assert(b.bank:IsShown() and bankTab.checked and b.bankRefreshed==3)
 craftTab:OnClick()
-h:SetDisplayMode("roster")
+asUser(h.SetDisplayMode,h,"roster")
 assert(h.CommunitiesControlFrame:IsShown() and not h.GuildLogButton:IsShown())
 assert(not b.crafts:IsShown() and not craftTab.checked)
 craftTab:OnClick()
-h:SetDisplayMode("info")
+asUser(h.SetDisplayMode,h,"info")
 assert(not b.crafts:IsShown() and h.GuildInfoTab.checked and h.GuildDetailsFrame:IsShown() and h.GuildLogButton:IsShown())
 h.GuildPreferredPlaySettingsTab:Show()
-h:UpdateCommunitiesTabs()
+asUser(h.UpdateCommunitiesTabs,h)
 assert(dungeonTab.anchor==h.GuildPreferredPlaySettingsTab and tab.anchor==dungeonTab)
 craftTab:OnClick()
-h:UpdateSelectedClubInfo(9)
+asUser(h.UpdateSelectedClubInfo,h,9)
 assert(not b.crafts:IsShown() and not tab:IsShown() and not bankTab:IsShown() and not dungeonTab:IsShown())
--- /bgs, a bounty's chat link and Create bounty open the board.
+-- With another club selected, /bgs asks for the guild rather than selecting it itself.
 SlashCmdList.BOOGIESGUILDSUITE("")
-assert(opened[3].key=="bounties" and b.bounty:IsShown() and tab.checked and h:GetSelectedClubId()==5)
+assert(not b.bounty:IsShown() and b.printed:find("select it in the guild window") and h:GetSelectedClubId()==9)
+b.printed=nil
+-- /bgs, a bounty's chat link and Create bounty open the board.
+asUser(h.SelectClub,h,5)
+SlashCmdList.BOOGIESGUILDSUITE("")
+assert(opened[4].key=="bounties" and b.bounty:IsShown() and tab.checked and h:GetSelectedClubId()==5)
 SetItemRef("addon:BoogiesGuildSuite:bounty:anna lemon~5~mordrek","[Open]","LeftButton")
-assert(opened[4].key=="bounties" and opened[4].arg=="anna lemon~5~mordrek" and b.bounty:IsShown())
+assert(opened[5].key=="bounties" and opened[5].arg=="anna lemon~5~mordrek" and b.bounty:IsShown())
 -- Window.Close puts it away and gives the guild info back.
 b.HideBountyHost()
 assert(not b.bounty:IsShown() and not tab.checked and h.GuildDetailsFrame:IsShown())
@@ -188,7 +200,7 @@ SetItemRef("item:2329:0","[Elixir]","LeftButton")
 SetItemRef("spell:999:0","[Other]","LeftButton")
 assert(b.recipe==nil)
 -- An order link, or a click on its banner, opens that order, in combat too.
-h:UpdateSelectedClubInfo(5)
+asUser(h.UpdateSelectedClubInfo,h,5)
 SetItemRef("addon:BoogiesGuildSuite:order:6B10C0A8B5A01","[View order]","LeftButton")
 assert(b.order=="6B10C0A8B5A01" and b.crafts:IsShown() and craftTab.checked and b.recipe==nil and not b.printed)
 b.order=nil
@@ -201,7 +213,7 @@ combat,b.order=true,nil
 b.ShowOrder("later")
 assert(b.order=="later")
 -- The Bounty Board and the Guild Bank open in combat too.
-h:SetDisplayMode("roster")
+asUser(h.SetDisplayMode,h,"roster")
 b.printed=nil
 SlashCmdList.BOOGIESGUILDSUITE("")
 assert(b.bounty:IsShown() and not b.printed)
