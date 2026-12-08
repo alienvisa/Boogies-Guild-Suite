@@ -107,6 +107,8 @@ function board.NewBoard(spec)
             W.cog:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", x + 6, 4)
         end
         frame:HookScript("OnShow", function() W:Refresh() end)
+        -- A new look repaints the page in sight; the others paint as they show.
+        T.OnLook(function() W:Refresh() end)
     end
 
     -- Shows page `key`, focused on `arg` when given.

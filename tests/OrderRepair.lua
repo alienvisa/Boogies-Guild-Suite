@@ -9,7 +9,7 @@ dofile("BoogiesGuildSuite/Libs/LibSerialize.lua")
 dofile("BoogiesGuildSuite/Libs/LibDeflate.lua")
 local codec, wire = LibStub("EVRFeatures-LibSerialize"), LibStub("LibDeflate")
 local now, packets, pending = 2000000, {}, {}
-local FILES = {"Debug","Version","Comm","Repair","Bounty","Sync","Crafting/Client","Crafting/ProfCatalogForever",
+local FILES = { "Notify","Debug","Version","Comm","Repair","Bounty","Sync","Crafting/Client","Crafting/ProfCatalogForever",
     "Crafting/Professions","Crafting/ProfDirectory","Crafting/ProfSync","Crafting/CraftOrders","Crafting/Sync"}
 local function client(first, surname)
     local c = {guild=7, name=first.." "..surname}

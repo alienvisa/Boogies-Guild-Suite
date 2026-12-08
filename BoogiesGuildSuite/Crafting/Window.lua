@@ -19,7 +19,7 @@ local C = board.NewBoard({ name = "Crafting Orders", order = { "recipes", "craft
         open = function() if board.Options then board.Options.Open() end end } })
 craft.Board = C
 
-C.AMBER = { 0.62, 0.40, 0.04 }
+C.AMBER = T.AMBER
 C.LINK_HINT = "Shift-click to link it in chat."
 local STATES = {
     open = { "Open", T.BLUE },
@@ -331,7 +331,10 @@ function C.Form(parent, hooks)
             end
         end
         return options
-    end, function() return recipient end, function(v) recipient = v end)
+    end, function() return recipient end, function(v)
+        recipient = v
+        form:Labels()
+    end)
     who:SetPoint("TOPLEFT", 78, -130)
     caption("Materials", 246, -118)
     local materials = C.Menu(frame, 140, function()
@@ -364,9 +367,13 @@ function C.Form(parent, hooks)
             tipBox:SetText(copper > 0 and tostring(copper) or "")
         end
     end
-    caption("Note", 214, -164)
+    -- Sent to one crafter, the note is a message to them: it shows on the banner they get.
+    local noteCaption = caption("Note", 214, -164)
     local note = T.Edit(frame, 166, O.NOTE_MAX or 80)
     note:SetPoint("TOPLEFT", 220, -178)
+    function form:Labels()
+        noteCaption:SetText((recipient and "Message to crafter" or "Note"):upper())
+    end
 
     local reagentHead = T.Section(frame, "Reagents")
     reagentHead:SetPoint("TOPLEFT", 18, -212)
@@ -458,6 +465,7 @@ function C.Form(parent, hooks)
         cancel:SetText("Cancel")
         qty:SetText("1")
         note:SetText("")
+        form:Labels()
         resetTip()
         open()
         showReagents()
@@ -476,6 +484,7 @@ function C.Form(parent, hooks)
         cancel:SetText("Keep as it is")
         qty:SetText(tostring(o.n))
         note:SetText(o.note or "")
+        form:Labels()
         resetTip(o.tip)
         open()
         showReagents()

@@ -9,6 +9,8 @@ local log = addon.Log or function() end
 -- when an order of mine is completed ("done", with a reminder of the promised tip). It stays HOLD
 -- seconds and fades; the pointer over it holds it. Left-click opens the order, right-click
 -- dismisses it. One at a time; none in combat: they wait for it to end.
+-- What it says is the player's to write (Notify.lua), and a request shows the message its author
+-- left for me (the order's note), on a line of its own.
 -- The options page moves it: a stand-in is dragged to its place, kept in the "banner" setting as
 -- the offset of its center from the screen's.
 --
@@ -21,8 +23,7 @@ local LINGER = 1.5      -- seconds it stays after the pointer leaves
 local SETTLE = 1        -- seconds before it shows: the item's name and a traded tip arrive meanwhile
 local GAP = 0.4         -- seconds between two banners
 local MAX_WAITING = 5
-local WIDTH, HEIGHT = 380, 104
-local AMBER = { 0.62, 0.40, 0.04 }
+local WIDTH, HEIGHT, MESSAGE_HEIGHT = 380, 104, 122
 
 local T, frame, current, age, paused, moving, dragging
 local HINT = "Left-click to open the order  ·  Right-click to dismiss"
@@ -43,28 +44,44 @@ local function rim(quality)
     end
 end
 
+-- What fills the placeholders of `kind` ("request" or "done") about order `o`, its item named
+-- `name`.
+local function values(kind, o, name)
+    local tip = (o.tip or 0) > 0 and Compat.Coins(o.tip)
+    local v = { item = name, count = o.n }
+    if kind == "done" then
+        v.crafter = o.cr and O.NameOf(o.cr) or "The crafter"
+        v.tip = not tip and color(T.FADED, "No tip was promised.")
+            or o.paid and color(T.GREEN, "Tip paid: " .. tip)
+            or color(T.AMBER, "Remember to pay your promised tip: " .. tip)
+    else
+        v.name = O.NameOf(o.who)
+        v.materials = o.mode == "own" and "with your materials" or "and brings the materials"
+        v.tip = tip and color(T.AMBER, "Tip: " .. tip) or color(T.FADED, "No tip")
+        v.message = o.note or ""
+    end
+    return v
+end
+
 -- What the banner says about its order.
 local function paint()
-    local o = current.o
-    local done = current.kind == "done"
+    local o, kind = current.o, current.kind
+    local N = addon.Notify
     frame.hint:SetText(HINT)
-    frame.title:SetText(done and "CRAFTING ORDER COMPLETED" or "CRAFTING REQUEST")
     local name, _, quality, _, _, _, _, _, _, icon = Compat.GetItemInfo(o.item)
     name = name or O.ItemName(o.item)
     frame.icon:SetTexture(icon or (C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(o.item)) or 134400)
     rim(quality)
     frame.item:SetText(name .. (o.n > 1 and color(T.FADED, "  x" .. o.n) or ""))
-    local tip = (o.tip or 0) > 0 and Compat.Coins(o.tip)
-    if done then
-        frame.who:SetText(o.cr and (O.NameOf(o.cr) .. " finished your order.") or "Your order is finished.")
-        frame.note:SetText(not tip and color(T.FADED, "No tip was promised.")
-            or o.paid and color(T.GREEN, "Tip paid: " .. tip)
-            or color(AMBER, "Remember to pay your promised tip: " .. tip))
-    else
-        frame.who:SetText(O.NameOf(o.who) .. (o.mode == "own" and " asks for this, with your materials."
-            or " asks for this, and brings the materials."))
-        frame.note:SetText(tip and color(AMBER, "Tip: " .. tip) or color(T.FADED, "No tip"))
-    end
+    local v = values(kind, o, name)
+    frame.title:SetText(N.Text(kind, "title", v):upper())
+    frame.who:SetText(N.Text(kind, "line1", v))
+    frame.note:SetText(N.Text(kind, "line2", v))
+    -- The author's message to me, in their words.
+    local message = kind == "request" and (o.note or ""):match("^%s*(.-)%s*$") or ""
+    frame.message:SetText(message ~= "" and ("\"" .. message .. "\"") or "")
+    frame.message:SetShown(message ~= "")
+    frame:SetHeight(message ~= "" and MESSAGE_HEIGHT or HEIGHT)
 end
 
 -- Whether what it says still holds: an order may be withdrawn or taken while the banner waits.
@@ -135,6 +152,7 @@ end
 local function build()
     T = addon.Theme
     frame = CreateFrame("Button", nil, UIParent)
+    T.OnLook(function() if current and frame:IsShown() then paint() end end)
     frame:SetSize(WIDTH, HEIGHT)
     position()
     frame:SetFrameStrata("DIALOG")
@@ -145,7 +163,7 @@ local function build()
     local paper = frame:CreateTexture(nil, "BACKGROUND", nil, -7)
     paper:SetPoint("TOPLEFT", 2, -2)
     paper:SetPoint("BOTTOMRIGHT", -2, 2)
-    paper:SetTexture(T.PARCHMENT)
+    T.Paper(paper)
     T.Brass(frame, 14)
     -- The crate of the guild window's tab, faint in the corner, as the bounty banner has its splat.
     local crate = frame:CreateTexture(nil, "BORDER")
@@ -169,6 +187,8 @@ local function build()
     frame.item = label(14, T.INK, 90, -32)
     frame.who = label(12, T.INK, 90, -51)
     frame.note = label(12, T.INK, 90, -68)
+    frame.message = label(12, T.FADED, 90, -86)
+    frame.message:Hide()
     frame.hint = T.Text(frame, 9, T.FADED)
     frame.hint:SetPoint("BOTTOM", 0, 9)
     frame.hint:SetJustifyH("CENTER")
@@ -259,6 +279,8 @@ function craft.MoveBanner(on)
         frame.item:SetText("Drag me into place")
         frame.who:SetText("Crafting banners will appear here.")
         frame.note:SetText("")
+        frame.message:Hide()
+        frame:SetHeight(HEIGHT)
         frame.hint:SetText("Drag to move  ·  Right-click when done")
         frame:SetFrameStrata("FULLSCREEN_DIALOG")   -- over the options window
         frame:RegisterForDrag("LeftButton")
@@ -287,10 +309,11 @@ function craft.ResetBanner()
 end
 
 -- Both banners as they look (/bgs banner), from the newest order this client knows.
-function craft.PreviewBanners()
+-- Shows a sample of each banner, or of `kind` alone; the request carries a message.
+function craft.PreviewBanners(kind)
     local o = O:Rows("mine")[1] or O:Rows("guild")[1]
     local sample = { id = o and o.id or "preview", item = o and o.item or 2454, n = o and o.n or 1, mode = "mats", tip = 10000,
-        who = O:MyKey(), cr = O:MyKey() }
-    add({ kind = "request", id = sample.id, o = sample, preview = true })
-    add({ kind = "done", id = sample.id, o = sample, preview = true })
+        who = O:MyKey(), cr = O:MyKey(), note = "Could you make it before the raid tonight? Thanks!" }
+    if kind ~= "done" then add({ kind = "request", id = sample.id, o = sample, preview = true }) end
+    if kind ~= "request" then add({ kind = "done", id = sample.id, o = sample, preview = true }) end
 end

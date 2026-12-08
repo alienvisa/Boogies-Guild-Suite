@@ -52,7 +52,7 @@ local now, packets, pending = 2000000, {}, {}
 dofile("BoogiesGuildSuite/Libs/LibStub.lua")
 dofile("BoogiesGuildSuite/Libs/LibSerialize.lua")
 dofile("BoogiesGuildSuite/Libs/LibDeflate.lua")
-local DATA = { "Debug", "Comm", "Repair", "Bounty", "Crafting/Client", "Crafting/ProfCatalogForever", "Crafting/Professions",
+local DATA = { "Notify", "Debug", "Comm", "Repair", "Bounty", "Crafting/Client", "Crafting/ProfCatalogForever", "Crafting/Professions",
     "Crafting/ProfDirectory", "Crafting/ProfSync", "Crafting/CraftOrders", "Crafting/Sync" }
 local BOARD = { "Bounty/Theme", "Bounty/Window", "Crafting/Window", "Crafting/RecipesPage", "Crafting/CraftersPage",
     "Crafting/OrdersPage" }

@@ -32,6 +32,7 @@ local function find(caption)
 end
 local function load(addon)
     widgets = {}
+    assert(loadfile("BoogiesGuildSuite/Notify.lua"))("BoogiesGuildSuite", addon)
     assert(loadfile("BoogiesGuildSuite/Options.lua"))("BoogiesGuildSuite", addon)
     return widgets[1]
 end
@@ -130,17 +131,12 @@ assert(a.bountyResets == 2)
 -- Exchanging bounties with other guilds: on unless switched off.
 local boxes = {}
 for _, w in ipairs(widgets) do if w.kind == "CheckButton" then boxes[#boxes + 1] = w end end
-local chatBox, whereBox, gold = boxes[1], boxes[2], boxes[3]
-assert(#boxes == 3)
--- Chat lines for bounties: on unless switched off.
+-- The dark look, sharing where, a notification's banner, sound and chat line, and carried gold.
+local dark, whereBox, gold = boxes[1], boxes[2], boxes[6]
+assert(#boxes == 6)
 panel.scripts.OnShow(panel)
-assert(chatBox.checked == true)
-chatBox.checked = nil
-chatBox.scripts.OnClick(chatBox)
-assert(a.Options.Get("bountyChat") == false)
-chatBox.checked = true
-chatBox.scripts.OnClick(chatBox)
--- Sharing where wanted players are seen: the same.
+assert(dark.checked == false)
+-- Sharing where wanted players are seen: on unless switched off.
 assert(whereBox.checked == true)
 whereBox.checked = nil
 whereBox.scripts.OnClick(whereBox)
@@ -163,7 +159,7 @@ assert(told == 1 and a.Options.Get("funds") == false and gold.checked == false)
 local URL = "https://github.com/alienvisa/Boogies-Guild-Suite/issues"
 local report = find("Report an issue")
 local field
-for _, w in ipairs(widgets) do if w.kind == "EditBox" then field = w end end
+for _, w in ipairs(widgets) do if w.kind == "EditBox" then field = field or w end end
 local copy = field and field.parent
 assert(report and field and copy and not copy.shown)
 report.scripts.OnClick()

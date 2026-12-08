@@ -44,7 +44,7 @@ local env = setmetatable({
     C_Timer = { NewTicker = noop, After = function(delay, fn) pending[#pending + 1] = { at = now + delay, fn = fn } end },
 }, { __index = _G })
 -- The files up to gear sync, in TOC order; the message format files when this branch has them.
-for _, file in ipairs({ "Debug", "Version", "Comm", "Repair", "Bounty", "Sync", "Crafting/Client",
+for _, file in ipairs({ "Notify", "Debug", "Version", "Comm", "Repair", "Bounty", "Sync", "Crafting/Client",
     "Crafting/ProfCatalogForever", "Crafting/Professions", "Crafting/ProfDirectory", "Crafting/ProfSync",
     "Crafting/CraftOrders", "Crafting/Sync", "MemberGear" }) do
     local path = "BoogiesGuildSuite/" .. file .. ".lua"

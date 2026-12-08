@@ -56,7 +56,7 @@ local function client(first, surname)
     }, { __index = _G })
     env._G = env
     c.env = env
-    for _, file in ipairs({ "Comm", "Repair", "Bounty", "Sync", "Bounty/Ledger", "Bounty/PvP", "Bounty/Hunt" }) do
+    for _, file in ipairs({ "Notify", "Comm", "Repair", "Bounty", "Sync", "Bounty/Ledger", "Bounty/PvP", "Bounty/Hunt" }) do
         local chunk = assert(loadfile("BoogiesGuildSuite/" .. file .. ".lua"))
         setfenv(chunk, env)("BoogiesGuildSuite", c)
     end

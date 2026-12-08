@@ -110,8 +110,14 @@ local function names(list)
     if #list <= 2 then return table.concat(list, " and ") end
     return list[1] .. ", " .. list[2] .. " and " .. (#list - 2) .. " more"
 end
-local function chat(text, key)
-    if board.Options and board.Options.Get("bountyChat") == false then return end
+-- A line in the chat. `kind` is the notification it belongs to (Notify.lua), which may be off;
+-- without one, the "bountyChat" setting says.
+local function chat(text, key, kind)
+    if kind then
+        if not board.Notify.Chats(kind) then return end
+    elseif board.Options and board.Options.Get("bountyChat") == false then
+        return
+    end
     local link = key and (" |cffffd100|H" .. LINK .. key .. "|h[Open]|h|r") or ""
     local frame = DEFAULT_CHAT_FRAME
     local line = "|cffd4a017[Bounty Board]|r " .. text .. link
@@ -126,27 +132,36 @@ Hunt.Chat = chat
 --                                              one they added to (backer: claim.c is their part)
 --   nearby  { foe, copper, posters, key, mode, count }
 --   group   { name, notes }                    chat only
+local function white(s) return "|cffffffff" .. tostring(s) .. "|r" end
+-- The chat line of notification `kind`, in the player's words (Notify.lua).
+local function said(kind, values) return board.Notify.Text(kind, "text", values) end
 function Hunt.Notify(kind, info)
+    local N = board.Notify
     if kind == "claim" then
-        chat(string.format("You killed |cffffffff%s|r and fulfilled %s. Collect %s from %s.", info.foe.name,
-            #info.posters > 1 and (#info.posters .. " bounties") or "a bounty", coins(info.copper), names(info.posters)), info.key)
+        chat(said("claim", { target = white(info.foe.name), gold = coins(info.copper), posters = names(info.posters),
+            bounties = #info.posters > 1 and (#info.posters .. " bounties") or "a bounty" }), info.key, "claim")
     elseif kind == "own" then
-        chat(string.format("You killed |cffffffff%s|r yourself: your bounty on them is closed.", info.foe.name))
+        chat(string.format("You killed |cffffffff%s|r yourself: your bounty on them is closed.", info.foe.name), nil, "claim")
     elseif kind == "owed" then
         local c = info.claim
-        chat(string.format("|cffffffff%s|r fulfilled %s bounty on |cffffffff%s|r%s. You owe them %s%s.", info.killer,
-            info.backer and "the" or "your", c.t, c.z and (" in " .. c.z) or "", coins(c.c),
-            info.backer and ", your part of it" or ""), info.key)
+        chat(said("owed", { killer = white(info.killer), whose = info.backer and "the" or "your", target = white(c.t),
+            where = c.z and (" in " .. c.z) or "", gold = coins(c.c), part = info.backer and ", your part of it" or "" }),
+            info.key, "owed")
     elseif kind == "nearby" then
-        chat(string.format("|cffff4040Wanted nearby:|r |cffffffff%s|r%s, %s from %s.", info.foe.name,
-            info.foe.class and (" (" .. info.foe.class .. ")") or "", coins(info.copper), names(info.posters)), info.key)
+        chat(said("nearby", { target = white(info.foe.name), class = info.foe.class and (" (" .. info.foe.class .. ")") or "",
+            gold = coins(info.copper), posters = names(info.posters),
+            about = table.concat({ info.foe.level and ("Level " .. info.foe.level) or "", info.foe.race or "", info.foe.class or "" }, " "),
+            detail = (info.count or 1) > 1 and (info.count .. " bounties") or ("from " .. names(info.posters)) }), info.key, "nearby")
     elseif kind == "group" then
         for _, item in ipairs(info.notes) do
             local tag = item.kind == "shame" and "|cffff5050Shame|r" or "|cff50e050Kudos|r"
             chat(string.format("%s for |cffffffff%s|r, who joined your group: \"%s\" (%s)", tag, info.name, item.note.r, item.author))
         end
     end
-    if kind ~= "group" and kind ~= "own" and Hunt.Banner then Hunt.Banner(kind, info) end
+    if kind ~= "group" and kind ~= "own" then
+        N.Sound(kind)
+        if Hunt.Banner and N.Shows(kind) then Hunt.Banner(kind, info) end
+    end
 end
 
 ----------------------------------------------------------------------

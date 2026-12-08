@@ -8,14 +8,19 @@ local function frame(parent)
     function f:SetChecked(v) self.checked=v end
     function f:SetScript(k,fn) self[k]=fn end
     f.HookScript=f.SetScript
-    function f:SetPoint(_,other) self.anchor=other end
+    -- Each side tab hangs from the window's corner, `y` down it.
+    function f:SetPoint(_,other,_,_,y) self.anchor,self.y=other,y end
     function f:GetPoint() if self.anchor then return "TOPLEFT",self.anchor end end
     function f:GetFrameLevel() return self.level or (self.parent and self.parent:GetFrameLevel()+1) or 1 end
     function f:SetFrameLevel(value) self.level=value end
     function f:SetFrameStrata(value) self.strata=value end
     function f:GetFrameStrata() return self.strata or (self.parent and self.parent:GetFrameStrata()) or "MEDIUM" end
-    function f:CreateTexture() return {SetAllPoints=noop,SetColorTexture=noop} end
+    function f:CreateTexture()
+        return {SetAllPoints=noop,SetColorTexture=noop,SetSize=noop,Show=noop,Hide=noop,ClearAllPoints=noop,SetPoint=noop}
+    end
     f.SetClipsChildren,f.EnableMouse=noop,noop
+    f.SetMovable,f.SetClampedToScreen,f.RegisterForDrag,f.SetSize,f.SetAlpha,f.SetAllPoints=noop,noop,noop,noop,noop,noop
+    f.SetNormalTexture,f.SetHighlightTexture,f.SetPushedTexture=noop,noop,noop
     f.RegisterEvent,f.UnregisterEvent,f.ClearAllPoints=noop,noop,noop
     return f
 end
@@ -103,7 +108,9 @@ local function asUser(fn,...) byUser=true; fn(...); byUser=false end
 asUser(h.SetDisplayMode,h,"info")
 asUser(h.UpdateSelectedClubInfo,h,5)
 event:OnEvent()
-assert(tab:IsShown() and dungeonTab:IsShown() and dungeonTab.anchor==h.GuildInfoTab and tab.anchor==dungeonTab and not b.crafts)
+-- `b` is the tab right below `a` in the column: a tab's height and the gap between them further down.
+local function below(a,b) return a.y and b.y and a.y-b.y==52 end
+assert(tab:IsShown() and dungeonTab:IsShown() and below(h.GuildInfoTab,dungeonTab) and below(dungeonTab,tab) and not b.crafts)
 assert(dungeonTab.tooltip=="Dungeons & Raids")
 -- Dungeons & Raids, above the Bounty Board, takes over the guild window too.
 h.NineSlice:SetFrameLevel(500)
@@ -145,13 +152,13 @@ assert(h.GuildDetailsFrame:IsShown() and h.GuildLogButton:IsShown() and h.Commun
 tab:OnClick()
 assert(b.bounty:IsShown() and b.attached==1 and #opened==2)
 -- Crafting Orders takes its place.
-assert(craftTab.anchor==tab and craftTab.Icon.id==132763)
+assert(below(tab,craftTab) and craftTab.Icon.id==132763)
 craftTab:OnClick()
 assert(b.crafts:GetFrameStrata()=="DIALOG" and b.crafts:GetFrameLevel()>700)
 assert(craftTab.checked and not tab.checked and b.crafts:IsShown() and not b.bounty:IsShown() and not h.GuildInfoTab.checked)
 -- The Guild Bank, under Crafting Orders, takes its place beside the sidebar.
 assert(b.crafts.parent==h)
-assert(bankTab:IsShown() and bankTab.anchor==craftTab and bankTab.tooltip=="Guild Bank")
+assert(bankTab:IsShown() and below(craftTab,bankTab) and bankTab.tooltip=="Guild Bank")
 bankTab:OnClick()
 assert(b.bank:IsShown() and b.bankRefreshed==1 and b.bank:GetFrameStrata()=="DIALOG" and b.bank:GetFrameLevel()>700)
 assert(bankTab.checked and not craftTab.checked and not tab.checked and not b.crafts:IsShown() and not h.GuildInfoTab.checked)
@@ -170,7 +177,7 @@ asUser(h.SetDisplayMode,h,"info")
 assert(not b.crafts:IsShown() and h.GuildInfoTab.checked and h.GuildDetailsFrame:IsShown() and h.GuildLogButton:IsShown())
 h.GuildPreferredPlaySettingsTab:Show()
 asUser(h.UpdateCommunitiesTabs,h)
-assert(dungeonTab.anchor==h.GuildPreferredPlaySettingsTab and tab.anchor==dungeonTab)
+assert(below(h.GuildPreferredPlaySettingsTab,dungeonTab) and below(dungeonTab,tab))
 craftTab:OnClick()
 asUser(h.UpdateSelectedClubInfo,h,9)
 assert(not b.crafts:IsShown() and not tab:IsShown() and not bankTab:IsShown() and not dungeonTab:IsShown())

@@ -11,14 +11,15 @@ local T = board.Theme
 -- Unlike the craft banners these show in combat too, and open the board there.
 --
 -- Settings (Options.lua): "bountyBanner" = { x, y } offset of its center from the screen's,
--- "bountyScale" its size, "bountyHold" seconds on screen.
+-- "bountyScale" its size, "bountyHold" seconds on screen. What it says is the player's to write
+-- (Notify.lua).
 ----------------------------------------------------------------------
 local FADE_IN, FADE_OUT, LINGER, GAP, MAX_WAITING = 0.25, 1, 1.5, 0.4, 5
 local WIDTH, HEIGHT = 380, 104
 local SCALE_MIN, SCALE_MAX, HOLD_MIN, HOLD_MAX = 0.6, 1.6, 1, 30
 local DEFAULT_SCALE, DEFAULT_HOLD = 1, 3
 local HINT = "Left-click to open  ·  Right-click to dismiss"
-local TITLES = { claim = "Bounty Fulfilled", owed = "Your Bounty Was Fulfilled", nearby = "Wanted Nearby" }
+local KINDS = { claim = true, owed = true, nearby = true }
 
 local Banner = { SCALE_MIN = SCALE_MIN, SCALE_MAX = SCALE_MAX, HOLD_MIN = HOLD_MIN, HOLD_MAX = HOLD_MAX }
 board.BountyBanner = Banner
@@ -40,30 +41,41 @@ local function names(list)
     if #list <= 2 then return table.concat(list, " and ") end
     return list[1] .. ", " .. list[2] .. " and " .. (#list - 2) .. " more"
 end
+-- What fills the placeholders of banner `kind` from what Hunt.Notify was given.
+function Banner.Values(kind, info)
+    if kind == "claim" then
+        return { target = info.foe.name, gold = T.Coins(info.copper), posters = names(info.posters),
+            bounties = #info.posters > 1 and (#info.posters .. " bounties") or "a bounty" }
+    elseif kind == "owed" then
+        return { killer = info.killer, target = info.claim.t, gold = T.Coins(info.claim.c) }
+    end
+    local about = {}
+    for _, part in ipairs({ info.foe.level and ("Level " .. info.foe.level) or false, info.foe.race or false, info.foe.class or false }) do
+        if part then about[#about + 1] = part end
+    end
+    return { target = info.foe.name, about = #about > 0 and T.Color(T.FADED, table.concat(about, " ")) or "",
+        class = info.foe.class and (" (" .. info.foe.class .. ")") or "", gold = T.Coins(info.copper),
+        posters = names(info.posters or {}),
+        detail = (info.count or 1) > 1 and (info.count .. " bounties")
+            or ((board.modes and board.modes[info.mode] or "") .. "  ·  from " .. names(info.posters or {})) }
+end
+
 -- What the banner says.
 local function paint()
     local e, info = current, current.info
-    frame.title:SetText(TITLES[e.kind]:upper())
+    local N = board.Notify
+    local v = Banner.Values(e.kind, info)
+    frame.title:SetText(N.Text(e.kind, "title", v):upper())
     frame.hint:SetText(HINT)
     if e.kind == "claim" then
         frame.portrait:Set(info.foe.class, true, nil, info.foe.name)
-        frame.name:SetText("You killed " .. info.foe.name)
-        frame.note:SetText("Collect " .. T.Coins(info.copper) .. T.Color(T.INK, " from " .. names(info.posters)))
     elseif e.kind == "owed" then
         frame.portrait:Set(info.claim.cl, true, nil, { name = info.claim.t, race = info.claim.ra, sex = info.claim.sx })
-        frame.name:SetText(info.killer .. " killed " .. info.claim.t)
-        frame.note:SetText("You owe them " .. T.Coins(info.claim.c))
     else
         frame.portrait:Set(info.foe.class, false, nil, info.foe.name)
-        local who = info.foe.name
-        local about = {}
-        for _, part in ipairs({ info.foe.level and ("Level " .. info.foe.level) or false, info.foe.race or false, info.foe.class or false }) do
-            if part then about[#about + 1] = part end
-        end
-        frame.name:SetText(who .. (#about > 0 and T.Color(T.FADED, "  " .. table.concat(about, " ")) or ""))
-        frame.note:SetText(T.Coins(info.copper) .. T.Color(T.INK, (info.count or 1) > 1 and ("  ·  " .. info.count .. " bounties")
-            or ("  ·  " .. (board.modes[info.mode] or "") .. "  ·  from " .. names(info.posters))))
     end
+    frame.name:SetText(N.Text(e.kind, "line1", v))
+    frame.note:SetText(N.Text(e.kind, "line2", v))
 end
 
 local pump
@@ -125,6 +137,7 @@ end
 
 local function build()
     frame = CreateFrame("Button", nil, UIParent)
+    T.OnLook(function() if current and frame:IsShown() then paint() end end)
     frame:SetSize(WIDTH, HEIGHT)
     frame:SetFrameStrata("DIALOG")
     frame:SetClampedToScreen(true)
@@ -135,7 +148,7 @@ local function build()
     local paper = frame:CreateTexture(nil, "BACKGROUND", nil, -7)
     paper:SetPoint("TOPLEFT", 2, -2)
     paper:SetPoint("BOTTOMRIGHT", -2, 2)
-    paper:SetTexture(T.PARCHMENT)
+    T.Paper(paper)
     T.Brass(frame, 14)
     local splat = frame:CreateTexture(nil, "BORDER")
     splat:SetTexture(T.SPLAT)
@@ -200,7 +213,7 @@ end
 
 -- Shows a banner of `kind` (claim, owed or nearby) with what Hunt.Notify was given.
 function Banner.Show(kind, info)
-    if not TITLES[kind] then return end
+    if not KINDS[kind] then return end
     if current and current.kind == kind and current.info.key == info.key then return end
     for i, other in ipairs(queue) do
         if other.kind == kind and other.info.key == info.key then table.remove(queue, i) break end
@@ -259,9 +272,16 @@ function Banner.Reset()
     changed()
 end
 -- Each banner as it looks (/bgs banner, and the options' Preview).
-function Banner.Preview()
+-- Shows a sample of each banner, or of `kind` alone.
+function Banner.Preview(kind)
     local foe = { key = "preview", name = "Mordrek Ironhide", class = "Rogue", race = "Orc", level = 60 }
-    Banner.Show("nearby", { foe = foe, copper = 850000, posters = { board.Owner() or "You" }, mode = "kos", count = 1 })
-    Banner.Show("claim", { foe = foe, copper = 850000, posters = { "Brannoc Ashford", "Tobias Greaves" } })
-    Banner.Show("owed", { killer = "Tobias Greaves", claim = { t = "Mordrek Ironhide", c = 500000, cl = "Rogue" } })
+    if not kind or kind == "nearby" then
+        Banner.Show("nearby", { foe = foe, copper = 850000, posters = { board.Owner() or "You" }, mode = "kos", count = 1 })
+    end
+    if not kind or kind == "claim" then
+        Banner.Show("claim", { foe = foe, copper = 850000, posters = { "Brannoc Ashford", "Tobias Greaves" } })
+    end
+    if not kind or kind == "owed" then
+        Banner.Show("owed", { killer = "Tobias Greaves", claim = { t = "Mordrek Ironhide", c = 500000, cl = "Rogue" } })
+    end
 end

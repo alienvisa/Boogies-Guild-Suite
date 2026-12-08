@@ -74,10 +74,14 @@ local function opens()
     expect(tabs["Bounty Board"]:GetChecked()).toBe(true)
     expect(page()).never.toBeNil()
     expect(nativeTab():GetChecked()).toBeFalsy()
-    local _, anchor = tabs["Dungeons & Raids"]:GetPoint(1)
-    expect(anchor == host.GuildInfoTab or anchor == host.GuildPreferredPlaySettingsTab).toBe(true)
-    local _, under = tabs["Bounty Board"]:GetPoint(1)
-    expect(under).toBe(tabs["Dungeons & Raids"])
+    -- Under the native tabs, 20 apart: Dungeons & Raids, the Bounty Board, Crafting Orders, the Guild Bank.
+    local last = host.GuildPreferredPlaySettingsTab:IsShown() and host.GuildPreferredPlaySettingsTab or host.GuildInfoTab
+    local above = last
+    for _, name in ipairs({ "Dungeons & Raids", "Bounty Board", "Crafting Orders", "Guild Bank" }) do
+        expect(above:GetBottom() - tabs[name]:GetTop()).toBe(20)
+        expect(tabs[name]:GetLeft()).toBe(last:GetLeft())
+        above = tabs[name]
+    end
 end
 
 @test("the guild's emblem, the window's edge and its close button stay over a page, and go back when it hides")

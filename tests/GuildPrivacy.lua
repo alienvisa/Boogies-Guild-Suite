@@ -3,7 +3,7 @@
 strmatch = string.match
 function table.wipe(t) for k in pairs(t) do t[k] = nil end return t end
 local function noop() end
-local FILES = { "Libs/LibStub", "Libs/CallbackHandler-1.0", "Libs/ChatThrottleLib", "Libs/AceComm-3.0",
+local FILES = { "Notify", "Libs/LibStub", "Libs/CallbackHandler-1.0", "Libs/ChatThrottleLib", "Libs/AceComm-3.0",
     "Libs/LibSerialize", "Libs/LibDeflate", "Debug", "Version", "Comm", "Repair", "Bounty", "Sync",
     "Crafting/Client", "Crafting/ProfCatalogForever", "Crafting/Professions", "Crafting/ProfDirectory",
     "Crafting/ProfSync", "Crafting/CraftOrders", "Crafting/Sync", "MemberGear" }

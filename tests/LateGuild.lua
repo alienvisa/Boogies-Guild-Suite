@@ -46,7 +46,7 @@ local function boot()
         GetTime = function() return s.now end, date = os.date, print = noop,
         C_Timer = { NewTicker = noop, After = function(delay, fn) s.pending[#s.pending + 1] = { at = s.now + delay, fn = fn } end },
     }, { __index = _G })
-    for _, file in ipairs({ "Debug", "Version", "Comm", "Repair", "Bounty", "Sync", "Crafting/Client",
+    for _, file in ipairs({ "Notify", "Debug", "Version", "Comm", "Repair", "Bounty", "Sync", "Crafting/Client",
         "Crafting/ProfCatalogForever", "Crafting/Professions", "Crafting/ProfDirectory", "Crafting/ProfSync",
         "Crafting/CraftOrders", "Crafting/Sync", "MemberGear" }) do
         setfenv(assert(loadfile("BoogiesGuildSuite/" .. file .. ".lua")), env)("BoogiesGuildSuite", s.c)

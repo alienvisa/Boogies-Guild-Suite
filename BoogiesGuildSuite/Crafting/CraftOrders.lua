@@ -509,6 +509,11 @@ function CraftOrders:Say(tone, o, fmt, ...)
     end
     craft:Print(table.concat(out) .. " " .. Compat.OrderLink(o.id, "|cffe8f25a[View order]|r"))
 end
+-- A chat message about an order in words already colored (Notify.Text), with the link that opens it.
+function CraftOrders:SayText(tone, o, text)
+    if text == "" then return end
+    craft:Print(text .. " " .. Compat.OrderLink(o.id, "|cffe8f25a[View order]|r"))
+end
 
 local function banner(kind, o)
     local show = CraftOrders.uiBanner
@@ -680,11 +685,18 @@ function CraftOrders:Notify(act, o, by)
     if by == me then return end
     local who, what = CraftOrders.NameText(by), itemText(o.item) .. (o.n > 1 and (" x" .. o.n) or "")
     local msg, tone
+    local N = addon.Notify
     if act == "new" then
         if o.to == me and o.prev then
-            msg, tone = L["%s changed an order and asks you to craft %s."], "ask"
+            if N.Chats("request") then msg, tone = L["%s changed an order and asks you to craft %s."], "ask" end
         elseif o.to == me then
-            msg, tone = L["%s asks you to craft %s."], "ask"
+            -- The player's own words (Notify.lua), when they chose them.
+            if N.Chats("request") then
+                self:SayText("ask", o, N.Text("request", "text", { name = who, item = what, count = o.n,
+                    materials = o.mode == "own" and "with your materials" or "and brings the materials",
+                    tip = (o.tip or 0) > 0 and Compat.Coins(o.tip) or "no tip", message = o.note or "" },
+                    function(words) return "|c" .. TONES.ask .. words .. "|r" end))
+            end
         elseif not o.to and self:CanCraft(o.item) then
             msg, tone = L["%s asks the guild's crafters for %s."], "ask"
         end
@@ -692,7 +704,12 @@ function CraftOrders:Notify(act, o, by)
         if act == "acc" and o.cr == by then msg, tone = L["%s accepted your order for %s."], "good"
         elseif act == "dec" then msg, tone = L["%s declined your order for %s: it is open to every crafter now."], "warn"
         elseif act == "rel" then msg, tone = L["%s gave your order for %s back: it is open again."], "warn"
-        elseif act == "done" then msg, tone = L["%s finished your order for %s."], "good"
+        elseif act == "done" then
+            if N.Chats("done") then
+                self:SayText("good", o, N.Text("done", "text", { crafter = who, item = what, count = o.n,
+                    tip = (o.tip or 0) > 0 and Compat.Coins(o.tip) or "no tip" },
+                    function(words) return "|c" .. TONES.good .. words .. "|r" end))
+            end
         elseif act == "mats" then msg, tone = L["%s got your materials for %s."], "info"
         elseif act == "dlv" then
             self:Say("info", o, L["%s delivered %d of %d: %s."], who, o.got, o.n, itemText(o.item))
@@ -704,14 +721,16 @@ function CraftOrders:Notify(act, o, by)
         elseif act == "can" then msg, tone = L["%s withdrew the order for %s."], "warn"
         elseif act == "done" then msg, tone = L["%s got the %s you crafted."], "good" end
     end
-    if msg then
-        self:Say(tone, o, msg, who, what)
-        if act == "new" then sound() end
-    end
-    if act == "new" and o.to == me then banner("request", o) end
-    if act == "done" and o.who == me then
+    if msg then self:Say(tone, o, msg, who, what) end
+    if act == "new" and o.to == me then
+        N.Sound("request")
+        if N.Shows("request") then banner("request", o) end
+    elseif act == "new" and msg then
         sound()
-        banner("done", o)
+    end
+    if act == "done" and o.who == me then
+        N.Sound("done")
+        if N.Shows("done") then banner("done", o) end
     end
 end
 
