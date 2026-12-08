@@ -2,18 +2,19 @@ local _, board = ...
 local T, craft = board.Theme, board.Crafting
 local D, O = craft.ProfDirectory, craft.CraftOrders
 ----------------------------------------------------------------------
--- Boogie's Guild Suite - the Crafting Orders board
+-- Boogie's Guild Suite - the Orders board
 --
--- The guild's recipe book, its crafters and its craft orders, on a board like the Bounty Board
--- (Bounty/Window.lua): Recipes, Crafters and Orders, each a list on the left and the chosen entry
--- on the right, where an order is also placed or changed. It takes over the guild window from its
+-- The guild's recipe book, its crafters, its craft orders and its odd jobs, on a board like the
+-- Bounty Board (Bounty/Window.lua): Recipes, Crafters, Orders and Odd Jobs (Jobs/JobsPage.lua),
+-- each a list on the left and the chosen entry on the right, where an order or a job is also
+-- placed or changed. It takes over the guild window from its
 -- own tab (GuildWindow.lua hands it a page through Attach, and board.ShowCraftHost brings that page
 -- up); recipe and order links clicked in chat open it too.
 --
 -- Here are the pieces the three pages share: items, names and order states in the board's ink,
 -- and the order form.
 ----------------------------------------------------------------------
-local C = board.NewBoard({ name = "Crafting Orders", order = { "recipes", "crafters", "orders" },
+local C = board.NewBoard({ name = "the Orders board", order = { "recipes", "crafters", "orders", "jobs" },
     host = "ShowCraftHost", unhost = "HideCraftHost",
     cog = { tip = "Where crafting banners appear, their size and how long they stay.",
         open = function() if board.Options then board.Options.Open() end end } })

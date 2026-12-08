@@ -4,7 +4,7 @@
 
 # 
 
-A guild addon for WoW Forever, for any guild. It adds a Leaderboard of dungeons, raids and PvP, a Bounty Board, Crafting Orders, a Guild Bank you can browse from anywhere, and member profiles to the standard Guild & Communities window.
+A guild addon for WoW Forever, for any guild. It adds a Leaderboard of dungeons, raids and PvP, a Bounty Board, an Orders board for crafting orders and odd jobs, a Guild Bank you can browse from anywhere, and member profiles to the standard Guild & Communities window.
 
 ## Leaderboard
 
@@ -54,17 +54,25 @@ The guild's lists of players of your own faction: shamed for something bad, or g
 
 A wanted-poster banner shows when you fulfill a bounty, when a guildmate fulfills one of yours, and when an enemy player with a bounty comes into sight. Left-click it to open that bounty, or right-click to dismiss it. In **Options > AddOns > Boogie's Guild Suite** you can move the banner and set its size and how long it stays on screen, and choose whether to share where you spot wanted players. What each banner says, and whether it also tells you in chat, is set under **Notifications** (see [Making it your own](#making-it-your-own)).
 
-## Crafting Orders
+## Orders
 
-Select the crate beneath the Bounty Board, or type `/bgs crafting`. Crafting Orders is a board like the Bounty Board, with **Recipes**, **Crafters** and **Orders** tabs below it: a list on the left, and the one you choose on the right. Search **Recipes** by name or profession and filter by guild coverage; a recipe shows its reagents, its source and who can craft it. Under **Crafters**, choose a member to browse what they know and order from them. To order a recipe that produces an item, choose **Place an order**, then a quantity, who supplies the materials, an optional tip, and either a specific crafter or the whole guild. Sent to a specific crafter, the note becomes a **Message to crafter** that shows on the banner they get.
+Select the crate beneath the Bounty Board, or type `/bgs orders`. Orders is a board like the Bounty Board, with **Recipes**, **Crafters**, **Orders** and **Odd Jobs** tabs below it: a list on the left, and the one you choose on the right. Search **Recipes** by name or profession and filter by guild coverage; a recipe shows its reagents, its source and who can craft it. Under **Crafters**, choose a member to browse what they know and order from them. To order a recipe that produces an item, choose **Place an order**, then a quantity, who supplies the materials, an optional tip, and either a specific crafter or the whole guild. Sent to a specific crafter, the note becomes a **Message to crafter** that shows on the banner they get.
 
 Under **Orders**, switch between your orders, orders for you to craft, open orders you can craft, and every running order in the guild. An order shows its steps and whose turn it is. Accept or decline a request, record materials, mark delivery complete, or change or withdraw an order of your own.
 
 A banner at the top of the screen tells you when a guildmate asks you to craft something, and when an order of yours is completed, with a reminder of the tip you promised. Left-click it to open the order or right-click to dismiss it. Chat messages about orders carry a **[View order]** link. Type `/bgs banner` to preview the banners. To move them, open **Options > AddOns > Boogie's Guild Suite** (or type `/bgs options`) and choose **Move banner**.
 
+### Odd Jobs
+
+Ask the guild for a hand with anything: farming mobs for materials, a dungeon run for a quest or an item, an escort. Under **Odd Jobs** (or `/bgs jobs`), choose **Post a job**. Give its kind (grinding, dungeon carry, quest help, escort or other), what it is, where, how many helpers you need (up to five), and what it pays: gold for each helper, paid on trust like a tip, and a reward in words, such as "you keep the drops".
+
+Guildmates see it at once and **Sign up**, first come first. Once it has the helpers it needs, those who sign up after them wait, and move up if someone leaves or you take them off. On your own job, **Invite helpers** invites those who are online to your group. When it's finished, **Mark done** names who helped, or **Withdraw** it. The lists show the open jobs, your own, those you signed up for, and the finished ones, and you can show one kind of job alone. An open job runs out after seven days, and a finished one stays listed for three.
+
+A banner tells you when someone signs up for your job, and when a job you helped with is marked done, with its reward. Chat messages about jobs carry a **[View job]** link.
+
 ## Guild Bank
 
-Select the bag beneath Crafting Orders, or type `/bgs bank`, to browse the guild bank from anywhere. Whenever a guildmate running the addon opens a guild vault, what it holds is shared with the guild, so the page shows each tab as it was last seen, with who saw it and when, and the bank's gold.
+Select the bag beneath Orders, or type `/bgs bank`, to browse the guild bank from anywhere. Whenever a guildmate running the addon opens a guild vault, what it holds is shared with the guild, so the page shows each tab as it was last seen, with who saw it and when, and the bank's gold.
 
 You see only the tabs your character may open at the vault, so open the guild vault once on each character first. Search by item name to highlight matches on the tab shown and count them on the other tabs. Hover over an item for its tooltip, shift-click to link it in chat, or ctrl-click to try it on.
 
@@ -76,7 +84,7 @@ Left-click a guildmate in the member list to open their native details card and 
 
 - **Tabs:** drag any side tab of the guild window, built-in or the addon's, up or down the column to reorder them. The order is kept for every character.
 - **Window:** drag the guild window by its edge to move it, and by the grip in its bottom right corner to size it. The boards stretch to fill it. The window stays where you put it until you reset it.
-- **Notifications:** for each banner (a crafting request, a completed order, a fulfilled bounty, a bounty of yours fulfilled, a wanted player nearby), choose whether it shows, plays a sound and tells you in chat, and write its title, its two lines and its chat line in your own words. A word in braces is filled in when it shows, for example `{name} asks for {item}`, and the page lists the ones each notification knows. **Preview** shows the banner, and **Reset this notification** puts its words back.
+- **Notifications:** for each banner (a crafting request, a completed order, a sign-up for your odd job, an odd job you helped with done, a fulfilled bounty, a bounty of yours fulfilled, a wanted player nearby), choose whether it shows, plays a sound and tells you in chat, and write its title, its two lines and its chat line in your own words. A word in braces is filled in when it shows, for example `{name} asks for {item}`, and the page lists the ones each notification knows. **Preview** shows the banner, and **Reset this notification** puts its words back.
 - **Dark boards and banners:** the boards and banners in darker parchment with light ink. It takes effect at once, and `/bgs dark` and `/bgs light` switch it too.
 
 All of these are in **Options > AddOns > Boogie's Guild Suite**, with **Reset window** and **Reset tab order** to undo the first two.
@@ -95,7 +103,7 @@ If a guildmate runs a newer version than you, a reminder to update appears in yo
 
 - `/bgs` or `/boogie` opens the guild window on the Bounty Board.
 - `/bgs leaderboard` or `/bgs dungeons` opens the Leaderboard, and `/bgs raids` its Raids page.
-- `/bgs crafting` opens Crafting Orders.
+- `/bgs orders` or `/bgs crafting` opens the Orders board, and `/bgs jobs` its Odd Jobs.
 - `/bgs bank` opens the Guild Bank.
 - `/bgs version` shows the installed addon version.
 - `/bgs options` opens the addon's page in the game's options.

@@ -3,7 +3,7 @@ local Bank = board.GuildBank
 ----------------------------------------------------------------------
 -- Boogie's Guild Suite - the Guild Bank page
 --
--- In the guild window under Crafting Orders: the guild bank's tabs as they were last seen at a
+-- In the guild window under the Orders board: the guild bank's tabs as they were last seen at a
 -- guild vault (GuildBank.lua), the bank's gold, who saw each tab and when. A search marks the items
 -- whose name matches, on the tab shown, and counts them on the other tabs.
 --

@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: Boogie's Guild Suite
-## Notes: Bounties, crafting orders and member profiles inside Guild & Communities, for any guild.
+## Notes: Bounties, crafting orders, odd jobs and member profiles inside Guild & Communities, for any guild.
 ## Author: Boogie
 ## Version: @project-version@
 ## SavedVariables: BoogiesGuildSuiteDB, BoogiesGuildSuiteBounties, BoogiesGuildSuiteCrafting
@@ -34,6 +34,7 @@ Crafting\CraftOrders.lua
 Crafting\Sync.lua
 Crafting\Delivery.lua
 Crafting\Banner.lua
+Jobs\OddJobs.lua
 Bounty\Theme.lua
 Bounty\Banner.lua
 Bounty\Window.lua
@@ -52,6 +53,7 @@ Crafting\Window.lua
 Crafting\RecipesPage.lua
 Crafting\CraftersPage.lua
 Crafting\OrdersPage.lua
+Jobs\JobsPage.lua
 GuildBank.lua
 GuildBankPage.lua
 GuildWindow.lua

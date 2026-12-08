@@ -10,7 +10,7 @@
   },
   "addon": {
     "title": "Boogie's Guild Suite",
-    "notes": "Bounties, crafting orders and member profiles inside Guild & Communities, for any guild.",
+    "notes": "Bounties, crafting orders, odd jobs and member profiles inside Guild & Communities, for any guild.",
     "icon-texture": "Interface\\AddOns\\BoogiesGuildSuite\\Logo",
     "saved-variables": [
       "BoogiesGuildSuiteDB",
@@ -65,6 +65,7 @@
       "Crafting/Sync.lua",
       "Crafting/Delivery.lua",
       "Crafting/Banner.lua",
+      "Jobs/OddJobs.lua",
       "Bounty/Theme.lua",
       "Bounty/Banner.lua",
       "Bounty/Window.lua",
@@ -83,6 +84,7 @@
       "Crafting/RecipesPage.lua",
       "Crafting/CraftersPage.lua",
       "Crafting/OrdersPage.lua",
+      "Jobs/JobsPage.lua",
       "GuildBank.lua",
       "GuildBankPage.lua",
       "GuildWindow.lua",

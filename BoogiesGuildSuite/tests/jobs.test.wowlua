@@ -1,0 +1,295 @@
+-- Odd jobs: the player posts jobs and signs up for a scripted guildmate's; what goes out on the
+-- player's sheet, what a guildmate's sheet says once checked, who is in and who waits, the news the
+-- player hears, and the Odd Jobs page of the Orders board. The tests run in order and share the
+-- jobs.
+import test, beforeAll, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "./support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ timeout = 120 })
+
+local J: any
+local lemon: s.Mate
+local lime: s.Mate
+local mine: string      -- the player's carry, its key
+local farm: string      -- Lemon's open grind, its key
+local lemonSheet: any
+local limeSheet: any
+local revs: { [string]: number } = {}
+
+-- The guildmate's sheet goes out again, a revision above the last.
+local function resend(mate: s.Mate, sheet: any)
+    revs[mate.name] = math.max((revs[mate.name] ?? 0) + 1, GetServerTime())
+    sheet.rev = revs[mate.name]
+    s.send(mate, "jobs", "sheet", sheet)
+    mock.waitSeconds(1)
+end
+-- The player's sheets sent since the last call.
+local function sheetsSent(): s.Sent[]
+    mock.waitSeconds(1)
+    return s.only(s.sent(), "jobs", "sheet")
+end
+local function idOf(key: string): number
+    local _, id = J.Split(key)
+    return id
+end
+-- Job `id` on a sheet as it went out.
+local function sentJob(sheet: any, id: number): any
+    for _, j in ipairs(sheet.j) do
+        if j.id == id then return j end
+    end
+    return nil
+end
+local function jobOf(key: string): any
+    local _, job = J.Find(key)
+    return job
+end
+-- The lines printed since line `from`, colors and links aside, joined.
+local function printedSince(from: number): string
+    local out: string[] = {}
+    for i, line in ipairs(mock.printed()) do
+        if i > from then
+            out[#out + 1] = (tostring(line):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|H.-|h(.-)|h", "%1"))
+        end
+    end
+    return table.concat(out, "\n")
+end
+-- The banner: the addon's Button with a title, an item line and a note.
+local function banner(): any
+    for _, f in ipairs(mock.frames()) do
+        local ok, kind = pcall(function() return f:GetObjectType() end)
+        if ok and kind == "Button" and f.title and f.item and f.note and f.hint then
+            return f
+        end
+    end
+    return nil
+end
+
+@beforeAll
+local function setup()
+    J = addon.OddJobs
+    s.freshGuild()
+    lemon = s.guildmate("Second", "Lemon", { class = "WARRIOR" })
+    lime = s.guildmate("Third", "Lime", { class = "MAGE" })
+    mock.waitSeconds(3)
+    s.clearSent()
+    lemonSheet = { j = {}, s = {} }
+    limeSheet = { j = {}, s = {} }
+end
+
+@test("posting a job: what it needs, what goes out, and how many may be open")
+local function posting()
+    local key, err = J.Post({ k = "carry", t = "   ", n = 1 })
+    expect(key).toBeNil()
+    expect(err).toContain("few words")
+    key, err = J.Post({ k = "carry", t = "Carry me", n = 9 })
+    expect(key).toBeNil()
+    expect(err).toContain("1 to 5")
+    key, err = J.Post({ k = "nope", t = "Carry me", n = 1 })
+    expect(err).toContain("kind")
+    mine = J.Post({ k = "carry", t = "Carry me through |cffDeadmines", w = "Westfall", d = "For the Defias set",
+        n = 3, g = 50 * 10000, r = "you keep the drops" })
+    expect(mine:match("^(.+)/%d+$")).toBe(s.me())
+    local out = sheetsSent()
+    expect(#out).toBe(1)
+    local job = out[1].m.p.j[1]
+    -- A "|" of the player's cannot start a color.
+    expect(job.t).toBe("Carry me through cffDeadmines")
+    expect(job.n).toBe(3)
+    expect(job.g).toBe(500000)
+    expect(job.st).toBe("open")
+    expect(J.Reward(jobOf(mine))).toContain("you keep the drops")
+    -- Five may be open at once.
+    local extra: string[] = {}
+    for i = 1, 4 do
+        extra[i] = J.Post({ k = "other", t = "Job " .. i, n = 1 })
+        expect(extra[i]).never.toBeNil()
+    end
+    key, err = J.Post({ k = "other", t = "One too many", n = 1 })
+    expect(key).toBeNil()
+    expect(err).toContain("5 open")
+    for i = 1, 4 do expect(J.Withdraw(idOf(extra[i]))).toBe(true) end
+    -- Changes close together go out as one sheet.
+    out = sheetsSent()
+    expect(#out).toBe(1)
+    expect(#out[1].m.p.j).toBe(5)
+    expect(#J.Rows("open")).toBe(1)
+    expect(#J.Rows("past")).toBe(4)
+    expect(J.Rows("past")[1].state).toBe("closed")
+end
+
+@test("a guildmate's job is checked and listed; signing up and leaving go out on the player's sheet")
+local function signing()
+    local t = GetServerTime()
+    lemonSheet.j = {
+        { id = t - 100, at = t - 100, k = "grind", st = "open", t = "Farm Silk Cloth", w = "Duskwood",
+            d = "Spiders by the Raven Hill crypt", n = 2, g = 0, r = "half the cloth", x = {} },
+        { id = t - 50, at = t - 50, k = "nope", st = "open", t = "A kind nobody knows", n = 1 },
+        { id = t - 40, at = t - 40, k = "quest", st = "open", t = "", n = 1 },
+    }
+    resend(lemon, lemonSheet)
+    farm = J.Key(lemon.name, t - 100)
+    -- What is wrong in a job drops that job, not the sheet.
+    expect(#J.Sheets()[lemon.name].j).toBe(1)
+    local open = J.Rows("open")
+    expect(#open).toBe(2)
+    expect(#J.Rows("open", "grind")).toBe(1)
+    expect(J.Rows("open", "grind")[1].key).toBe(farm)
+    expect(J.SignUp(farm)).toBe(true)
+    local out = sheetsSent()
+    expect(#out).toBe(1)
+    expect(out[1].m.p.s[farm]).never.toBeNil()
+    expect(J.MyPlace(farm)).toBe("in")
+    expect(#J.Rows("helping")).toBe(1)
+    local _, err = J.SignUp(mine)
+    expect(err).toContain("your own")
+    expect(J.Leave(farm)).toBe(true)
+    out = sheetsSent()
+    expect(out[1].m.p.s[farm]).toBeNil()
+    expect(#J.Rows("helping")).toBe(0)
+    expect(J.SignUp(farm)).toBe(true)
+    sheetsSent()
+end
+
+@test("a guildmate signs up for the player's job: they hear of it once, in chat and on a banner")
+local function heard()
+    local from = #mock.printed()
+    lemonSheet.s = { [mine] = GetServerTime() }
+    resend(lemon, lemonSheet)
+    mock.waitSeconds(2)
+    local said = printedSince(from)
+    expect(said).toContain("Second Lemon signed up for your odd job: Carry me through cffDeadmines.")
+    expect(said).toContain("[View job]")
+    local b = banner()
+    expect(b).never.toBeNil()
+    expect(b).toBeVisible()
+    expect(b.title:GetText()).toBe("ODD JOB SIGN-UP")
+    expect(b.item:GetText()).toBe("Carry me through cffDeadmines")
+    expect(b.note:GetText()).toBe("1 of 3 helpers")
+    mock.screenshot("signup-banner")
+    mock.waitSeconds(8)
+    -- Heard again, it is not news.
+    from = #mock.printed()
+    resend(lemon, lemonSheet)
+    mock.waitSeconds(2)
+    expect(printedSince(from)).never.toContain("signed up")
+    -- Turned off, a sign-up says nothing.
+    addon.Notify.Set("signup", "chat", false)
+    addon.Notify.Set("signup", "show", false)
+    limeSheet.s = { [mine] = GetServerTime() }
+    resend(lime, limeSheet)
+    mock.waitSeconds(2)
+    expect(printedSince(from)).never.toContain("signed up")
+    addon.Notify.Reset("signup")
+    local helpers = J.Helpers(s.me(), jobOf(mine))
+    expect(#helpers).toBe(2)
+    expect(helpers[1].key).toBe(lemon.name)
+    expect(helpers[2].key).toBe(lime.name)
+end
+
+@test("first come first: past the number needed they wait; taken off, the next moves up; done names who helped")
+local function helpers()
+    local job = jobOf(mine)
+    expect(J.Change(job.id, { k = job.k, t = job.t, w = job.w, d = job.d, n = 1, g = job.g, r = job.r })).toBe(true)
+    local list, n = J.Helpers(s.me(), jobOf(mine))
+    expect(n).toBe(1)
+    expect(list[1].state).toBe("in")
+    expect(list[2].state).toBe("waiting")
+    expect(J.TakeOff(job.id, lemon.name)).toBe(true)
+    local out = sheetsSent()
+    expect(sentJob(out[#out].m.p, job.id).x[lemon.name]).toBe(true)
+    list = J.Helpers(s.me(), jobOf(mine))
+    expect(list[1].state).toBe("off")
+    expect(list[2].state).toBe("in")
+    expect(J.Done(job.id)).toBe(true)
+    out = sheetsSent()
+    local sent = sentJob(out[#out].m.p, job.id)
+    expect(sent.st).toBe("done")
+    expect(sent.h).toEqual({ lime.name })
+    expect(#J.Rows("open")).toBe(1)
+    expect(J.Rows("past")[1].key).toBe(mine)
+    local _, err = J.SignUp(mine)
+    expect(err).never.toBeNil()
+    expect((J.Helpers(s.me(), jobOf(mine)))[1].key).toBe(lime.name)
+end
+
+@test("a job the player helped with is marked done: they are told, with the reward")
+local function thanked()
+    local from = #mock.printed()
+    local t = GetServerTime()
+    local job = lemonSheet.j[1]
+    job.st, job.e, job.h = "done", t, { s.me() }
+    -- And a new one, open, for the page.
+    table.insert(lemonSheet.j, 1, { id = t, at = t, k = "escort", st = "open", t = "Walk me to Booty Bay",
+        w = "Stranglethorn Vale", d = "", n = 1, g = 20000, r = "", x = {} })
+    resend(lemon, lemonSheet)
+    mock.waitSeconds(2)
+    farm = J.Key(lemon.name, t)
+    expect(printedSince(from)).toContain("Second Lemon marked Farm Silk Cloth done.")
+    local b = banner()
+    expect(b.title:GetText()).toBe("ODD JOB DONE")
+    expect(b.note:GetText()).toBe("Reward: half the cloth")
+    expect(#J.Rows("helping")).toBe(1)
+    expect(J.Rows("helping")[1].state).toBe("done")
+    mock.waitSeconds(8)
+end
+
+@test("the Odd Jobs page lists the jobs, shows one, and posts and signs up from its buttons")
+local function page()
+    SlashCmdList.BOOGIESGUILDSUITE("jobs")
+    mock.nextFrame()
+    local C = addon.Crafting.Board
+    expect(C.Current()).toBe("jobs")
+    local p = C.pages.jobs
+    expect(p.tab.label:GetText()).toBe("Odd Jobs")
+    -- The side tab is the Orders board's.
+    local named = false
+    for _, child in ipairs({ CommunitiesFrame:GetChildren() }) do
+        if child.tooltip == "Orders" then named = true end
+    end
+    expect(named).toBe(true)
+    expect(#p.list.items).toBe(1)
+    expect(p.row.key).toBe(farm)
+    expect(p.buttons.signUp).toBeVisible()
+    mock.screenshot("open-job")
+    mock.click(p.buttons.signUp)
+    mock.waitSeconds(1)
+    expect(J.Signed(farm)).toBe(true)
+    expect(p.buttons.signUp).never.toBeVisible()
+    expect(p.buttons.leave).toBeVisible()
+    expect(#p.helpers.items).toBe(1)
+    -- Posting from the form.
+    mock.click(p.post)
+    expect(p.form:IsShown()).toBe(true)
+    mock.screenshot("post-form")
+    mock.click(p.form.save)
+    expect(p.form.status:GetText()).toContain("few words")
+    p.form.title:SetText("Help me kill Hogger")
+    p.form.where:SetText("Elwynn Forest")
+    p.form.gold:SetText("5")
+    p.form.details:SetText("He keeps killing me at the camp")
+    mock.click(p.form.save)
+    mock.waitSeconds(1)
+    expect(p.form:IsShown()).toBe(false)
+    expect(p.filter).toBe("mine")
+    expect(p.row.job.t).toBe("Help me kill Hogger")
+    expect(p.row.job.g).toBe(50000)
+    expect(p.buttons.done).toBeVisible()
+    expect(p.buttons.withdraw).toBeVisible()
+    expect(p.buttons.signUp).never.toBeVisible()
+    mock.screenshot("own-job")
+    -- A chat link opens the job.
+    p.filter = "past"
+    SetItemRef("addon:BoogiesGuildSuite:job:" .. farm:gsub(" ", "+"), "[View job]", "LeftButton")
+    mock.nextFrame()
+    expect(p.filter).toBe("open")
+    expect(p.row.key).toBe(farm)
+    -- In the dark look too.
+    addon.Options.SetLook("dark")
+    mock.nextFrame()
+    mock.screenshot("open-job-dark")
+    addon.Options.SetLook("light")
+end
