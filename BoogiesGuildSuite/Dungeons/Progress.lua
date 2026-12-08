@@ -16,10 +16,15 @@ local log, logSync = board.Log or noop, board.LogSync or noop
 -- one the game adds shows up by itself. RAIDS says which are raids, LEVELS the level a dungeon is
 -- for, which sets the order; one not in LEVELS goes after those that are.
 --
+-- Other files read more statistics into the same sheet with P.Keep: PvPStats.lua the player vs.
+-- player ones.
+--
 -- One sheet per character, BoogiesGuildSuiteBounties[guild].progress[name]:
 --   { rev, v = { [statistic] = count }, wk = the week of the reading, b = { [statistic] = count } as
---     they stood when that week began }
+--     they stood when that week began, pv = 1 once it counts the statistics kept with P.Keep }
 -- so "this week" is v - b while wk is this week, and nothing once it is not. Zeros are left out.
+-- A sheet without pv was read by a copy that did not count them: its b lacks them, so the first
+-- reading with them starts their week from where they stand.
 --
 -- Shared as the ledger is (Ledger.lua): everyone says which revision they hold every ANNOUNCE
 -- seconds, a member who is behind asks the author, and the author answers; a guildmate who is
@@ -154,18 +159,26 @@ function P.Instances(raid)
     return out
 end
 
+local kept = {}
+-- Reads the statistics `stats` ({ [statistic] = true }) of the category `id` too.
+function P.Keep(id, stats)
+    kept[id] = kept[id] or {}
+    for stat in pairs(stats) do kept[id][stat] = true end
+end
+
 -- The player's own counts: { [statistic] = count }, zeros left out; nil when the game has none.
 function P.Read()
     local out, any = {}, false
-    for _, id in ipairs({ KILLS, ENTERED, DEATHS }) do
+    local function add(id, only)
         local list = category(id)
-        if list then
-            any = true
-            for _, s in ipairs(list) do
-                if s[2] > 0 then out[s[1]] = s[2] end
-            end
+        if not list then return end
+        any = true
+        for _, s in ipairs(list) do
+            if s[2] > 0 and (not only or only[s[1]]) then out[s[1]] = s[2] end
         end
     end
+    for _, id in ipairs({ KILLS, ENTERED, DEATHS }) do add(id) end
+    for id, only in pairs(kept) do add(id, only) end
     return any and out or nil
 end
 
@@ -216,7 +229,7 @@ function P.Clean(sheet, now)
     local rev = whole(sheet.rev)
     if not rev or rev == 0 or rev > now + 86400 then return end
     local wk = whole(sheet.wk) or week(now)
-    return { rev = rev, v = counts(sheet.v), wk = wk, b = counts(sheet.b) }
+    return { rev = rev, v = counts(sheet.v), wk = wk, b = counts(sheet.b), pv = sheet.pv == 1 and 1 or nil }
 end
 
 -- Stores `author`'s sheet when it is newer than the one held. True when it did.
@@ -341,10 +354,19 @@ function P.Update()
     if not values then return end
     local key, now = board.Owner(), GetServerTime()
     local wk, held = week(now), data[key]
-    if held and held.wk == wk and same(held.v, values) then return held end
+    if held and held.pv and held.wk == wk and same(held.v, values) then return held end
     -- The week turned since the last reading: what that reading held is where this week starts.
     local base = held and (held.wk == wk and held.b or held.v) or values
-    local sheet = { rev = math.max(math.floor(now), held and held.rev + 1 or 1), v = values, wk = wk, b = base }
+    if held and not held.pv then
+        -- The first reading with the kept statistics: their week starts here.
+        local seeded = {}
+        for stat, count in pairs(base) do seeded[stat] = count end
+        for _, only in pairs(kept) do
+            for stat in pairs(only) do seeded[stat] = values[stat] end
+        end
+        base = seeded
+    end
+    local sheet = { rev = math.max(math.floor(now), held and held.rev + 1 or 1), v = values, wk = wk, b = base, pv = 1 }
     data[key] = sheet
     log("Progress", "Own progress read: rev %d", sheet.rev)
     changed(key)
@@ -374,8 +396,8 @@ local function sum(sheet, stats, thisWeek)
     return n
 end
 
--- The members counted: a character no longer in the guild, or not online for the ledger's AWAY_FOR
--- days, is left off (the player never is).
+-- The members counted, { [name] = sheet }: a character no longer in the guild, or not online for the
+-- ledger's AWAY_FOR days, is left off (the player never is).
 local function members()
     local roster = board.Ledger and board.Ledger.Roster and board.Ledger.Roster()
     local away = board.Ledger and board.Ledger.AWAY_FOR or 60
@@ -386,6 +408,7 @@ local function members()
     end
     return out
 end
+P.Members = members
 
 -- A member's record: { name, cleared, raids, kills, raidKills, entered, raidsEntered, deaths, done = { [key] = kills } }
 function P.Record(name, sheet, thisWeek)
@@ -483,13 +506,22 @@ function P.ReadSoon(delay)
     end)
 end
 local events = CreateFrame("Frame")
-for _, event in ipairs({ "PLAYER_LOGIN", "PLAYER_GUILD_UPDATE", "PLAYER_ENTERING_WORLD", "BOSS_KILL", "ENCOUNTER_END" }) do
+for _, event in ipairs({ "PLAYER_LOGIN", "PLAYER_GUILD_UPDATE", "PLAYER_ENTERING_WORLD", "BOSS_KILL", "ENCOUNTER_END",
+    "PLAYER_PVP_KILLS_CHANGED", "DUEL_FINISHED" }) do
     pcall(events.RegisterEvent, events, event)
 end
+-- Honorable kills come one after another in a fight: they are read PVP_DELAY seconds after the
+-- first, and inside a battleground only on leaving it (PLAYER_ENTERING_WORLD) or at the READ_EVERY
+-- reading, so a fight sends one sheet, not one a kill.
+local PVP_DELAY = 60
 events:SetScript("OnEvent", function(_, event)
     if event == "PLAYER_LOGIN" or event == "PLAYER_GUILD_UPDATE" then
         P.Request()
         changed(nil)
+    end
+    if event == "PLAYER_PVP_KILLS_CHANGED" then
+        if not (IsInInstance and IsInInstance()) then P.ReadSoon(PVP_DELAY) end
+        return
     end
     P.ReadSoon(event == "PLAYER_ENTERING_WORLD" and 5 or 3)
 end)
