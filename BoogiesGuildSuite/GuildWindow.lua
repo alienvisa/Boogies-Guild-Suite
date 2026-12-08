@@ -1,11 +1,13 @@
 local _, board = ...
 local log = board.Log or function() end
 local host, tab, page, craftTab, craftPage, bountyPage, bankTab, bankPage, dungeonTab, dungeonPage
+-- The grip in the window's corner that sizes it (below).
+local grip
 local sides = {"ChatTab","RosterTab","GuildBenefitsTab","GuildInfoTab","GuildPreferredPlaySettingsTab"}
 -- The native side tab of each display mode.
 local sideOf = {CHAT = "ChatTab", ROSTER = "RosterTab", GUILD_BENEFITS = "GuildBenefitsTab",
     GUILD_INFO = "GuildInfoTab", GUILD_PREFERRED_PLAY_SETTINGS = "GuildPreferredPlaySettingsTab"}
--- The boards (Crafting Orders, Dungeons & Raids and the Bounty Board) and the Guild Bank cover the
+-- The boards (Crafting Orders, the Leaderboard and the Bounty Board) and the Guild Bank cover the
 -- whole inside of the window, the communities sidebar too, over whatever page the window shows:
 -- the side tabs stay visible to switch back.
 --
@@ -32,6 +34,9 @@ local function cornerFrames()
     end
     return list
 end
+-- The size grip goes over the page too, above the corner: the page's level comes from the window's
+-- own frames when it opens, and a page above the grip hid it.
+local function gripLevel() return math.min(page:GetFrameLevel() + ABOVE + #CORNER + 10, 9000) end
 local function raiseCorner()
     local level = page:GetFrameLevel() + ABOVE
     for i, f in ipairs(cornerFrames()) do
@@ -39,11 +44,17 @@ local function raiseCorner()
         f:SetFrameStrata("DIALOG")
         f:SetFrameLevel(level + i)
     end
+    if grip then
+        grip:SetFrameStrata("DIALOG")
+        grip:SetFrameLevel(gripLevel())
+    end
 end
 local slipped
 local function keepCorner(self)
     if self ~= page then return end
-    for _, f in ipairs(cornerFrames()) do
+    local list = cornerFrames()
+    if grip then list[#list + 1] = grip end
+    for _, f in ipairs(list) do
         if f:GetFrameStrata() ~= "DIALOG" or f:GetFrameLevel() <= self:GetFrameLevel() then
             if not slipped then
                 slipped = true
@@ -253,7 +264,6 @@ end
 local MIN_WIDTH, MIN_HEIGHT = 814, 426
 local MAX_WIDTH, MAX_HEIGHT = 1800, 1100
 local placing = false
-local grip
 local function saved(key)
     local v = options() and options().Get(key)
     if type(v) == "table" and tonumber(v[1]) and tonumber(v[2]) then return tonumber(v[1]), tonumber(v[2]) end
@@ -321,29 +331,52 @@ local function makeMovable()
     grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
     grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
     grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
-    grip:SetScript("OnMouseDown", function()
-        if minimized() then return end
-        host:SetResizable(true)
-        local maxW = math.min(MAX_WIDTH, math.floor((UIParent:GetWidth() or MAX_WIDTH) - 40))
-        local maxH = math.min(MAX_HEIGHT, math.floor((UIParent:GetHeight() or MAX_HEIGHT) - 40))
-        if host.SetResizeBounds then
-            host:SetResizeBounds(MIN_WIDTH, MIN_HEIGHT, math.max(maxW, MIN_WIDTH), math.max(maxH, MIN_HEIGHT))
-        elseif host.SetMinResize then
-            host:SetMinResize(MIN_WIDTH, MIN_HEIGHT)
-            host:SetMaxResize(math.max(maxW, MIN_WIDTH), math.max(maxH, MIN_HEIGHT))
-        end
-        host:StartSizing("BOTTOMRIGHT")
-    end)
-    grip:SetScript("OnMouseUp", function()
-        host:StopMovingOrSizing()
-        if host.SetUserPlaced then host:SetUserPlaced(false) end
+    -- The window is sized here, not by the client's StartSizing: that sizes it from its anchors, and
+    -- the panel manager or another addon moving them mid-drag made the size jump. The top left
+    -- corner stays put, the bottom right follows the pointer from where it was pressed, and sizing
+    -- ends when the button is let go, over the grip or not.
+    local sizing
+    local function stopSizing()
+        if not sizing then return end
+        sizing = nil
         local w, h = host:GetSize()
         if w and h then options().Set("windowSize", { math.floor(w + 0.5), math.floor(h + 0.5) }) end
-        -- Sizing holds the top left corner where it was: from there on, the window stays there.
-        savePlace()
         refreshBoard()
         log("Window", "Sized the guild window to %dx%d", w or 0, h or 0)
+    end
+    local function follow()
+        if not sizing then return end
+        if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then return stopSizing() end
+        local x, y = GetCursorPosition()
+        local scale = host:GetEffectiveScale()
+        local w = math.min(math.max(sizing.w + (x - sizing.x) / scale, MIN_WIDTH), sizing.maxW)
+        local h = math.min(math.max(sizing.h + (sizing.y - y) / scale, MIN_HEIGHT), sizing.maxH)
+        placing = true
+        host:SetSize(math.floor(w + 0.5), math.floor(h + 0.5))
+        placing = false
+    end
+    grip:SetScript("OnMouseDown", function(_, button)
+        if button ~= "LeftButton" or minimized() then return end
+        -- From here on the window stays where it is: its top left corner, pinned.
+        savePlace()
+        local x, y = GetCursorPosition()
+        local w, h = host:GetSize()
+        local scale = host:GetEffectiveScale()
+        local ui = UIParent:GetEffectiveScale()
+        -- No bigger than the room between the corner and the screen's bottom right.
+        local left, top = host:GetLeft() or 0, host:GetTop() or 0
+        local roomW = (UIParent:GetWidth() * ui) / scale - left
+        local roomH = top - 0
+        sizing = { x = x, y = y, w = w, h = h,
+            maxW = math.max(MIN_WIDTH, math.min(MAX_WIDTH, roomW)),
+            maxH = math.max(MIN_HEIGHT, math.min(MAX_HEIGHT, roomH)) }
     end)
+    grip:SetScript("OnMouseUp", function()
+        follow()
+        stopSizing()
+    end)
+    grip:SetScript("OnUpdate", follow)
+    grip:SetScript("OnHide", stopSizing)
     grip:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetText("Drag to resize the guild window")
@@ -411,7 +444,7 @@ local function close()
         if native then native:SetChecked(true) end
     end
 end
--- Opens Crafting Orders, or the Bounty Board, the Dungeons & Raids board or the Guild Bank when
+-- Opens Crafting Orders, or the Bounty Board, the Leaderboard or the Guild Bank when
 -- `which` is its page, in the guild window.
 local function open(which)
     if not host or not guildSelected() then return end
@@ -447,7 +480,7 @@ local function open(which)
     end
     page:Show()
     log("Window", page == craftPage and "Opened Crafting Orders" or page == bankPage and "Opened the Guild Bank"
-        or page == dungeonPage and "Opened Dungeons & Raids" or "Opened the Bounty Board")
+        or page == dungeonPage and "Opened the Leaderboard" or "Opened the Bounty Board")
     if page == bankPage then page:Refresh() end
     updateTabs()
 end
@@ -502,7 +535,7 @@ local function attach()
     end)
     dungeonTab = CreateFrame("CheckButton",nil,host,"CommunitiesFrameTabTemplate")
     dungeonTab.Icon:SetTexture("Interface\\Icons\\INV_Misc_Head_Dragon_01")
-    dungeonTab.tooltip = "Dungeons & Raids"
+    dungeonTab.tooltip = "Leaderboard"
     dungeonTab:SetScript("OnClick",function(self)
         RightSideTabMixin.OnClick(self)
         if board.Dungeons then board.Dungeons.Open() end
@@ -588,10 +621,10 @@ local function hideHost(which)
     if which and which:IsShown() then close() end
 end
 -- The boards call these through board.NewBoard's host and unhost (Bounty/Window.lua, and the
--- Dungeons & Raids and Crafting Orders boards).
+-- Leaderboard and Crafting Orders boards).
 function board.ShowBountyHost() return showHost(function() return bountyPage end, "The Bounty Board") end
 function board.HideBountyHost() hideHost(bountyPage) end
-function board.ShowDungeonHost() return showHost(function() return dungeonPage end, "Dungeons & Raids") end
+function board.ShowDungeonHost() return showHost(function() return dungeonPage end, "The Leaderboard") end
 function board.HideDungeonHost() hideHost(dungeonPage) end
 function board.ShowCraftHost() return showHost(function() return craftPage end, "Crafting Orders") end
 function board.HideCraftHost() hideHost(craftPage) end
@@ -650,7 +683,7 @@ SlashCmdList.BOOGIESGUILDSUITE = function(command)
         showBoard(nil, nil, nil, true)
     elseif word == "bank" or word == "gbank" then
         board.ShowGuildBank()
-    elseif (word == "dungeons" or word == "raids" or word == "progress") and board.Dungeons then
+    elseif (word == "leaderboard" or word == "dungeons" or word == "raids" or word == "progress") and board.Dungeons then
         board.Dungeons.Open(word == "raids" and "raids" or nil)
     elseif (word == "pvp" or word == "battlegrounds") and board.Dungeons then
         board.Dungeons.Open("pvp")

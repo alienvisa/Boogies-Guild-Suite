@@ -4,11 +4,11 @@
 
 # 
 
-A guild addon for WoW Forever, for any guild. It adds a Dungeons & Raids leaderboard, a Bounty Board, Crafting Orders, a Guild Bank you can browse from anywhere, and member profiles to the standard Guild & Communities window.
+A guild addon for WoW Forever, for any guild. It adds a Leaderboard of dungeons, raids and PvP, a Bounty Board, Crafting Orders, a Guild Bank you can browse from anywhere, and member profiles to the standard Guild & Communities window.
 
-## Dungeons & Raids
+## Leaderboard
 
-Select the dragon's head below the built-in tabs on the right of the guild window, or type `/bgs dungeons`. The board has the same two parchment panels as the Bounty Board, with **Leaderboard**, **PvP**, **Dungeons** and **Raids** on the left and **Records** on the right. `/bgs pvp` opens it on **PvP**. Each dungeon, raid and battleground has its own emblem.
+Select the dragon's head below the built-in tabs on the right of the guild window, or type `/bgs leaderboard` (or `/bgs dungeons`). The board has the same two parchment panels as the Bounty Board, with **Leaderboard**, **PvP**, **Dungeons** and **Raids** on the left and **Records** on the right. `/bgs pvp` opens it on **PvP**. Each dungeon, raid and battleground has its own emblem.
 
 A dungeon or raid counts as cleared when you kill its end boss. The counts come from the game's own statistics, so nothing has to be switched on: your kills before you installed the addon count too. Each tab shows **All time** or **This week**; the week starts again on Monday at 00:00 UTC.
 
@@ -24,7 +24,7 @@ Only guildmates running the addon appear, since the game shows another player's 
 
 ## Bounty Board
 
-Select the skull icon below the Dungeons & Raids tab on the right of the guild window, or type `/bgs`. The board has two parchment panels, a list on the left and the chosen entry on the right, with tabs below: **Bounties**, **Leaderboard** and **Memory** on the left, **Shame** and **Kudos** on the right, and an options cog between them.
+Select the skull icon below the Leaderboard tab on the right of the guild window, or type `/bgs`. The board has two parchment panels, a list on the left and the chosen entry on the right, with tabs below: **Bounties**, **Leaderboard** and **Memory** on the left, **Shame** and **Kudos** on the right, and an options cog between them.
 
 Everything on the board stays inside your guild.
 
@@ -94,7 +94,7 @@ If a guildmate runs a newer version than you, a reminder to update appears in yo
 ## Commands
 
 - `/bgs` or `/boogie` opens the guild window on the Bounty Board.
-- `/bgs dungeons` opens the Dungeons & Raids leaderboard, and `/bgs raids` its Raids page.
+- `/bgs leaderboard` or `/bgs dungeons` opens the Leaderboard, and `/bgs raids` its Raids page.
 - `/bgs crafting` opens Crafting Orders.
 - `/bgs bank` opens the Guild Bank.
 - `/bgs version` shows the installed addon version.

@@ -1,14 +1,14 @@
 local _, board = ...
 local T = board.Theme
 ----------------------------------------------------------------------
--- Boogie's Guild Suite - the Dungeons & Raids board
+-- Boogie's Guild Suite - the Leaderboard board: dungeons, raids and PvP
 --
 -- The guild's progress through dungeons and raids (Progress.lua), on a board like the Bounty
 -- Board (Bounty/Window.lua): Leaderboard, PvP, Dungeons and Raids on the left, Records on the right.
 -- It takes over the guild window from its own tab, above the Bounty Board's (GuildWindow.lua
 -- hands it a page through Attach, and board.ShowDungeonHost brings that page up).
 ----------------------------------------------------------------------
-local D = board.NewBoard({ name = "Dungeons & Raids", order = { "progress", "pvp", "dungeons", "raids", "records" },
+local D = board.NewBoard({ name = "the Leaderboard", order = { "progress", "pvp", "dungeons", "raids", "records" },
     host = "ShowDungeonHost", unhost = "HideDungeonHost" })
 board.Dungeons = D
 
