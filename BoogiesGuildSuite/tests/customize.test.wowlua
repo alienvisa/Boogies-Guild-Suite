@@ -76,7 +76,7 @@ local function setup()
     host = CommunitiesFrame
     for _, child in ipairs({ host:GetChildren() }) do
         local name = child.tooltip
-        if name == "Bounty Board" or name == "Crafting Orders" or name == "Guild Bank" or name == "Leaderboard" then
+        if name == "Bounty Board" or name == "Orders" or name == "Guild Bank" or name == "Leaderboard" then
             tabs[name] = child
         end
     end

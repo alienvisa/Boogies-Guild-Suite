@@ -7,7 +7,7 @@ local sides = {"ChatTab","RosterTab","GuildBenefitsTab","GuildInfoTab","GuildPre
 -- The native side tab of each display mode.
 local sideOf = {CHAT = "ChatTab", ROSTER = "RosterTab", GUILD_BENEFITS = "GuildBenefitsTab",
     GUILD_INFO = "GuildInfoTab", GUILD_PREFERRED_PLAY_SETTINGS = "GuildPreferredPlaySettingsTab"}
--- The boards (Crafting Orders, the Leaderboard and the Bounty Board) and the Guild Bank cover the
+-- The boards (Orders, the Leaderboard and the Bounty Board) and the Guild Bank cover the
 -- whole inside of the window, the communities sidebar too, over whatever page the window shows:
 -- the side tabs stay visible to switch back.
 --
@@ -444,7 +444,7 @@ local function close()
         if native then native:SetChecked(true) end
     end
 end
--- Opens Crafting Orders, or the Bounty Board, the Leaderboard or the Guild Bank when
+-- Opens the Orders board, or the Bounty Board, the Leaderboard or the Guild Bank when
 -- `which` is its page, in the guild window.
 local function open(which)
     if not host or not guildSelected() then return end
@@ -479,7 +479,7 @@ local function open(which)
         board.Window.Attach(page)
     end
     page:Show()
-    log("Window", page == craftPage and "Opened Crafting Orders" or page == bankPage and "Opened the Guild Bank"
+    log("Window", page == craftPage and "Opened the Orders board" or page == bankPage and "Opened the Guild Bank"
         or page == dungeonPage and "Opened the Leaderboard" or "Opened the Bounty Board")
     if page == bankPage then page:Refresh() end
     updateTabs()
@@ -521,7 +521,7 @@ local function attach()
     end)
     craftTab = CreateFrame("CheckButton",nil,host,"CommunitiesFrameTabTemplate")
     craftTab.Icon:SetTexture(132763)
-    craftTab.tooltip = "Crafting Orders"
+    craftTab.tooltip = "Orders"
     craftTab:SetScript("OnClick",function(self)
         RightSideTabMixin.OnClick(self)
         if board.Crafting.Board then board.Crafting.Board.Open() end
@@ -621,14 +621,14 @@ local function hideHost(which)
     if which and which:IsShown() then close() end
 end
 -- The boards call these through board.NewBoard's host and unhost (Bounty/Window.lua, and the
--- Leaderboard and Crafting Orders boards).
+-- Leaderboard and Orders boards).
 function board.ShowBountyHost() return showHost(function() return bountyPage end, "The Bounty Board") end
 function board.HideBountyHost() hideHost(bountyPage) end
 function board.ShowDungeonHost() return showHost(function() return dungeonPage end, "The Leaderboard") end
 function board.HideDungeonHost() hideHost(dungeonPage) end
-function board.ShowCraftHost() return showHost(function() return craftPage end, "Crafting Orders") end
+function board.ShowCraftHost() return showHost(function() return craftPage end, "The Orders board") end
 function board.HideCraftHost() hideHost(craftPage) end
--- Opens the Bounty Board (composing for `info` when given), or the Crafting Orders board: on
+-- Opens the Bounty Board (composing for `info` when given), or the Orders board: on
 -- `recipe` or `order` when given.
 local function showBoard(info, recipe, order, crafting)
     if not crafting and recipe == nil and order == nil then return openBounties(info) end
@@ -662,6 +662,8 @@ if SetItemRef and hooksecurefunc then
         if bounty and board.Window then board.Window.Open("bounties", bounty) return end
         local order = craft.Compat.OrderFromLink(link)
         if order then board.ShowOrder(order) return end
+        local job = board.OddJobs and board.OddJobs.FromLink(link)
+        if job and board.ShowJob then board.ShowJob(job) return end
         local recipe = craft.Compat.RecipeFromLink(link)
         if recipe and craft.ProfCatalog and craft.ProfCatalog.recipes[recipe] then showBoard(nil, recipe) end
     end)
@@ -681,6 +683,8 @@ SlashCmdList.BOOGIESGUILDSUITE = function(command)
         if board.BountyBanner then board.BountyBanner.Preview() end
     elseif word == "crafting" or word == "orders" then
         showBoard(nil, nil, nil, true)
+    elseif (word == "jobs" or word == "oddjobs") and board.Crafting.Board then
+        board.Crafting.Board.Open("jobs")
     elseif word == "bank" or word == "gbank" then
         board.ShowGuildBank()
     elseif (word == "leaderboard" or word == "dungeons" or word == "raids" or word == "progress") and board.Dungeons then

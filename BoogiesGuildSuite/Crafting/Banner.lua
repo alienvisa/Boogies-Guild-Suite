@@ -11,6 +11,9 @@ local log = addon.Log or function() end
 -- dismisses it. One at a time; none in combat: they wait for it to end.
 -- What it says is the player's to write (Notify.lua), and a request shows the message its author
 -- left for me (the order's note), on a line of its own.
+-- Odd jobs (Jobs/OddJobs.lua) use it too: "signup" when a guildmate signs up for a job of mine,
+-- "jobdone" when a job I helped with is marked done. Those show the kind's icon and the job's
+-- title, and a click opens the job.
 -- The options page moves it: a stand-in is dragged to its place, kept in the "banner" setting as
 -- the offset of its center from the screen's.
 --
@@ -27,6 +30,7 @@ local WIDTH, HEIGHT, MESSAGE_HEIGHT = 380, 104, 122
 
 local T, frame, current, age, paused, moving, dragging
 local HINT = "Left-click to open the order  ·  Right-click to dismiss"
+local JOB_HINT = "Left-click to open the job  ·  Right-click to dismiss"
 local queue = {}
 local function color(c, s) return T.Color(c, s) end
 local function label(size, c, x, y)
@@ -63,8 +67,25 @@ local function values(kind, o, name)
     return v
 end
 
+-- What the banner says about an odd job.
+local function paintJob()
+    local J, N, job, kind = addon.OddJobs, addon.Notify, current.job, current.kind
+    frame.hint:SetText(JOB_HINT)
+    frame.icon:SetTexture(J.Kind(job.k).icon)
+    rim(nil)
+    frame.item:SetText(job.t)
+    local v = J.Values(kind, current.author, job, current.who)
+    frame.title:SetText(N.Text(kind, "title", v):upper())
+    frame.who:SetText(N.Text(kind, "line1", v))
+    frame.note:SetText(N.Text(kind, "line2", v))
+    frame.message:SetText("")
+    frame.message:Hide()
+    frame:SetHeight(HEIGHT)
+end
+
 -- What the banner says about its order.
 local function paint()
+    if current.job then return paintJob() end
     local o, kind = current.o, current.kind
     local N = addon.Notify
     frame.hint:SetText(HINT)
@@ -87,6 +108,11 @@ end
 -- Whether what it says still holds: an order may be withdrawn or taken while the banner waits.
 local function holds(entry)
     if entry.preview then return true end
+    if entry.job then
+        if entry.kind ~= "signup" then return true end
+        local _, job = addon.OddJobs.Find(entry.id)
+        return job ~= nil and addon.OddJobs.IsOpen(job)
+    end
     local o = O:Get(entry.id)
     if not o then return false end
     local state = O.StateOf(o)
@@ -211,7 +237,12 @@ local function build()
         local entry = current
         if not entry then return end
         finish()
-        if mouse ~= "RightButton" and addon.ShowOrder then addon.ShowOrder(entry.o.id) end
+        if mouse == "RightButton" then return end
+        if entry.job then
+            if addon.ShowJob then addon.ShowJob(entry.id) end
+        elseif addon.ShowOrder then
+            addon.ShowOrder(entry.o.id)
+        end
     end)
     frame:SetScript("OnEnter", function() paused = true end)
     frame:SetScript("OnLeave", function() paused = false end)
@@ -237,7 +268,7 @@ pump = function()
                 paint()
                 frame:SetAlpha(0)
                 frame:Show()
-                log("Orders", "Banner: %s, order %s", entry.kind, entry.id)
+                log("Orders", "Banner: %s, %s %s", entry.kind, entry.job and "job" or "order", entry.id)
                 return
             end
             return pump()
@@ -259,6 +290,13 @@ end
 O.uiBanner = function(kind, o)
     if current and current.id == o.id and current.kind == kind then return end
     add({ kind = kind, id = o.id, o = o })
+end
+
+-- kind "signup" (`who` signed up for my job) or "jobdone" (a job of `author` I helped with is done).
+function addon.JobBanner(kind, author, job, who)
+    local key = addon.OddJobs.Key(author, job.id)
+    if current and current.id == key and current.kind == kind then return end
+    add({ kind = kind, id = key, job = job, author = author, who = who })
 end
 
 -- Moving it: a stand-in shows until the player is done; banners wait meanwhile.
@@ -309,8 +347,16 @@ function craft.ResetBanner()
 end
 
 -- Both banners as they look (/bgs banner), from the newest order this client knows.
--- Shows a sample of each banner, or of `kind` alone; the request carries a message.
+-- Shows a sample of each banner, or of `kind` alone; the request carries a message. An odd job's
+-- kind shows a sample job.
 function craft.PreviewBanners(kind)
+    local J = addon.OddJobs
+    if J and (kind == "signup" or kind == "jobdone") then
+        local job = { id = 1, at = GetServerTime(), k = "carry", st = kind == "jobdone" and "done" or "open",
+            t = "Carry me through the Deadmines", n = 3, g = 50000, r = "you keep the drops", x = {}, h = {} }
+        add({ kind = kind, id = "preview/1", job = job, author = O:MyKey(), who = O:MyKey(), preview = true })
+        return
+    end
     local o = O:Rows("mine")[1] or O:Rows("guild")[1]
     local sample = { id = o and o.id or "preview", item = o and o.item or 2454, n = o and o.n or 1, mode = "mats", tip = 10000,
         who = O:MyKey(), cr = O:MyKey(), note = "Could you make it before the raid tonight? Thanks!" }

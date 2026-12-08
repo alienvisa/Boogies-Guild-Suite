@@ -481,9 +481,11 @@ local function dispatch(label, area, action, payload, sender, target, bytes, gui
 end
 
 -- Own messages come back on the guild channel, and a sender must be a named player.
+-- Not the player: a copy of their own message may come back named "Name-Realm" or "Name" alone, and
+-- a guildmate of another realm always comes with theirs.
 local function fromGuildmate(sender)
     local from = type(sender) == "string" and owner(sender)
-    return from and from ~= owner()
+    return from and from ~= owner() and not (UnitName and sender == UnitName("player"))
 end
 
 local function decode(label, message, channel, sender, limit, whispers, compressed)
