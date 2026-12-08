@@ -15,6 +15,7 @@ Libs\AceComm-3.0.lua
 Libs\LibSerialize.lua
 Libs\LibDeflate.lua
 Debug.lua
+Notify.lua
 Migrate.lua
 Version.lua
 Comm.lua

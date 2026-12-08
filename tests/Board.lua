@@ -87,7 +87,7 @@ DEFAULT_CHAT_FRAME = { AddMessage = function(_, text) chat[#chat + 1] = text end
 local options = {}
 local board = { Options = { Get = function(k) return options[k] end, Set = function(k, v) options[k] = v end, Open = noop },
     SendSheet = noop, Crafting = { Compat = { IsSecret = function() return false end, Coins = function(c) return c .. "c" end } } }
-for _, file in ipairs({ "Repair", "Bounty", "Bounty/Ledger", "Bounty/PvP", "Bounty/Hunt", "Bounty/Theme", "Bounty/Banner",
+for _, file in ipairs({ "Notify", "Repair", "Bounty", "Bounty/Ledger", "Bounty/PvP", "Bounty/Hunt", "Bounty/Theme", "Bounty/Banner",
     "Bounty/Window", "Bounty/BountiesPage", "Bounty/LeaderboardPage", "Bounty/MemoryPage", "Bounty/StandingPage" }) do
     assert(loadfile("BoogiesGuildSuite/" .. file .. ".lua"))("BoogiesGuildSuite", board)
 end

@@ -10,7 +10,7 @@ local codec, wire = LibStub("EVRFeatures-LibSerialize"), LibStub("LibDeflate")
 local now, packets, pending = 2000000, {}, {}
 -- A 0.9.0 client is today's files with the sync files that changed since swapped for their
 -- 0.9.0 copies in tests/legacy.
-local CURRENT = {"Debug","Version","Comm","Repair","Bounty","Sync","Crafting/Client","Crafting/ProfCatalogForever",
+local CURRENT = { "Notify","Debug","Version","Comm","Repair","Bounty","Sync","Crafting/Client","Crafting/ProfCatalogForever",
     "Crafting/Professions","Crafting/ProfDirectory","Crafting/ProfSync","Crafting/CraftOrders","Crafting/Sync"}
 local OLD = {Comm=false, Repair=false, Sync="../tests/legacy/Sync", ["Crafting/ProfSync"]="../tests/legacy/Crafting/ProfSync",
     ["Crafting/CraftOrders"]="../tests/legacy/Crafting/CraftOrders", ["Crafting/Sync"]="../tests/legacy/Crafting/Sync"}

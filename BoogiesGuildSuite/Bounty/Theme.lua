@@ -9,6 +9,11 @@ local _, board = ...
 -- Pieces every page uses: text, buttons, filters (a row of words, one underlined), a scrolling
 -- list of pooled rows, a portrait (class icon in a brass ring, crossed out when fulfilled), a row
 -- of stat boxes, section headings over a rule, and label/value lines.
+--
+-- Two looks (T.SetLook): "light", and "dark": the same parchment dimmed to old leather, with cream
+-- ink. The colors below (T.INK and the rest) are changed in place, so whatever holds one sees the
+-- look in use; the text, fills, parchment and wood made here are remembered and colored again, and
+-- T.OnLook's listeners (the boards, the banners) paint what they colored themselves.
 ----------------------------------------------------------------------
 local T = {}
 board.Theme = T
@@ -22,13 +27,80 @@ T.FADED = { 0.46, 0.34, 0.21 }
 T.RED = { 0.60, 0.10, 0.06 }
 T.GREEN = { 0.16, 0.40, 0.10 }
 T.BLUE = { 0.14, 0.27, 0.55 }
+T.AMBER = { 0.62, 0.40, 0.04 }
 T.GOLD = { 1, 0.82, 0.30 }
 T.WOOD = { 0.36, 0.25, 0.15 }
 T.BRASS = { 0.80, 0.64, 0.36 }
+-- The parchment's tint, and the dark line around a panel.
+T.PAPER = { 1, 1, 1 }
+T.EDGE = { 0.12, 0.07, 0.03 }
 T.MEDALS = { { 1, 0.80, 0.25 }, { 0.80, 0.82, 0.86 }, { 0.80, 0.48, 0.24 } }
+-- A rank's number: dark on its medal whatever the look, else in the page's ink.
+local MEDAL_INK = { 0.24, 0.15, 0.07 }
+function T.RankInk(fs, medal)
+    local c = medal and MEDAL_INK or T.INK
+    fs:SetTextColor(c[1], c[2], c[3], 1)
+end
 -- Where a left panel's heading starts: clear of the guild window's emblem, which sits over the
 -- board's top-left corner (GuildWindow.lua raises it above the boards).
 T.HEADING_X = 64
+
+----------------------------------------------------------------------
+-- The looks
+----------------------------------------------------------------------
+local LOOKS = {
+    light = {
+        INK = { 0.24, 0.15, 0.07 }, FADED = { 0.46, 0.34, 0.21 }, RED = { 0.60, 0.10, 0.06 },
+        GREEN = { 0.16, 0.40, 0.10 }, BLUE = { 0.14, 0.27, 0.55 }, AMBER = { 0.62, 0.40, 0.04 },
+        WOOD = { 0.36, 0.25, 0.15 }, PAPER = { 1, 1, 1 }, EDGE = { 0.12, 0.07, 0.03 },
+    },
+    dark = {
+        INK = { 0.92, 0.85, 0.70 }, FADED = { 0.70, 0.60, 0.46 }, RED = { 0.98, 0.50, 0.38 },
+        GREEN = { 0.58, 0.84, 0.46 }, BLUE = { 0.60, 0.74, 1.00 }, AMBER = { 1.00, 0.76, 0.32 },
+        WOOD = { 0.22, 0.15, 0.09 }, PAPER = { 0.34, 0.28, 0.23 }, EDGE = { 0.03, 0.02, 0.01 },
+    },
+}
+T.LOOKS = LOOKS
+local look = "light"
+local weak = { __mode = "k" }
+local inked = setmetatable({}, weak)     -- [font string] = the color it was given
+local filled = setmetatable({}, weak)    -- [texture] = { color, alpha }
+local tinted = setmetatable({}, weak)    -- [texture] = { color, alpha }: parchment and wood
+local lookListeners = {}
+
+-- The look in use: "light" or "dark".
+function T.Look() return look end
+-- fn() after the look changed.
+function T.OnLook(fn) lookListeners[#lookListeners + 1] = fn end
+-- Changes the look: the colors in place, then everything made here, then the listeners.
+function T.SetLook(name)
+    local colors = LOOKS[name] and name or "light"
+    for key, c in pairs(LOOKS[colors]) do
+        local held = T[key]
+        held[1], held[2], held[3] = c[1], c[2], c[3]
+    end
+    local changed = look ~= colors
+    look = colors
+    for fs, c in pairs(inked) do fs:SetTextColor(c[1], c[2], c[3], c[4] or 1) end
+    for tex, f in pairs(filled) do tex:SetColorTexture(f[1][1], f[1][2], f[1][3], f[2]) end
+    for tex, f in pairs(tinted) do tex:SetVertexColor(f[1][1], f[1][2], f[1][3], f[2]) end
+    if not changed then return end
+    for _, fn in ipairs(lookListeners) do
+        local ok, err = pcall(fn, look)
+        if not ok and board.Log then board.Log("Window", "A look listener failed: %s", tostring(err)) end
+    end
+end
+-- Tints `tex` with `color` (T.PAPER, T.WOOD), now and whenever the look changes.
+function T.Tint(tex, color, alpha)
+    tinted[tex] = { color, alpha or 1 }
+    tex:SetVertexColor(color[1], color[2], color[3], alpha or 1)
+    return tex
+end
+-- A parchment texture: T.PARCHMENT, tinted for the look.
+function T.Paper(tex)
+    tex:SetTexture(T.PARCHMENT)
+    return T.Tint(tex, T.PAPER)
+end
 
 -- A frame from a client template, or a plain one when the client lacks it.
 function T.Make(kind, parent, template)
@@ -45,7 +117,10 @@ end
 function T.Font(fs, size, color, head)
     fs:SetFont(head and T.HEAD or T.BODY, size, "")
     fs:SetShadowOffset(0, 0)
-    if color then fs:SetTextColor(color[1], color[2], color[3], color[4] or 1) end
+    if color then
+        fs:SetTextColor(color[1], color[2], color[3], color[4] or 1)
+        inked[fs] = color
+    end
 end
 -- A line of text: size, color (T.INK by default), head for the Morpheus face.
 function T.Text(parent, size, color, head, layer)
@@ -105,6 +180,7 @@ function T.Color(color, s) return "|c" .. T.Hex(color) .. tostring(s) .. "|r" en
 function T.Fill(parent, layer, level, color, alpha)
     local t = parent:CreateTexture(nil, layer, nil, level)
     t:SetColorTexture(color[1], color[2], color[3], alpha or 1)
+    filled[t] = { color, alpha or 1 }
     return t
 end
 -- A one-pixel rim inside `frame`.
@@ -125,8 +201,8 @@ function T.Panel(parent)
     local f = CreateFrame("Frame", nil, parent)
     local paper = f:CreateTexture(nil, "BACKGROUND", nil, -6)
     paper:SetAllPoints()
-    paper:SetTexture(T.PARCHMENT)
-    T.Rim(f, { 0.12, 0.07, 0.03 }, 0.9)
+    T.Paper(paper)
+    T.Rim(f, T.EDGE, 0.9)
     f.paper = paper
     return f
 end
@@ -141,7 +217,7 @@ function T.Wood(frame, inset, level)
     grain:SetTexture(T.ROCK, "REPEAT", "REPEAT")
     grain:SetHorizTile(true)
     grain:SetVertTile(true)
-    grain:SetVertexColor(T.WOOD[1], T.WOOD[2], T.WOOD[3], 0.95)
+    T.Tint(grain, T.WOOD, 0.95)
     return back, grain
 end
 -- A brass edge around `frame`, as the craft banners have.
@@ -184,6 +260,8 @@ function T.Tab(parent, caption, width)
     b.glow:SetPoint("TOPRIGHT", -4, -3)
     b.glow:SetHeight(2)
     b.label = T.Text(b, 12, TAB_IDLE)
+    -- Its color follows whether it is chosen, not the look.
+    inked[b.label] = nil
     b.label:SetPoint("CENTER", 0, -1)
     b.label:SetJustifyH("CENTER")
     b.label:SetText(caption or "")

@@ -115,6 +115,7 @@ local function build(raid)
             r.ring:SetShown(medal ~= nil)
             if medal then r.medal:SetVertexColor(medal[1], medal[2], medal[3]) end
             r.rank:SetText(row.rank)
+            T.RankInk(r.rank, medal)
             local m = members[row.name]
             r.portrait:Set(m and (m.classFile or m.class), false, nil, row.name)
             r.name:SetText(row.name)

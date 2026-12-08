@@ -93,6 +93,290 @@ local function guildSelected()
     local id = C_Club.GetGuildClubId()
     return id and host:GetSelectedClubId() == id
 end
+----------------------------------------------------------------------
+-- The side tabs, in the player's order
+--
+-- Every side tab, the window's own and the boards', may be dragged up or down the column. The
+-- order is kept in the "tabOrder" setting, by key: the window's tabs by their names in it, the
+-- boards' by a word. A tab the window hides is skipped; one the setting lacks goes last.
+-- Each tab hangs from the window's corner at its place in the column, never from another tab: the
+-- window itself anchors its Guild Info tab under its Roster tab, and a Roster tab hung below the
+-- Guild Info tab would make a loop the client refuses.
+----------------------------------------------------------------------
+local DEFAULT_ORDER = {"ChatTab","RosterTab","GuildBenefitsTab","GuildInfoTab","GuildPreferredPlaySettingsTab",
+    "dungeons","bounty","crafting","bank"}
+local KNOWN = {}
+for _, key in ipairs(DEFAULT_ORDER) do KNOWN[key] = true end
+local TAB_TOP, TAB_GAP, TAB_SIZE = -36, 20, 32
+local function options() return board.Options end
+local function tabFrame(key)
+    if key == "dungeons" then return dungeonTab elseif key == "bounty" then return tab
+    elseif key == "crafting" then return craftTab elseif key == "bank" then return bankTab end
+    return host[key]
+end
+-- Every tab's key, in the player's order.
+local function tabOrder()
+    local saved = options() and options().Get("tabOrder")
+    local order, seen = {}, {}
+    local function add(key)
+        if KNOWN[key] and not seen[key] then
+            seen[key] = true
+            order[#order + 1] = key
+        end
+    end
+    if type(saved) == "table" then for _, key in ipairs(saved) do add(key) end end
+    for _, key in ipairs(DEFAULT_ORDER) do add(key) end
+    return order
+end
+-- The keys of the tabs that show, top to bottom.
+local function shownTabs()
+    local list = {}
+    for _, key in ipairs(tabOrder()) do
+        local f = tabFrame(key)
+        if type(f) == "table" and f.IsShown and f:IsShown() then list[#list + 1] = key end
+    end
+    return list
+end
+local function layoutTabs()
+    local y = TAB_TOP
+    for _, key in ipairs(shownTabs()) do
+        local f = tabFrame(key)
+        f:ClearAllPoints()
+        f:SetPoint("TOPLEFT", host, "TOPRIGHT", 0, y)
+        local height = f.GetHeight and f:GetHeight() or 0
+        y = y - (height > 0 and height or TAB_SIZE) - TAB_GAP
+    end
+end
+
+-- Dragging a tab: a gold line shows where it will go, and it goes there when let go.
+local keyOf = {}
+local dragging, holder, marker, follow
+-- Where the pointer is in the column: the place, among the tabs that show, of the first tab whose
+-- middle is below it, or one past the last.
+local function dropPlace(list)
+    local _, y = GetCursorPosition()
+    y = y / host:GetEffectiveScale()
+    for i, key in ipairs(list) do
+        local f = tabFrame(key)
+        local top, bottom = f:GetTop(), f:GetBottom()
+        if top and bottom and y > (top + bottom) / 2 then return i end
+    end
+    return #list + 1
+end
+local function showMarker()
+    local list = shownTabs()
+    if #list == 0 then return end
+    local i = dropPlace(list)
+    marker:ClearAllPoints()
+    if list[i] then
+        marker:SetPoint("BOTTOMLEFT", tabFrame(list[i]), "TOPLEFT", -2, TAB_GAP / 2 - 1)
+    else
+        marker:SetPoint("TOPLEFT", tabFrame(list[#list]), "BOTTOMLEFT", -2, -(TAB_GAP / 2 - 1))
+    end
+    marker:Show()
+end
+-- Moves tab `key` to place `i` among those shown: before the tab there, or after the last.
+local function moveTab(key, i)
+    local list = shownTabs()
+    local before = list[i]
+    if before == key then return false end
+    local order = tabOrder()
+    local from
+    for n, k in ipairs(order) do if k == key then from = n end end
+    if not from then return false end
+    table.remove(order, from)
+    local at
+    if before then
+        for n, k in ipairs(order) do if k == before then at = n end end
+    else
+        local last = list[#list] == key and list[#list - 1] or list[#list]
+        for n, k in ipairs(order) do if k == last then at = n + 1 end end
+    end
+    if not at then return false end
+    table.insert(order, at, key)
+    local same = true
+    for n, k in ipairs(tabOrder()) do if order[n] ~= k then same = false end end
+    if same then return false end
+    options().Set("tabOrder", order)
+    layoutTabs()
+    log("Window", "Moved the %s tab", key)
+    return true
+end
+local function startDrag(self)
+    if not keyOf[self] then return end
+    dragging = self
+    self:SetAlpha(0.5)
+    holder:Show()
+    follow:Show()
+end
+local function stopDrag(self)
+    if dragging ~= self then return end
+    dragging = nil
+    follow:Hide()
+    marker:Hide()
+    holder:Hide()
+    self:SetAlpha(1)
+    moveTab(keyOf[self], dropPlace(shownTabs()))
+end
+local function draggable(f, key)
+    if type(f) ~= "table" or not f.RegisterForDrag then return end
+    keyOf[f] = key
+    f:RegisterForDrag("LeftButton")
+    f:HookScript("OnDragStart", startDrag)
+    f:HookScript("OnDragStop", stopDrag)
+end
+local function makeDragging()
+    holder = CreateFrame("Frame", nil, host)
+    holder:SetAllPoints(host)
+    holder:Hide()
+    holder:SetFrameStrata("DIALOG")
+    holder:SetFrameLevel(math.min((tab:GetFrameLevel() or 0) + ABOVE + 20, 9000))
+    marker = holder:CreateTexture(nil, "OVERLAY")
+    marker:SetColorTexture(1, 0.82, 0.2, 0.95)
+    marker:SetSize(TAB_SIZE + 4, 3)
+    marker:Hide()
+    follow = CreateFrame("Frame", nil, host)
+    follow:Hide()
+    follow:SetScript("OnUpdate", showMarker)
+    for _, key in ipairs(DEFAULT_ORDER) do draggable(tabFrame(key), key) end
+end
+
+----------------------------------------------------------------------
+-- Where the window stands and how big it is
+--
+-- Dragged by its frame, the window stays where it was put ("windowPlace": its top left corner
+-- from the screen's bottom left), and the grip in its corner sizes it ("windowSize"), no smaller
+-- than the client makes it. The client's panel manager puts the window back in its place each
+-- time it lays out its panels: the window's own SetPoint and SetSize are followed, and the
+-- player's place and size put back after them. Minimized, the window keeps the client's size.
+----------------------------------------------------------------------
+local MIN_WIDTH, MIN_HEIGHT = 814, 426
+local MAX_WIDTH, MAX_HEIGHT = 1800, 1100
+local placing = false
+local grip
+local function saved(key)
+    local v = options() and options().Get(key)
+    if type(v) == "table" and tonumber(v[1]) and tonumber(v[2]) then return tonumber(v[1]), tonumber(v[2]) end
+end
+local function minimized()
+    return host:GetDisplayMode() == COMMUNITIES_FRAME_DISPLAY_MODES.MINIMIZED
+end
+local function applyPlace()
+    local x, y = saved("windowPlace")
+    if placing or not x then return end
+    placing = true
+    host:ClearAllPoints()
+    host:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x, y)
+    placing = false
+end
+local function applySize()
+    local w, h = saved("windowSize")
+    if placing or not w or minimized() then return end
+    placing = true
+    host:SetSize(math.max(w, MIN_WIDTH), math.max(h, MIN_HEIGHT))
+    placing = false
+end
+-- The board in sight lays itself out again for the window's new size.
+local function refreshBoard()
+    if not boardShown() then return end
+    if page == bankPage then
+        if page.Refresh then page:Refresh() end
+        return
+    end
+    local owner = page == craftPage and board.Crafting.Board or page == dungeonPage and board.Dungeons or board.Window
+    if owner and owner.Refresh then owner:Refresh() end
+end
+local function savePlace()
+    local x, y = host:GetLeft(), host:GetTop()
+    if not (x and y) then return end
+    options().Set("windowPlace", { math.floor(x + 0.5), math.floor(y + 0.5) })
+    applyPlace()
+end
+local function showGrip()
+    if grip then grip:SetShown(not minimized()) end
+end
+local function makeMovable()
+    host:SetMovable(true)
+    if host.SetClampedToScreen then host:SetClampedToScreen(true) end
+    host:RegisterForDrag("LeftButton")
+    host:HookScript("OnDragStart", function()
+        host:StartMoving()
+    end)
+    host:HookScript("OnDragStop", function()
+        host:StopMovingOrSizing()
+        if host.SetUserPlaced then host:SetUserPlaced(false) end
+        savePlace()
+        log("Window", "Moved the guild window")
+    end)
+    hooksecurefunc(host, "SetPoint", function() if not placing then applyPlace() end end)
+    hooksecurefunc(host, "SetSize", function(_, w, h)
+        if not placing and w == MIN_WIDTH and h == MIN_HEIGHT then applySize() end
+    end)
+
+    grip = CreateFrame("Button", nil, host)
+    grip:SetSize(16, 16)
+    grip:SetPoint("BOTTOMRIGHT", host, "BOTTOMRIGHT", -3, 3)
+    grip:SetFrameStrata("DIALOG")
+    grip:SetFrameLevel(math.min((tab:GetFrameLevel() or 0) + ABOVE + 30, 9000))
+    grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
+    grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
+    grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
+    grip:SetScript("OnMouseDown", function()
+        if minimized() then return end
+        host:SetResizable(true)
+        local maxW = math.min(MAX_WIDTH, math.floor((UIParent:GetWidth() or MAX_WIDTH) - 40))
+        local maxH = math.min(MAX_HEIGHT, math.floor((UIParent:GetHeight() or MAX_HEIGHT) - 40))
+        if host.SetResizeBounds then
+            host:SetResizeBounds(MIN_WIDTH, MIN_HEIGHT, math.max(maxW, MIN_WIDTH), math.max(maxH, MIN_HEIGHT))
+        elseif host.SetMinResize then
+            host:SetMinResize(MIN_WIDTH, MIN_HEIGHT)
+            host:SetMaxResize(math.max(maxW, MIN_WIDTH), math.max(maxH, MIN_HEIGHT))
+        end
+        host:StartSizing("BOTTOMRIGHT")
+    end)
+    grip:SetScript("OnMouseUp", function()
+        host:StopMovingOrSizing()
+        if host.SetUserPlaced then host:SetUserPlaced(false) end
+        local w, h = host:GetSize()
+        if w and h then options().Set("windowSize", { math.floor(w + 0.5), math.floor(h + 0.5) }) end
+        -- Sizing holds the top left corner where it was: from there on, the window stays there.
+        savePlace()
+        refreshBoard()
+        log("Window", "Sized the guild window to %dx%d", w or 0, h or 0)
+    end)
+    grip:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText("Drag to resize the guild window")
+        GameTooltip:Show()
+    end)
+    grip:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    showGrip()
+end
+
+-- For the options: puts the tabs, and the window's place and size, back as the client has them.
+board.GuildFrame = {}
+function board.GuildFrame.ResetTabs()
+    if options() then options().Set("tabOrder", nil) end
+    if host then layoutTabs() end
+end
+function board.GuildFrame.TabsChanged() return options() and options().Get("tabOrder") ~= nil end
+function board.GuildFrame.ResetWindow()
+    if options() then
+        options().Set("windowPlace", nil)
+        options().Set("windowSize", nil)
+    end
+    if not host then return end
+    placing = true
+    if not minimized() then host:SetSize(MIN_WIDTH, MIN_HEIGHT) end
+    host:ClearAllPoints()
+    host:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 16, -116)
+    placing = false
+    refreshBoard()
+end
+function board.GuildFrame.WindowChanged()
+    return options() ~= nil and (options().Get("windowPlace") ~= nil or options().Get("windowSize") ~= nil)
+end
+
 local function updateTabs()
     local last
     if guildSelected() then
@@ -101,23 +385,13 @@ local function updateTabs()
             if side and side:IsShown() then last = side end
         end
     end
-    local dungeons = board.Dungeons ~= nil
-    dungeonTab:SetShown(last ~= nil and dungeons)
+    dungeonTab:SetShown(last ~= nil and board.Dungeons ~= nil)
     tab:SetShown(last ~= nil)
     craftTab:SetShown(last ~= nil)
     bankTab:SetShown(last ~= nil and board.GuildBank ~= nil)
-    if last then
-        -- Dungeons & Raids first, the Bounty Board beneath it.
-        local top = dungeons and dungeonTab or tab
-        top:ClearAllPoints()
-        top:SetPoint("TOPLEFT",last,"BOTTOMLEFT",0,-20)
-        if dungeons then
-            tab:ClearAllPoints()
-            tab:SetPoint("TOPLEFT",dungeonTab,"BOTTOMLEFT",0,-20)
-        end
-    else
-        hideBoard()
-    end
+    if not last then hideBoard() end
+    layoutTabs()
+    showGrip()
     -- While a board shows, its tab is the checked one.
     if boardShown() then
         for _, key in ipairs(sides) do
@@ -215,7 +489,6 @@ local function attach()
     craftTab = CreateFrame("CheckButton",nil,host,"CommunitiesFrameTabTemplate")
     craftTab.Icon:SetTexture(132763)
     craftTab.tooltip = "Crafting Orders"
-    craftTab:SetPoint("TOPLEFT",tab,"BOTTOMLEFT",0,-20)
     craftTab:SetScript("OnClick",function(self)
         RightSideTabMixin.OnClick(self)
         if board.Crafting.Board then board.Crafting.Board.Open() end
@@ -223,7 +496,6 @@ local function attach()
     bankTab = CreateFrame("CheckButton",nil,host,"CommunitiesFrameTabTemplate")
     bankTab.Icon:SetTexture("Interface\\Icons\\INV_Misc_Bag_10_Blue")
     bankTab.tooltip = "Guild Bank"
-    bankTab:SetPoint("TOPLEFT",craftTab,"BOTTOMLEFT",0,-20)
     bankTab:SetScript("OnClick",function(self)
         RightSideTabMixin.OnClick(self)
         open(bankPage)
@@ -246,6 +518,8 @@ local function attach()
         release()
     end)
     host:HookScript("OnShow",updateTabs)
+    makeDragging()
+    makeMovable()
     updateTabs()
 end
 local events = CreateFrame("Frame")
@@ -382,6 +656,8 @@ SlashCmdList.BOOGIESGUILDSUITE = function(command)
         board.Dungeons.Open("pvp")
     elseif word == "options" then
         board.Options.Open()
+    elseif word == "dark" or word == "light" then
+        board.Options.SetLook(word)
     else
         showBoard()
     end

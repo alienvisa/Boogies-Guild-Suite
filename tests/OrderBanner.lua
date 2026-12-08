@@ -46,6 +46,7 @@ local addon = {
     Crafting = { CraftOrders = O, Finite = function(v) return tonumber(v) end, Compat = { IsSecret = function() return false end, Coins = function(c) return c .. "c" end, GetItemInfo = function(id) return known[id] end } },
     ShowOrder = function(id) opened[#opened + 1] = id end,
 }
+assert(loadfile("BoogiesGuildSuite/Notify.lua"))("BoogiesGuildSuite", addon)
 assert(loadfile("BoogiesGuildSuite/Bounty/Theme.lua"))("BoogiesGuildSuite", addon)
 assert(loadfile("BoogiesGuildSuite/Crafting/Banner.lua"))("BoogiesGuildSuite", addon)
 local function banner() for _, w in ipairs(frames) do if w.kind == "Button" then return w end end end

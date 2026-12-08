@@ -263,6 +263,7 @@ function Bank.Build(page)
     search:HookScript("OnTextChanged", function() page:Refresh() end)
     page:HookScript("OnShow", function() Bank.Request() end)
     Bank.Listen(function() if page:IsShown() then page:Refresh() end end)
+    T.OnLook(function() if page:IsShown() then page:Refresh() end end)
     -- Names arrive as the client loads them: a search waiting on them looks again.
     local names = CreateFrame("Frame", nil, page)
     pcall(names.RegisterEvent, names, "GET_ITEM_INFO_RECEIVED")

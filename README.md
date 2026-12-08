@@ -52,11 +52,11 @@ The guild's lists of players of your own faction: shamed for something bad, or g
 
 ### Bounty banners
 
-A wanted-poster banner shows when you fulfill a bounty, when a guildmate fulfills one of yours, and when an enemy player with a bounty comes into sight. Left-click it to open that bounty, or right-click to dismiss it. In **Options > AddOns > Boogie's Guild Suite** you can move the banner and set its size and how long it stays on screen, have it also tell you in chat, and choose whether to share where you spot wanted players.
+A wanted-poster banner shows when you fulfill a bounty, when a guildmate fulfills one of yours, and when an enemy player with a bounty comes into sight. Left-click it to open that bounty, or right-click to dismiss it. In **Options > AddOns > Boogie's Guild Suite** you can move the banner and set its size and how long it stays on screen, and choose whether to share where you spot wanted players. What each banner says, and whether it also tells you in chat, is set under **Notifications** (see [Making it your own](#making-it-your-own)).
 
 ## Crafting Orders
 
-Select the crate beneath the Bounty Board, or type `/bgs crafting`. Crafting Orders is a board like the Bounty Board, with **Recipes**, **Crafters** and **Orders** tabs below it: a list on the left, and the one you choose on the right. Search **Recipes** by name or profession and filter by guild coverage; a recipe shows its reagents, its source and who can craft it. Under **Crafters**, choose a member to browse what they know and order from them. To order a recipe that produces an item, choose **Place an order**, then a quantity, who supplies the materials, an optional tip, and either a specific crafter or the whole guild.
+Select the crate beneath the Bounty Board, or type `/bgs crafting`. Crafting Orders is a board like the Bounty Board, with **Recipes**, **Crafters** and **Orders** tabs below it: a list on the left, and the one you choose on the right. Search **Recipes** by name or profession and filter by guild coverage; a recipe shows its reagents, its source and who can craft it. Under **Crafters**, choose a member to browse what they know and order from them. To order a recipe that produces an item, choose **Place an order**, then a quantity, who supplies the materials, an optional tip, and either a specific crafter or the whole guild. Sent to a specific crafter, the note becomes a **Message to crafter** that shows on the banner they get.
 
 Under **Orders**, switch between your orders, orders for you to craft, open orders you can craft, and every running order in the guild. An order shows its steps and whose turn it is. Accept or decline a request, record materials, mark delivery complete, or change or withdraw an order of your own.
 
@@ -71,6 +71,15 @@ You see only the tabs your character may open at the vault, so open the guild va
 ## Member profiles
 
 Left-click a guildmate in the member list to open their native details card and attached gear flyout. Hover over an equipped slot for its item tooltip or drag the model to rotate it. A visible character uses their live appearance. Profession ranks appear when available. Each character's carried gold, silver, and copper is shared with guildmates running the addon, and the flyout shows the last shared balance while they are offline. To keep yours private, open **Options > AddOns > Boogie's Guild Suite** and untick **Share carried gold with guildmates**; guildmates who are online drop the old balance at once, others the next time they sync. Use **Hide gear & professions** beneath the card to collapse the flyout.
+
+## Making it your own
+
+- **Tabs:** drag any side tab of the guild window, built-in or the addon's, up or down the column to reorder them. The order is kept for every character.
+- **Window:** drag the guild window by its edge to move it, and by the grip in its bottom right corner to size it. The boards stretch to fill it. The window stays where you put it until you reset it.
+- **Notifications:** for each banner (a crafting request, a completed order, a fulfilled bounty, a bounty of yours fulfilled, a wanted player nearby), choose whether it shows, plays a sound and tells you in chat, and write its title, its two lines and its chat line in your own words. A word in braces is filled in when it shows, for example `{name} asks for {item}`, and the page lists the ones each notification knows. **Preview** shows the banner, and **Reset this notification** puts its words back.
+- **Dark boards and banners:** the boards and banners in darker parchment with light ink. It takes effect at once, and `/bgs dark` and `/bgs light` switch it too.
+
+All of these are in **Options > AddOns > Boogie's Guild Suite**, with **Reset window** and **Reset tab order** to undo the first two.
 
 ## Sync
 
@@ -91,6 +100,7 @@ If a guildmate runs a newer version than you, a reminder to update appears in yo
 - `/bgs version` shows the installed addon version.
 - `/bgs options` opens the addon's page in the game's options.
 - `/bgs banner` previews the crafting banners.
+- `/bgs dark` and `/bgs light` switch the boards and banners between dark and light.
 - `/bgs debug` opens or closes the debug log. It lists the addon's last 500 events since login: sync messages sent and received, messages it ignored and why, and actions such as posting a bounty or accepting a craft order. Tick **Sync only** to see just the sync traffic, choose **Copy log** and press Ctrl+C to copy it into a bug report, or choose **Pause** to stop recording.
 
 ## Download and install

@@ -1,5 +1,6 @@
 -- The addon's page in the game's Options window: registration, opening, account settings, the
--- banners, the bounty settings and reporting an issue (tests/Options.lua in plain Lua).
+-- banners, the bounty settings and reporting an issue (tests/Options.lua in plain Lua). The
+-- appearance and the notifications have tests/customize.test.wowlua.
 import test, beforeAll, expect from "wowlua:test"
 import * as mock from "wowlua:mock"
 import * as s from "./support"
@@ -11,7 +12,11 @@ local panel: any
 
 @beforeAll
 local function find()
-    panel = s.frameWith("Boogie's Guild Suite", function(f: any) return type(f.OnDefault) == "function" end)
+    -- The Options window's page: its title is on the part that scrolls inside it.
+    for _, f in ipairs(mock.frames()) do
+        local ok, page = pcall(function() return type(f.OnDefault) == "function" and f:GetObjectType() == "Frame" end)
+        if ok and page and s.byText(f, "Boogie's Guild Suite") then panel = f end
+    end
 end
 
 local function show()
@@ -103,7 +108,11 @@ local function bountyBanner()
     mock.stub(addon.BountyBanner, "Preview", preview)
     mock.click(s.byText(panel, "Preview"))
     expect(preview).toHaveBeenCalled()
-    local sliders = s.ofType(panel, "Slider")
+    -- The page's own sliders, not the bar it scrolls with.
+    local sliders = {}
+    for _, w in ipairs(s.ofType(panel, "Slider")) do
+        if w:GetParent():GetObjectType() ~= "ScrollFrame" then sliders[#sliders + 1] = w end
+    end
     expect(#sliders).toBe(2)
     mock.slide(sliders[1], 1.234)
     expect(addon.Options.Get("bountyScale")).toBeCloseTo(1.25, 6)
@@ -117,17 +126,13 @@ local function bountyBanner()
     expect(addon.Options.Get("bountyHold")).toBeNil()
 end
 
-@test("chat lines, sharing where wanted players are seen, and carried gold: on until switched off")
+@test("sharing where wanted players are seen, and carried gold: on until switched off")
 local function checkboxes()
     show()
     local boxes = s.ofType(panel, "CheckButton")
-    expect(#boxes).toBe(3)
-    local chat, where, gold = boxes[1], boxes[2], boxes[3]
-    expect(chat:GetChecked()).toBe(true)
-    mock.click(chat)
-    expect(addon.Options.Get("bountyChat")).toBe(false)
-    mock.click(chat)
-    expect(addon.Options.Get("bountyChat")).toBe(true)
+    -- The dark look, sharing where, a notification's banner, sound and chat line, carried gold.
+    expect(#boxes).toBe(6)
+    local where, gold = boxes[2], boxes[6]
     expect(where:GetChecked()).toBe(true)
     mock.click(where)
     expect(addon.Options.Get("bountyWhere")).toBe(false)

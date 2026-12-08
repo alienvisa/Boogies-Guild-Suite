@@ -1,0 +1,327 @@
+-- What the player makes their own: the order of the guild window's side tabs, the window's place
+-- and size, what each notification does and says, a message to the crafter of an order, and the
+-- dark look of the boards and banners.
+import test, beforeAll, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "./support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ timeout = 120 })
+
+local host: any
+local tabs: { [string]: any } = {}
+local b: s.Mate
+local RECIPE = 2329
+local seq = 0
+
+-- Whether a line printed after the first `from` lines says `pattern`, colors aside.
+local function said(pattern: string, from: number?): boolean
+    for i, line in ipairs(mock.printed()) do
+        if i > (from or 0) and line:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):find(pattern) then return true end
+    end
+    return false
+end
+local function scale(): number return host:GetEffectiveScale() end
+-- The keys of the side tabs that show, top to bottom, as they stand.
+local function column(): string[]
+    local list = {}
+    local names = { ChatTab = "ChatTab", RosterTab = "RosterTab", GuildBenefitsTab = "GuildBenefitsTab",
+        GuildInfoTab = "GuildInfoTab", GuildPreferredPlaySettingsTab = "GuildPreferredPlaySettingsTab" }
+    local all: any[] = {}
+    for key in pairs(names) do
+        if host[key]:IsShown() then all[#all + 1] = { key = key, f = host[key] } end
+    end
+    for name, f in pairs(tabs) do
+        if f:IsShown() then all[#all + 1] = { key = name, f = f } end
+    end
+    table.sort(all, function(x: any, y: any) return x.f:GetTop() > y.f:GetTop() end)
+    for _, t in ipairs(all) do list[#list + 1] = t.key end
+    return list
+end
+-- The order of the player's own banner, the Button with a title, an item line and a note.
+local function orderBanner(): any
+    for _, f in ipairs(mock.frames()) do
+        local ok, kind = pcall(function() return f:GetObjectType() end)
+        if ok and kind == "Button" and f.title and f.item and f.note and f.hint and f.message then return f end
+    end
+    return nil
+end
+-- An order a guildmate sends: to the player when `to` is given.
+local function fromMate(opts: any): string
+    seq += 1
+    local t = GetServerTime()
+    local P = addon.Crafting.ProfCatalog
+    local o: any = { id = "c" .. t .. seq, item = P.recipes[RECIPE][P.F.out], n = 1, mode = "own", tip = 0, ts = t, at = t }
+    for k, v in pairs(opts) do o[k] = v end
+    s.send(b, "craftorder", "new", o)
+    mock.nextFrame()
+    return o.id
+end
+local function withdraw(id: string)
+    s.send(b, "craftorder", "can", { id = id, at = GetServerTime() + 1 })
+    mock.nextFrame()
+end
+
+@beforeAll
+local function setup()
+    s.plainName()
+    s.freshGuild()
+    b = s.guildmate("Second", "Lemon")
+    s.offerRecipes(b, 171, 150, { RECIPE })
+    mock.waitSeconds(2)
+    SlashCmdList.BOOGIESGUILDSUITE("")
+    mock.nextFrame()
+    host = CommunitiesFrame
+    for _, child in ipairs({ host:GetChildren() }) do
+        local name = child.tooltip
+        if name == "Bounty Board" or name == "Crafting Orders" or name == "Guild Bank" or name == "Dungeons & Raids" then
+            tabs[name] = child
+        end
+    end
+end
+
+@test("a side tab dragged up the column goes there, for good; Reset tab order puts the tabs back")
+local function reorder()
+    local before = column()
+    expect(before[1]).toBe("ChatTab")
+    expect(before[#before]).toBe("Guild Bank")
+    -- The Guild Bank dragged above the Chat tab, in a few steps.
+    local bank, chat = tabs["Guild Bank"], host.ChatTab
+    local _, y = bank:GetCenter()
+    mock.drag(bank, 0, (chat:GetTop() - y + 4) * scale(), 6)
+    mock.nextFrame()
+    local after = column()
+    expect(after[1]).toBe("Guild Bank")
+    expect(after[2]).toBe("ChatTab")
+    expect(addon.Options.Get("tabOrder")[1]).toBe("bank")
+    -- Every tab hangs 20 below the one above it, from where the Chat tab was.
+    expect(host:GetTop() - bank:GetTop()).toBe(36)
+    expect(bank:GetBottom() - chat:GetTop()).toBe(20)
+    -- The window laying out its tabs again keeps the player's order.
+    host:UpdateCommunitiesTabs()
+    mock.nextFrame()
+    expect(column()[1]).toBe("Guild Bank")
+    -- Still a tab: clicked, it opens its page.
+    mock.click(bank)
+    expect(bank:GetChecked()).toBe(true)
+    addon.GuildFrame.ResetTabs()
+    expect(addon.Options.Get("tabOrder")).toBeNil()
+    expect(column()).toEqual(before)
+end
+
+@test("dragged by its frame the window stays where it was put, and its corner sizes it; Reset window undoes both")
+local function moveAndSize()
+    SlashCmdList.BOOGIESGUILDSUITE("")
+    mock.nextFrame()
+    local left, top = host:GetLeft(), host:GetTop()
+    mock.drag(host, 120 * scale(), -60 * scale())
+    mock.nextFrame()
+    local place = addon.Options.Get("windowPlace")
+    expect(place[1]).toBe(math.floor(left + 120 + 0.5))
+    expect(place[2]).toBe(math.floor(top - 60 + 0.5))
+    -- The client lays out its panels again: the window stays put.
+    UpdateUIPanelPositions(host)
+    mock.nextFrame()
+    expect(math.abs(host:GetLeft() - place[1]) < 1).toBe(true)
+    expect(math.abs(host:GetTop() - place[2]) < 1).toBe(true)
+    -- The grip in its corner, shown while the window is maximized.
+    local grip
+    for _, child in ipairs({ host:GetChildren() }) do
+        if child:GetObjectType() == "Button" and child:GetWidth() == 16 and child:GetHeight() == 16
+            and child:GetScript("OnMouseDown") then grip = child end
+    end
+    expect(grip).never.toBeNil()
+    expect(grip).toBeVisible()
+    grip:GetScript("OnMouseDown")(grip, "LeftButton")
+    host:SetSize(1100, 620)
+    grip:GetScript("OnMouseUp")(grip, "LeftButton")
+    mock.nextFrame()
+    expect(addon.Options.Get("windowSize")).toEqual({ 1100, 620 })
+    -- Maximized again by the client, it keeps the player's size.
+    host:SetSize(814, 426)
+    expect(host:GetWidth()).toBe(1100)
+    expect(host:GetHeight()).toBe(620)
+    -- The board inside stretches with it.
+    local page = addon.Window.Frame()
+    expect(page).toBeVisible()
+    expect(page:GetWidth()).toBeGreaterThan(1000)
+    expect(page:GetHeight()).toBeGreaterThan(520)
+    addon.GuildFrame.ResetWindow()
+    expect(addon.Options.Get("windowPlace")).toBeNil()
+    expect(addon.Options.Get("windowSize")).toBeNil()
+    expect(host:GetWidth()).toBe(814)
+    expect(host:GetHeight()).toBe(426)
+end
+
+@test("notification words fill their placeholders, and keep the player's own text as written")
+local function words()
+    local N = addon.Notify
+    expect(N.Text("request", "title", {})).toBe("Crafting Request")
+    N.Set("request", "line1", "{name} wants {item} x{count} |cffff0000now {unknown}")
+    expect(N.Text("request", "line1", { name = "Ana", item = "Boots", count = 2 }))
+        .toBe("Ana wants Boots x2 ||cffff0000now {unknown}")
+    expect(N.Changed("request")).toBe(true)
+    -- Set back to its default, it is forgotten.
+    N.Set("request", "line1", N.Def("request").line1)
+    expect(N.Changed("request")).toBe(false)
+    expect(addon.Options.Get("notify")).toBeNil()
+    -- The old switch for bounty chat lines still says what they do until they are set.
+    addon.Options.Set("bountyChat", false)
+    expect(N.Chats("claim")).toBe(false)
+    N.Set("claim", "chat", true)
+    expect(N.Chats("claim")).toBe(true)
+    N.Reset("claim")
+    addon.Options.Set("bountyChat", nil)
+    expect(N.Chats("claim")).toBe(true)
+end
+
+@test("an order sent to one crafter: its note is a message to them, shown on the banner they get")
+local function message()
+    -- Composing: to anyone it is a note, to a crafter a message.
+    SlashCmdList.BOOGIESGUILDSUITE("orders")
+    mock.nextFrame()
+    local C = addon.Crafting.Board
+    local root = C.Frame()
+    mock.click(C.pages.crafters.tab)
+    mock.nextFrame()
+    local theirs = {}
+    for _, r in ipairs(C.pages.crafters.recipes.rows) do if r:IsVisible() then theirs[#theirs + 1] = r end end
+    mock.click(theirs[1])
+    mock.nextFrame()
+    expect(s.shown(root, "MESSAGE TO CRAFTER")).never.toBeNil()
+    expect(s.press(root, "Cancel")).toBe(true)
+    mock.click(C.pages.recipes.tab)
+    mock.nextFrame()
+    expect(s.press(root, "Place an order")).toBe(true)
+    expect(s.shown(root, "NOTE")).never.toBeNil()
+    expect(s.shown(root, "MESSAGE TO CRAFTER")).toBeNil()
+    expect(s.press(root, "Cancel")).toBe(true)
+    -- Receiving one: the banner shows the message under its terms, and is taller for it.
+    local id = fromMate({ to = s.me(), note = "Before the raid, please" })
+    mock.waitSeconds(1.2)
+    local f = orderBanner()
+    expect(f).toBeVisible()
+    expect(f.title:GetText()).toBe("CRAFTING REQUEST")
+    expect(f.message:GetText()).toBe("\"Before the raid, please\"")
+    expect(f.message).toBeVisible()
+    expect(f:GetHeight()).toBe(122)
+    expect(said("Second Lemon asks you to craft")).toBe(true)
+    mock.click(f, "RightButton")
+    withdraw(id)
+    -- One without a message keeps the banner's size.
+    id = fromMate({ to = s.me() })
+    mock.waitSeconds(1.2)
+    expect(f).toBeVisible()
+    expect(f.message).never.toBeShown()
+    expect(f:GetHeight()).toBe(104)
+    mock.click(f, "RightButton")
+    withdraw(id)
+end
+
+@test("each notification shows, sounds and chats as the player chose, in their words")
+local function choices()
+    local N = addon.Notify
+    N.Set("request", "title", "Work for you, from {name}")
+    N.Set("request", "line2", "{tip}!")
+    N.Set("request", "text", "New job: {item} for {name}")
+    N.Set("request", "sound", false)
+    local sounds = 0
+    mock.stub(_G, "PlaySound", function() sounds += 1 end)
+    local mark = #mock.printed()
+    local id = fromMate({ to = s.me(), tip = 5000 })
+    mock.waitSeconds(1.2)
+    local f = orderBanner()
+    expect(f).toBeVisible()
+    expect(f.title:GetText()).toBe("WORK FOR YOU, FROM SECOND LEMON")
+    expect(f.note:GetText()).toContain("Tip: ")
+    expect(said("New job: .* for Second Lemon", mark)).toBe(true)
+    expect(said("asks you to craft", mark)).toBe(false)
+    expect(sounds).toBe(0)
+    mock.click(f, "RightButton")
+    withdraw(id)
+    -- Without its banner and its chat line, but with its sound.
+    N.Set("request", "show", false)
+    N.Set("request", "chat", false)
+    N.Set("request", "sound", true)
+    mark = #mock.printed()
+    id = fromMate({ to = s.me() })
+    mock.waitSeconds(1.2)
+    expect(f).never.toBeShown()
+    expect(said("New job", mark)).toBe(false)
+    expect(sounds).toBe(1)
+    withdraw(id)
+    N.Reset("request")
+    -- A bounty's banner and chat line, in the player's words.
+    N.Set("claim", "title", "Paid in full")
+    N.Set("claim", "line1", "{target} is down")
+    N.Set("claim", "text", "Down went {target}: {gold} from {posters}.")
+    addon.Hunt.Notify("claim", { foe = { key = "x", name = "Sable Rook" }, copper = 10000, posters = { "Ana" }, key = "k" })
+    mock.nextFrame()
+    expect(s.shownWithText("PAID IN FULL")).never.toBeNil()
+    expect(s.shownWithText("Sable Rook is down")).never.toBeNil()
+    local line = false
+    for i = 1, DEFAULT_CHAT_FRAME:GetNumMessages() do
+        local text = DEFAULT_CHAT_FRAME:GetMessageInfo(i)
+        if type(text) == "string" and text:find("Down went |cffffffffSable Rook|r: ", 1, true) and text:find("from Ana.", 1, true) then
+            line = true
+        end
+    end
+    expect(line).toBe(true)
+    N.Reset("claim")
+end
+
+@test("the dark look darkens the parchment and lightens the ink of the boards and banners, at once, and back")
+local function dark()
+    local T = addon.Theme
+    SlashCmdList.BOOGIESGUILDSUITE("")
+    mock.nextFrame()
+    local root = addon.Window.Frame()
+    expect(root).toBeVisible()
+    local light = T.LOOKS.light
+    -- Ink and parchment the board was made with.
+    local ink: any[] = {}
+    local paper: any[] = {}
+    for _, w in ipairs(s.widgets(root)) do
+        local kind = w:GetObjectType()
+        if kind == "FontString" then
+            local r, g, bl = w:GetTextColor()
+            if math.abs(r - light.INK[1]) < 0.01 and math.abs(g - light.INK[2]) < 0.01 and math.abs(bl - light.INK[3]) < 0.01 then
+                ink[#ink + 1] = w
+            end
+        end
+    end
+    -- The parchment of its two panels, under all else in them.
+    for _, panel in ipairs({ addon.Window.left, addon.Window.right }) do
+        for _, r in ipairs({ panel:GetRegions() }) do
+            local layer, sub = r:GetDrawLayer()
+            if r:GetObjectType() == "Texture" and layer == "BACKGROUND" and sub == -6 then paper[#paper + 1] = r end
+        end
+    end
+    expect(#ink).toBeGreaterThan(3)
+    expect(#paper).toBeGreaterThan(1)
+    SlashCmdList.BOOGIESGUILDSUITE("dark")
+    expect(addon.Options.Get("look")).toBe("dark")
+    expect(T.Look()).toBe("dark")
+    local d = T.LOOKS.dark
+    for _, fs in ipairs(ink) do
+        local r = fs:GetTextColor()
+        expect(math.abs(r - d.INK[1]) < 0.01).toBe(true)
+    end
+    for _, tex in ipairs(paper) do
+        local r = tex:GetVertexColor()
+        expect(math.abs(r - d.PAPER[1]) < 0.01).toBe(true)
+    end
+    expect(T.INK[1]).toBe(d.INK[1])
+    -- A banner made now is dark too.
+    addon.BountyBanner.Preview("claim")
+    mock.nextFrame()
+    expect(s.shownWithText("BOUNTY FULFILLED")).never.toBeNil()
+    SlashCmdList.BOOGIESGUILDSUITE("light")
+    expect(addon.Options.Get("look")).toBeNil()
+    for _, fs in ipairs(ink) do
+        local r = fs:GetTextColor()
+        expect(math.abs(r - light.INK[1]) < 0.01).toBe(true)
+    end
+end
