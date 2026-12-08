@@ -76,7 +76,7 @@ local function setup()
     host = CommunitiesFrame
     for _, child in ipairs({ host:GetChildren() }) do
         local name = child.tooltip
-        if name == "Bounty Board" or name == "Crafting Orders" or name == "Guild Bank" or name == "Dungeons & Raids" then
+        if name == "Bounty Board" or name == "Crafting Orders" or name == "Guild Bank" or name == "Leaderboard" then
             tabs[name] = child
         end
     end
@@ -113,6 +113,8 @@ end
 
 @test("dragged by its frame the window stays where it was put, and its corner sizes it; Reset window undoes both")
 local function moveAndSize()
+    -- The window's own frames stacked high, as in the client: the page opens above them.
+    host.GuildDetailsFrame:SetFrameLevel(900)
     SlashCmdList.BOOGIESGUILDSUITE("")
     mock.nextFrame()
     local left, top = host:GetLeft(), host:GetTop()
@@ -134,10 +136,46 @@ local function moveAndSize()
     end
     expect(grip).never.toBeNil()
     expect(grip).toBeVisible()
-    grip:GetScript("OnMouseDown")(grip, "LeftButton")
-    host:SetSize(1100, 620)
-    grip:GetScript("OnMouseUp")(grip, "LeftButton")
+    -- Over a board, the pointer on it finds the grip, not the board.
+    local board = addon.Window.Frame()
+    expect(grip:GetFrameLevel()).toBeGreaterThan(board:GetFrameLevel())
+    mock.hover(grip)
+    expect(GetMouseFoci()[1]).toBe(grip)
+    -- The player presses the grip, moves the pointer a few frames, and lets go wherever it is.
+    local function sizeBy(dx: number, dy: number)
+        local down = true
+        mock.stub(_G, "IsMouseButtonDown", function() return down end)
+        mock.hover(grip)
+        local x, y = GetCursorPosition()
+        grip:GetScript("OnMouseDown")(grip, "LeftButton")
+        for i = 1, 4 do
+            mock.setCursorPosition(x + dx * scale() * i / 4, y - dy * scale() * i / 4)
+            mock.nextFrame()
+        end
+        down = false
+        mock.nextFrame()
+    end
+    -- Dragged down and right, the window grows by as much, its top left corner where it was.
+    local w, h, l, t = host:GetWidth(), host:GetHeight(), host:GetLeft(), host:GetTop()
+    sizeBy(1100 - w, 620 - h)
+    expect(host:GetWidth()).toBe(1100)
+    expect(host:GetHeight()).toBe(620)
+    expect(math.abs(host:GetLeft() - l) < 1).toBe(true)
+    expect(math.abs(host:GetTop() - t) < 1).toBe(true)
+    expect(addon.Options.Get("windowSize")).toEqual({ 1100, 620 })
+    -- Let go, it no longer follows the pointer.
+    mock.setCursorPosition(10, 10)
     mock.nextFrame()
+    expect(host:GetWidth()).toBe(1100)
+    -- Never smaller than the client makes it, nor past the screen's bottom right.
+    sizeBy(-2000, -2000)
+    expect(host:GetWidth()).toBe(814)
+    expect(host:GetHeight()).toBe(426)
+    sizeBy(5000, 5000)
+    expect(host:GetRight() * scale() <= UIParent:GetRight() * UIParent:GetEffectiveScale() + 1).toBe(true)
+    expect(host:GetBottom() >= -1).toBe(true)
+    sizeBy(-5000, -5000)
+    sizeBy(1100 - 814, 620 - 426)
     expect(addon.Options.Get("windowSize")).toEqual({ 1100, 620 })
     -- Maximized again by the client, it keeps the player's size.
     host:SetSize(814, 426)

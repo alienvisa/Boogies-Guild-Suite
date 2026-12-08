@@ -111,8 +111,8 @@ event:OnEvent()
 -- `b` is the tab right below `a` in the column: a tab's height and the gap between them further down.
 local function below(a,b) return a.y and b.y and a.y-b.y==52 end
 assert(tab:IsShown() and dungeonTab:IsShown() and below(h.GuildInfoTab,dungeonTab) and below(dungeonTab,tab) and not b.crafts)
-assert(dungeonTab.tooltip=="Dungeons & Raids")
--- Dungeons & Raids, above the Bounty Board, takes over the guild window too.
+assert(dungeonTab.tooltip=="Leaderboard")
+-- The Leaderboard, above the Bounty Board, takes over the guild window too.
 h.NineSlice:SetFrameLevel(500)
 dungeonTab:OnClick()
 assert(b.dungeons:IsShown() and b.dungeons.parent==h and b.dungeons:GetFrameStrata()=="DIALOG")

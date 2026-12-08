@@ -58,7 +58,7 @@ local function setup()
     host = CommunitiesFrame
     for _, child in ipairs({ host:GetChildren() }) do
         local name = child.tooltip
-        if name == "Bounty Board" or name == "Crafting Orders" or name == "Guild Bank" or name == "Dungeons & Raids" then
+        if name == "Bounty Board" or name == "Crafting Orders" or name == "Guild Bank" or name == "Leaderboard" then
             tabs[name] = child
         end
     end
@@ -67,17 +67,17 @@ end
 @test("/bgs opens the guild window on the Bounty Board, its four tabs under the native ones")
 local function opens()
     expect(host).toBeShown()
-    for _, name in ipairs({ "Bounty Board", "Crafting Orders", "Guild Bank", "Dungeons & Raids" }) do
+    for _, name in ipairs({ "Bounty Board", "Crafting Orders", "Guild Bank", "Leaderboard" }) do
         expect(tabs[name]).never.toBeNil()
         expect(tabs[name]).toBeShown()
     end
     expect(tabs["Bounty Board"]:GetChecked()).toBe(true)
     expect(page()).never.toBeNil()
     expect(nativeTab():GetChecked()).toBeFalsy()
-    -- Under the native tabs, 20 apart: Dungeons & Raids, the Bounty Board, Crafting Orders, the Guild Bank.
+    -- Under the native tabs, 20 apart: the Leaderboard, the Bounty Board, Crafting Orders, the Guild Bank.
     local last = host.GuildPreferredPlaySettingsTab:IsShown() and host.GuildPreferredPlaySettingsTab or host.GuildInfoTab
     local above = last
-    for _, name in ipairs({ "Dungeons & Raids", "Bounty Board", "Crafting Orders", "Guild Bank" }) do
+    for _, name in ipairs({ "Leaderboard", "Bounty Board", "Crafting Orders", "Guild Bank" }) do
         expect(above:GetBottom() - tabs[name]:GetTop()).toBe(20)
         expect(tabs[name]:GetLeft()).toBe(last:GetLeft())
         above = tabs[name]
@@ -116,8 +116,8 @@ local function each()
     mock.click(tabs["Guild Bank"])
     expect(tabs["Guild Bank"]:GetChecked()).toBe(true)
     expect(crafts).never.toBeShown()
-    mock.click(tabs["Dungeons & Raids"])
-    expect(tabs["Dungeons & Raids"]:GetChecked()).toBe(true)
+    mock.click(tabs["Leaderboard"])
+    expect(tabs["Leaderboard"]:GetChecked()).toBe(true)
     expect(tabs["Guild Bank"]:GetChecked()).toBeFalsy()
     slash("bank")
     expect(tabs["Guild Bank"]:GetChecked()).toBe(true)
@@ -140,7 +140,7 @@ end
 @test("the boards leave the window's own pages untainted, so another member's note can still be edited")
 local function untainted()
     expect(tainted()).toBe("")
-    for _, name in ipairs({ "Crafting Orders", "Guild Bank", "Dungeons & Raids", "Bounty Board" }) do
+    for _, name in ipairs({ "Crafting Orders", "Guild Bank", "Leaderboard", "Bounty Board" }) do
         mock.click(tabs[name])
         mock.click(host.RosterTab)
         expect(tainted()).toBe("")
@@ -182,7 +182,7 @@ local function combat()
     addon.HideCraftHost()
     expect(host).toBeShown()
     mock.player:enterCombat()
-    for _, name in ipairs({ "Crafting Orders", "Guild Bank", "Dungeons & Raids", "Bounty Board" }) do
+    for _, name in ipairs({ "Crafting Orders", "Guild Bank", "Leaderboard", "Bounty Board" }) do
         mock.click(tabs[name])
         expect(tabs[name]:GetChecked()).toBe(true)
         expect(page()).never.toBeNil()
