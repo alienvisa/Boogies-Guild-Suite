@@ -17,10 +17,12 @@ local P = board.Progress
 -- Only the statistics below are kept: the others are not counts ("Continent with the most
 -- Honorable Kills") or not about players ("Deaths from Vanndar Stormpike").
 --
--- World PvP is what happened outside battlegrounds: the game counts world honorable kills and
--- killing blows itself; deaths there are the deaths to the other faction less the deaths in
--- battlegrounds. The game counts every death in a battleground, to a player or not, so that can
--- come out a little low, and never below zero.
+-- World PvP is what happened outside battlegrounds: the game counts world honorable kills itself;
+-- deaths there are the deaths to the other faction less the deaths in battlegrounds. The game
+-- counts every death in a battleground, to a player or not, so that can come out a little low, and
+-- never below zero. Its "World Killing Blows" count creatures too, so world killing blows are the
+-- member's own: killing blows on enemy players in the open world (Bounty/PvP.lua), shared in their
+-- ledger (Ledger.lua's pvp). All of PvP's killing blows are those and the battlegrounds'.
 ----------------------------------------------------------------------
 local BATTLEGROUNDS_CAT, HONOR_CAT, BLOWS_CAT, BG_DEATHS_CAT, PVP_CAT, DUELS_CAT = 153, 136, 137, 124, 21, 154
 local PLAYED, WON, BG_HK, BG_KB = 839, 840, 382, 1491
@@ -92,12 +94,22 @@ local function bgDeaths(sheet, thisWeek)
     return n
 end
 
+-- A member's killing blows on enemy players in the open world, from their ledger: 0 without one.
+function S.WorldKills(name, thisWeek)
+    local ledger = board.Ledger and board.Ledger.Sheets and board.Ledger.Sheets()
+    local p = ledger and ledger[name] and ledger[name].pvp
+    if type(p) ~= "table" then return 0 end
+    if thisWeek then return p.w == board.Week(GetServerTime()) and (p.wk or 0) or 0 end
+    return p.k or 0
+end
+
 -- A member's world PvP: { name, hk, kb, deaths, duelsWon, duelsLost, allHK, allKB }
 function S.World(name, sheet, thisWeek)
     local v = function(stat) return P.Value(sheet, stat, thisWeek) end
-    return { name = name, hk = v(WORLD_HK), kb = v(WORLD_KB),
+    local kb = S.WorldKills(name, thisWeek)
+    return { name = name, hk = v(WORLD_HK), kb = kb,
         deaths = math.max(0, v(FACTION_DEATHS) - bgDeaths(sheet, thisWeek)),
-        duelsWon = v(DUELS_WON), duelsLost = v(DUELS_LOST), allHK = v(TOTAL_HK), allKB = v(TOTAL_KB) }
+        duelsWon = v(DUELS_WON), duelsLost = v(DUELS_LOST), allHK = v(TOTAL_HK), allKB = kb + v(BG_KB) }
 end
 
 -- A member's battlegrounds: { name, played, won, hk, kb, deaths, by = { [key] = { played, won, hk,
