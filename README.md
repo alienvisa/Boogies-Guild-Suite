@@ -4,7 +4,7 @@
 
 # 
 
-A guild addon for WoW Forever, for any guild. It adds a Leaderboard of dungeons, raids and PvP, a Bounty Board, an Orders board for crafting orders and odd jobs, a Guild Bank you can browse from anywhere, and member profiles to the standard Guild & Communities window.
+A guild addon for WoW Forever, for any guild. It adds a Leaderboard of dungeons, raids and PvP, a Bounty Board, an Orders board for crafting orders and odd jobs, a Guild Bank you can browse from anywhere, and member profiles to the standard Guild & Communities window. You can move, size and reorder the window to suit you, and every board opens in combat too.
 
 ## Leaderboard
 
@@ -56,7 +56,7 @@ A wanted-poster banner shows when you fulfill a bounty, when a guildmate fulfill
 
 ## Orders
 
-Select the crate beneath the Bounty Board, or type `/bgs orders`. Orders is a board like the Bounty Board, with **Recipes**, **Crafters**, **Orders** and **Odd Jobs** tabs below it: a list on the left, and the one you choose on the right. Search **Recipes** by name or profession and filter by guild coverage; a recipe shows its reagents, its source and who can craft it. Under **Crafters**, choose a member to browse what they know and order from them. To order a recipe that produces an item, choose **Place an order**, then a quantity, who supplies the materials, an optional tip, and either a specific crafter or the whole guild. Sent to a specific crafter, the note becomes a **Message to crafter** that shows on the banner they get.
+Select the crate beneath the Bounty Board, or type `/bgs orders`. Orders is a board like the Bounty Board, with **Recipes**, **Crafters**, **Orders** and **Odd Jobs** tabs below it: a list on the left, and the one you choose on the right. **Recipes** opens on the recipes someone in the guild knows; **All** and **Nobody knows** show the rest. Search by name or profession, and sort **By skill**, **By name** or by **Most crafters**. A recipe shows its reagents, its source and who can craft it. Under **Crafters**, choose a member to browse what they know and order from them. To order a recipe that produces an item, choose **Place an order**, then a quantity, who supplies the materials, an optional tip, and either a specific crafter or the whole guild. Sent to a specific crafter, the note becomes a **Message to crafter** that shows on the banner they get.
 
 Under **Orders**, switch between your orders, orders for you to craft, open orders you can craft, and every running order in the guild. An order shows its steps and whose turn it is. Accept or decline a request, record materials, mark delivery complete, or change or withdraw an order of your own.
 
@@ -105,8 +105,8 @@ After an update that brings new features, a **What's New** window opens a few se
 
 ## Commands
 
-- `/bgs` or `/boogie` opens the guild window on the Bounty Board.
-- `/bgs leaderboard` or `/bgs dungeons` opens the Leaderboard, and `/bgs raids` its Raids page.
+- `/bgs` or `/boogie` opens the guild window on the Bounty Board. In combat it opens too.
+- `/bgs leaderboard` or `/bgs dungeons` opens the Leaderboard, `/bgs raids` its Raids page, and `/bgs pvp` (or `/bgs battlegrounds`) its PvP page.
 - `/bgs orders` or `/bgs crafting` opens the Orders board, and `/bgs jobs` its Odd Jobs.
 - `/bgs bank` opens the Guild Bank.
 - `/bgs version` shows the installed addon version.
@@ -120,7 +120,7 @@ After an update that brings new features, a **What's New** window opens a few se
 
 [Download the ZIP from GitHub Releases](https://github.com/alienvisa/Boogies-Guild-Suite/releases/latest). With the game closed, unzip it into `World of Warcraft/_forever_/Interface/AddOns/`, replacing what is there. Enable **Boogie's Guild Suite** in the character screen's AddOns list. If you used EVIL Rises or Zug and The Zugs, leave it installed for one login so its data can be taken over; it is switched off then.
 
-Found a bug or have an idea? [Open an issue on GitHub](https://github.com/alienvisa/Boogies-Guild-Suite/issues).
+Found a bug or have an idea? [Open an issue on GitHub](https://github.com/alienvisa/Boogies-Guild-Suite/issues), or choose **Report an issue** in the addon's options for the address to copy.
 
 ## Contributing and releases
 
