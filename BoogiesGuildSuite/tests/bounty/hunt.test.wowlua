@@ -116,7 +116,7 @@ local function notes()
     expect(#out[#out].m.p.shame).toBe(0)
 end
 
-@test("a kill fulfills a guildmate's bounty; not in an instance, not another's blow, not the same faction, not twice")
+@test("a kill fulfills a guildmate's bounty; not in an instance, not another's blow, not the same faction, not a creature, not twice")
 local function fulfills()
     postsOf(poster, {
         { target = "Mordrek Ironhide", faction = "Horde", class = "Rogue", reward = "50g", copper = 500000, reason = "Camps the flight master", mode = "kos", time = GetServerTime() - 10 },
@@ -129,6 +129,10 @@ local function fulfills()
     mock.fake("IsInInstance", function() return false, "none" end)
     PvP.CombatEvent("PARTY_KILL", "Player-Other", "Other", 0x511, "Player-Mordrek", "Mordrek-Ironhide", HOSTILE_PLAYER)
     kill("Some-Friend", FRIENDLY_PLAYER)
+    -- A creature, a pet or a player copy is no player, whatever its flags say.
+    PvP.CombatEvent("PARTY_KILL", UnitGUID("player"), me, 0x511, "Creature-0-1-2-3-68-0000000001", "Stormwind Guard", 0xa48)
+    PvP.CombatEvent("PARTY_KILL", UnitGUID("player"), me, 0x511, "Creature-0-1-2-3-4-0000000002", "Mordrek-Ironhide", HOSTILE_PLAYER)
+    PvP.CombatEvent("PARTY_KILL", UnitGUID("player"), me, 0x511, "Pet-0-1-2-3-4-0000000003", "Wolf", 0x1148)
     expect(next(PvP.Memory().foes)).toBeNil()
     s.clearSent()
     kill("Mordrek-Ironhide")

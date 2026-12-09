@@ -32,6 +32,13 @@ end
 local function has(flags, flag)
     return type(flags) == "number" and not secret(flags) and math.floor(flags / flag) % 2 == 1
 end
+-- A real player of the other side, from the combat log: a player by its flags (not a pet, guardian
+-- or creature), hostile, and a player's GUID, which no creature, pet or player copy has.
+local function enemyPlayer(guid, flags)
+    return has(flags, PLAYER_FLAG) and has(flags, HOSTILE_FLAG)
+        and type(guid) == "string" and not secret(guid) and guid:sub(1, 7) == "Player-"
+end
+PvP.EnemyPlayer = enemyPlayer
 local function now() return GetServerTime() end
 local function zone()
     local z = GetRealZoneText and GetRealZoneText() or GetZoneText and GetZoneText() or ""
@@ -186,9 +193,9 @@ function PvP.CombatEvent(sub, srcGUID, srcName, srcFlags, dstGUID, dstName, dstF
     cleuLive = true
     if not PvP.InWorld() then return end
     local me = UnitGUID("player")
-    local hostileSource = has(srcFlags, PLAYER_FLAG) and has(srcFlags, HOSTILE_FLAG)
+    local hostileSource = enemyPlayer(srcGUID, srcFlags)
     if sub == "PARTY_KILL" then
-        if srcGUID == me and has(dstFlags, PLAYER_FLAG) and has(dstFlags, HOSTILE_FLAG) then
+        if srcGUID == me and enemyPlayer(dstGUID, dstFlags) then
             local foe = fromGUID(dstGUID, dstName)
             if foe then record("kill", foe) end
         end
@@ -197,7 +204,7 @@ function PvP.CombatEvent(sub, srcGUID, srcName, srcFlags, dstGUID, dstName, dstF
         if foe then lastHit = { foe = foe, at = GetTime() } end
     end
     -- Every hostile player's every hit comes through here: look at each one once in a while only.
-    if hostileSource and type(srcGUID) == "string" and not secret(srcGUID) then
+    if hostileSource then
         local at = GetTime()
         if not guidSeen[srcGUID] or at - guidSeen[srcGUID] >= SEEN_EVERY then
             guidSeen[srcGUID] = at

@@ -117,9 +117,17 @@ end
 @test("world PvP and the battlegrounds, counted and ranked")
 local function standings()
     local mine = P.Sheets()[s.me()]
+    -- The game's World Killing Blows (9) count creatures too: world killing blows are the player's
+    -- own on enemy players, in their ledger.
+    expect(S.World(s.me(), mine, false).kb).toBe(0)
+    addon.PvP.Record("kill", { key = "mordrek ironhide", name = "Mordrek Ironhide" })
+    addon.PvP.Record("kill", { key = "vex mora", name = "Vex Mora" })
     local w = S.World(s.me(), mine, false)
     expect(w.hk).toBe(20)
-    expect(w.kb).toBe(9)
+    expect(w.kb).toBe(2)
+    expect(S.World(s.me(), mine, true).kb).toBe(2)
+    -- All of PvP: those and the battlegrounds' killing blows.
+    expect(w.allKB).toBe(8)
     -- Deaths to the other faction, less those in battlegrounds.
     expect(w.deaths).toBe(5)
     expect(w.duelsWon).toBe(3)
@@ -137,12 +145,15 @@ local function standings()
 
     -- A guildmate with more world kills, whose battleground deaths outnumber the other faction's
     -- kills (never below zero); one whose copy does not read PvP yet.
-    s.send(mate, "progress", "sheet", sheetOf({ [381] = 25, [1488] = 3, [318] = 2, [56] = 5, [839] = 1 }, true))
+    s.send(mate, "progress", "sheet", sheetOf({ [381] = 25, [1488] = 40, [318] = 2, [56] = 5, [839] = 1 }, true))
+    s.send(mate, "ledger", "sheet", { rev = GetServerTime(),
+        pvp = { k = 3, d = 1, w = addon.Week(GetServerTime()), wk = 3, wd = 1, s = 3 } })
     s.send(old, "progress", "sheet", sheetOf({ [63570] = 1 }))
     mock.waitSeconds(1)
     local world = S.WorldStandings(false)
     expect(names(world)).toBe(mate.name .. "," .. s.me())
     expect(world[1].deaths).toBe(0)
+    expect(world[1].kb).toBe(3)
     expect(world[1].rank).toBe(1)
     expect(names(S.BattleStandings(false))).toBe(s.me() .. "," .. mate.name)
     -- Left off the PvP rankings, kept on the dungeons'.
@@ -204,7 +215,7 @@ local function page()
     expect(s.shown(root, "#2 ALL TIME")).never.toBeNil()
     expect(s.shown(root, "HONORABLE KILLS")).never.toBeNil()
     expect(s.shown(root, "3 won, 1 lost")).never.toBeNil()
-    expect(s.shown(root, "54 honorable kills, 15 killing blows")).never.toBeNil()
+    expect(s.shown(root, "54 honorable kills, 8 killing blows")).never.toBeNil()
 
     expect(s.press(root, "BATTLEGROUNDS")).toBe(true)
     expect(D.pages.progress.view).toBe("battles")
@@ -236,6 +247,7 @@ local function pvpTab()
     local world, wt = S.Ranking(S.WORLD, false)
     expect(names(world)).toBe(mate.name .. "," .. s.me())
     expect(wt.hk).toBe(49)
+    expect(wt.kb).toBe(5)
     local wsg, gt = S.Ranking(S.BATTLEGROUNDS[1], false)
     -- The guildmate's battleground deaths say nothing of where they fought: only the player counts.
     expect(names(wsg)).toBe(s.me())

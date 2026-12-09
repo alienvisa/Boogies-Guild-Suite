@@ -3,11 +3,12 @@ local T, P, D, S = board.Theme, board.Progress, board.Dungeons, board.PvPStats
 ----------------------------------------------------------------------
 -- Boogie's Guild Suite - the guild's leaderboard
 --
--- Three rankings, chosen above the list, this week or all time, all from the game's own statistics
--- (Progress.lua, PvPStats.lua):
+-- Three rankings, chosen above the list, this week or all time, from the game's own statistics
+-- (Progress.lua, PvPStats.lua) but for world killing blows, which are on enemy players only:
 --
 --   Dungeons & Raids  by the dungeons cleared (end boss killed), then the raids, then end boss kills
---   World PvP         by honorable kills outside battlegrounds, then killing blows, then the fewest deaths
+--   World PvP         by honorable kills outside battlegrounds, then killing blows on enemy players,
+--                     then the fewest deaths
 --   Battlegrounds     by victories, then honorable kills, then killing blows
 --
 -- Right: the chosen member's record in that ranking: every dungeon and raid with how often they
@@ -224,7 +225,7 @@ local function build(left, right)
     end
     local worldNote = T.Para(worldPart, 10, T.FADED, 360)
     worldNote:SetPoint("TOPLEFT", 18, -252)
-    worldNote:SetText("As the game counts them, outside battlegrounds. All of PvP counts battlegrounds too.")
+    worldNote:SetText("Outside battlegrounds. Killing blows are on enemy players only. All of PvP counts battlegrounds too.")
 
     -- Battlegrounds: each one, with what the member did there.
     local battlePart = parts.battles
