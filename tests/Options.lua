@@ -131,11 +131,14 @@ assert(a.bountyResets == 2)
 -- Exchanging bounties with other guilds: on unless switched off.
 local boxes = {}
 for _, w in ipairs(widgets) do if w.kind == "CheckButton" then boxes[#boxes + 1] = w end end
--- The dark look, sharing where, a notification's banner, sound and chat line, and carried gold.
-local dark, whereBox, gold = boxes[1], boxes[2], boxes[6]
-assert(#boxes == 6)
+-- The dark look, What's New after an update, sharing where, a notification's banner, sound and
+-- chat line, and carried gold.
+local dark, news, whereBox, gold = boxes[1], boxes[2], boxes[3], boxes[7]
+assert(#boxes == 7)
 panel.scripts.OnShow(panel)
 assert(dark.checked == false)
+-- What's New after an update: on unless switched off.
+assert(news.checked == true)
 -- Sharing where wanted players are seen: on unless switched off.
 assert(whereBox.checked == true)
 whereBox.checked = nil

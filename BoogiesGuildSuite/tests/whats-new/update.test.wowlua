@@ -1,0 +1,36 @@
+-- WhatsNew.lua: an update shows the entries since the version the player had, grouped by
+-- release, and none of a version later than this copy's.
+import test, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "../support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ lifecycle = "manual", timeout = 60 })
+
+@test("an update from 1.2.1 lists 1.3.0's and 1.4.0's news, since 1.2.1")
+local function update()
+    s.version("v1.4.2")
+    addon.WhatsNewNotes = {
+        { id = 1, version = "1.2.0", title = "Seen already", text = "Shown at 1.2.0." },
+        { id = 2, version = "1.3.0", title = "PvP", text = "On the Leaderboard." },
+        { id = 3, version = "1.4.0", title = "Odd Jobs", text = "A hand with anything." },
+        { id = 4, version = "1.5.0", title = "Not yet", text = "A later release." },
+    }
+    BoogiesGuildSuiteDB = { whatsNew = { seen = 1, version = "1.2.1" } }
+    mock.login()
+    mock.waitSeconds(6)
+    local f = addon.WhatsNew.Frame()
+    expect(f).toBeVisible()
+    expect(s.shownLike(f, "since 1%.2%.1")).never.toBeNil()
+    expect(s.says(f, "VERSION 1.4.0")).toBe(true)
+    expect(s.says(f, "VERSION 1.3.0")).toBe(true)
+    expect(s.shown(f, "Seen already")).toBeNil()
+    expect(s.shown(f, "Not yet")).toBeNil()
+    -- Newest release first.
+    local _, y4 = s.byText(f, "Odd Jobs"):GetCenter()
+    local _, y3 = s.byText(f, "PvP"):GetCenter()
+    expect(y4 > y3).toBe(true)
+    expect(BoogiesGuildSuiteDB.whatsNew).toEqual({ seen = 3, version = "1.4.2" })
+end

@@ -99,6 +99,10 @@ Nothing leaves your guild. Messages go out on guild chat's addon channel or by w
 
 If a guildmate runs a newer version than you, a reminder to update appears in your chat window, then again every 30 minutes until you update. Only you see it.
 
+## What's New
+
+After an update that brings new features, a **What's New** window opens a few seconds after you log in. It lists what changed since the version you had, newest release first, and **Show me** opens the board a feature is on. Updates that only fix things don't show it. Untick **Show this after an update** to stop it, and open it again any time with `/bgs news` or the **What's new** button in the addon's options.
+
 ## Commands
 
 - `/bgs` or `/boogie` opens the guild window on the Bounty Board.
@@ -106,6 +110,7 @@ If a guildmate runs a newer version than you, a reminder to update appears in yo
 - `/bgs orders` or `/bgs crafting` opens the Orders board, and `/bgs jobs` its Odd Jobs.
 - `/bgs bank` opens the Guild Bank.
 - `/bgs version` shows the installed addon version.
+- `/bgs news` opens the What's New window.
 - `/bgs options` opens the addon's page in the game's options.
 - `/bgs banner` previews the crafting banners.
 - `/bgs dark` and `/bgs light` switch the boards and banners between dark and light.

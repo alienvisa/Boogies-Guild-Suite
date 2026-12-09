@@ -90,7 +90,9 @@
       "GuildWindow.lua",
       "MemberGear.lua",
       "MemberFlyout.lua",
-      "Options.lua"
+      "Options.lua",
+      "WhatsNewNotes.lua",
+      "WhatsNew.lua"
     ]
   },
   "test": {
