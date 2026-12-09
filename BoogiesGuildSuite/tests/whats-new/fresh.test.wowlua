@@ -1,0 +1,21 @@
+-- WhatsNew.lua: a new install, with no saved data at all, sees no news: everything is new to it.
+import test, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "../support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ lifecycle = "manual", timeout = 60 })
+
+@test("a new install shows no window and counts every entry as seen")
+local function fresh()
+    s.version("v1.3.0")
+    BoogiesGuildSuiteDB = nil
+    mock.login()
+    mock.waitSeconds(10)
+    local f = addon.WhatsNew.Frame()
+    expect(f == nil or not f:IsShown()).toBe(true)
+    local last = addon.WhatsNewNotes[#addon.WhatsNewNotes].id
+    expect(BoogiesGuildSuiteDB.whatsNew).toEqual({ seen = last, version = "1.3.0" })
+end

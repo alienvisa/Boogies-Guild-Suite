@@ -1,0 +1,32 @@
+-- WhatsNew.lua: an update that only fixes things (a beta's news seen, or a patch release) shows
+-- nothing, and turning the window off keeps it closed while the news still counts as seen.
+import test, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "../support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ lifecycle = "manual", timeout = 60 })
+
+@test("a fix release shows nothing; switched off, new entries are passed over")
+local function patch()
+    s.version("v1.3.1")
+    addon.WhatsNewNotes = {
+        { id = 1, version = "1.3.0", title = "PvP", text = "On the Leaderboard." },
+    }
+    BoogiesGuildSuiteDB = { whatsNew = { seen = 1, version = "1.3.0-beta.3" } }
+    mock.login()
+    mock.waitSeconds(8)
+    local f = addon.WhatsNew.Frame()
+    expect(f == nil or not f:IsShown()).toBe(true)
+    expect(BoogiesGuildSuiteDB.whatsNew).toEqual({ seen = 1, version = "1.3.1" })
+
+    -- Switched off: the check still moves the record on, and the login shows nothing.
+    addon.WhatsNewNotes[2] = { id = 2, version = "1.3.0", title = "Odd Jobs", text = "Late in 1.3.0." }
+    addon.Options.Set("whatsNew", false)
+    local groups = addon.WhatsNew.Check()
+    expect(#groups).toBe(1)
+    expect(BoogiesGuildSuiteDB.whatsNew.seen).toBe(2)
+    expect(#addon.WhatsNew.Check()).toBe(0)
+end

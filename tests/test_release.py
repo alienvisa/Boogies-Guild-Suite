@@ -1,5 +1,6 @@
 import os
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -7,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from scripts.release import build_at_tag, bump, prepare, publish, release_level
+from scripts.release import NOTES, build_at_tag, bump, notes_in, notes_problem, prepare, publish, release_level
 
 
 class ReleaseTests(unittest.TestCase):
@@ -20,6 +21,29 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(release_level('Update README.md'), 'patch')
         self.assertEqual(release_level(''), 'patch')
         self.assertEqual(release_level('Update addon', 'BREAKING CHANGE: saved data'), 'major')
+
+    def test_whats_new_notes_suit_the_release(self):
+        base = '{ id = 1, version = "1.2.0", title = "Old",\n'
+        head = base + '    { id = 2, version = "1.3.0", title = "New",\n'
+        self.assertIsNone(notes_problem('v1.3.0', head, base))
+        self.assertIsNone(notes_problem('v1.3.0-beta.2', head, base))
+        self.assertIsNone(notes_problem('v1.2.1', base, base))
+        self.assertIn('no entries for 1.3.0', notes_problem('v1.3.0', base, base))
+        self.assertIn('entries 2 are not marked 2.0.0', notes_problem('v2.0.0', head, base))
+        self.assertIn('not marked 1.2.1', notes_problem('v1.2.1', head, base))
+        # The first release with the window: its notes are all new.
+        self.assertIsNone(notes_problem('v1.3.0', head.replace(base, ''), ''))
+        with self.assertRaises(ValueError):
+            notes_in(head + '{ id = 2, version = "1.3.0",\n')
+
+    def test_the_addons_whats_new_notes_are_well_formed(self):
+        root = Path(__file__).resolve().parents[1]
+        text = (root / NOTES).read_text(encoding='utf-8')
+        notes = notes_in(text)
+        ids = [int(id) for id in notes]
+        self.assertEqual(ids, list(range(1, len(ids) + 1)))
+        self.assertEqual(len(re.findall(r'^\s*\{ id = ', text, re.MULTILINE)), len(ids))
+        self.assertTrue(all(version.endswith('.0') for version in notes.values()))
 
     def test_versions_reset_lower_components(self):
         self.assertEqual(bump('v0.4.4', 'patch'), 'v0.4.5')

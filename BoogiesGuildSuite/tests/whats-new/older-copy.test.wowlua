@@ -1,0 +1,56 @@
+-- WhatsNew.lua: a copy from before the window (saved data, no record) is shown the newest
+-- release's entries a few seconds after login, and only once.
+import test, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "../support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ lifecycle = "manual", timeout = 60 })
+
+@test("an older copy sees the newest release's news once, and Show me opens what it names")
+local function older()
+    s.version("v1.4.0")
+    addon.WhatsNewNotes = {
+        { id = 1, version = "1.3.0", title = "Old news", text = "From before." },
+        { id = 2, version = "1.4.0", title = "Odd Jobs", text = "Ask the guild for a hand.", open = "jobs" },
+        { id = 3, version = "1.4.0", title = "A dark look", text = "Dim the boards." },
+    }
+    BoogiesGuildSuiteDB = { options = {} }
+    mock.login()
+    mock.waitSeconds(6)
+    local f = addon.WhatsNew.Frame()
+    expect(f).toBeVisible()
+    mock.screenshot("whats-new")
+    expect(s.says(f, "What's New")).toBe(true)
+    expect(s.says(f, "VERSION 1.4.0")).toBe(true)
+    expect(s.says(f, "Odd Jobs")).toBe(true)
+    expect(s.says(f, "A dark look")).toBe(true)
+    expect(s.shown(f, "Old news")).toBeNil()
+    expect(BoogiesGuildSuiteDB.whatsNew).toEqual({ seen = 3, version = "1.4.0" })
+
+    -- Show me runs the entry's /bgs word.
+    local words: string[] = {}
+    local real = SlashCmdList.BOOGIESGUILDSUITE
+    SlashCmdList.BOOGIESGUILDSUITE = function(w: any) words[#words + 1] = w end
+    expect(s.press(f, "Show me")).toBe(true)
+    SlashCmdList.BOOGIESGUILDSUITE = real
+    expect(words).toEqual({ "jobs" })
+
+    -- Escape closes it, as the game's own windows close.
+    local listed = false
+    for _, name in ipairs(UISpecialFrames) do
+        if name == "BoogiesGuildSuiteWhatsNew" then listed = true end
+    end
+    expect(listed).toBe(true)
+    expect(s.press(f, "Got it")).toBe(true)
+    expect(f).never.toBeVisible()
+
+    -- /bgs news shows every entry again, newest release first.
+    SlashCmdList.BOOGIESGUILDSUITE("news")
+    expect(f).toBeVisible()
+    expect(s.says(f, "Old news")).toBe(true)
+    expect(s.says(f, "VERSION 1.3.0")).toBe(true)
+    f:Hide()
+end

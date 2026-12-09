@@ -24,6 +24,9 @@ PRERELEASE = re.compile(TAG.pattern + r"-(alpha|beta)\.([1-9][0-9]*)")
 CHANNELS = ("release", "beta", "alpha")
 LEVELS = ("patch", "minor", "major")
 LEGACY_RELEASE = "v0.4.4"
+# What's New window's notes: each entry starts `{ id = N, version = "x.y.z",` on its own line.
+NOTES = "BoogiesGuildSuite/WhatsNewNotes.lua"
+NOTE = re.compile(r'^\s*\{ id = ([1-9][0-9]*), version = "([0-9]+\.[0-9]+\.[0-9]+)",', re.MULTILINE)
 RELEASE_DIRECTORY = Path(".release").resolve()
 
 
@@ -101,6 +104,47 @@ def next_tag(tags, channel="release"):
         if match and match[4] == channel and match[0].startswith(f"{version}-")
     ]
     return f"{version}-{channel}.{max(earlier, default=0) + 1}"
+
+
+def notes_in(text):
+    """{id: version} of the What's New entries in WhatsNewNotes.lua's text."""
+    notes = {}
+    for match in NOTE.finditer(text or ""):
+        if match[1] in notes:
+            raise ValueError(f"{NOTES} uses id {match[1]} twice")
+        notes[match[1]] = match[2]
+    return notes
+
+
+def notes_problem(tag, head, base):
+    """Why the notes at HEAD (text) do not suit `tag`, given those of the last release, or None.
+    A feature release (x.y.0) needs entries of its own version; a fix release adds none."""
+    version = ".".join((PRERELEASE.fullmatch(tag) or TAG.fullmatch(tag)).groups()[:3])
+    old = notes_in(base)
+    added = {id: v for id, v in notes_in(head).items() if id not in old}
+    wrong = sorted(id for id, v in added.items() if v != version)
+    if wrong:
+        return (f"{NOTES}: entries {', '.join(wrong)} are not marked {version}, the version {tag} releases. "
+                "Mark them with the version they ship in")
+    if version.endswith(".0") and not added:
+        return (f"{tag} brings new features, but {NOTES} has no entries for {version}: "
+                "add what players will notice, for the What's New window")
+    return None
+
+
+def check_notes(channel):
+    """Refuses to release a tag whose What's New notes are missing or marked for another version."""
+    tags = stable_tags()
+    try:
+        tag = next_tag(tags, channel)
+    except ValueError:
+        return  # prepare() says what is wrong
+    def show(ref):
+        shown = subprocess.run(["git", "show", f"{ref}:{NOTES}"], capture_output=True, text=True, encoding="utf-8")
+        return shown.stdout if shown.returncode == 0 else ""
+    problem = notes_problem(tag, show("HEAD"), show(tags[0]) if tags else "")
+    if problem:
+        raise ValueError(problem)
 
 
 def build_at_tag(tag, directory):
@@ -228,6 +272,7 @@ def main():
         else:
             github = GitHub(os.environ["GITHUB_REPOSITORY"])
             if args.command == "package":
+                check_notes(os.environ.get("RELEASE_CHANNEL", "release"))
                 release = prepare(github, RELEASE_DIRECTORY, os.environ.get("RELEASE_CHANNEL", ""))
                 with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as stream:
                     stream.write(f"tag={release.tag}\nrelease_id={release.id}\n")

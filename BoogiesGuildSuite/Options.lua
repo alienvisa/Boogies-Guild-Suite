@@ -180,6 +180,12 @@ report:SetScript("OnEnter", function(self)
     GameTooltip:Show()
 end)
 report:SetScript("OnLeave", function() GameTooltip:Hide() end)
+-- What's New: every release's news, in its window (WhatsNew.lua).
+local news = button("What's new", 100, function()
+    if addon.WhatsNew then addon.WhatsNew.Open() end
+end)
+news:SetHeight(22)
+news:SetPoint("LEFT", report, "RIGHT", 8, 0)
 panel:SetScript("OnHide", close)
 
 ----------------------------------------------------------------------
@@ -199,6 +205,12 @@ dark:SetSize(26, 26)
 dark:SetPoint("TOPLEFT", aboutLook, "BOTTOMLEFT", -4, -10)
 text("GameFontHighlight", "Dark boards and banners"):SetPoint("LEFT", dark, "RIGHT", 4, 0)
 dark:SetScript("OnClick", function(self) Options.SetLook(self:GetChecked() and "dark" or "light") end)
+-- After an update that brings something new, the What's New window lists it.
+local whatsNew = CreateFrame("CheckButton", nil, page, "UICheckButtonTemplate")
+whatsNew:SetSize(26, 26)
+whatsNew:SetPoint("LEFT", dark, "LEFT", 280, 0)
+text("GameFontHighlight", "Show what's new after an update"):SetPoint("LEFT", whatsNew, "RIGHT", 4, 0)
+whatsNew:SetScript("OnClick", function(self) Options.Set("whatsNew", self:GetChecked() and true or false) end)
 local resetWindow = button("Reset window", 130, function()
     local g = guildFrame()
     if g then g.ResetWindow() end
@@ -393,6 +405,7 @@ function Options.Refresh()
     hold.Load()
     where:SetChecked(Options.Get("bountyWhere") ~= false)
     dark:SetChecked(Options.Get("look") == "dark")
+    whatsNew:SetChecked(Options.Get("whatsNew") ~= false)
     local g = guildFrame()
     resetWindow:SetEnabled(g ~= nil and g.WindowChanged() == true)
     resetTabs:SetEnabled(g ~= nil and g.TabsChanged() == true)
@@ -413,6 +426,7 @@ function panel.OnDefault()
         g.ResetWindow()
         g.ResetTabs()
     end
+    Options.Set("whatsNew", nil)
     Options.SetLook("light")
 end
 

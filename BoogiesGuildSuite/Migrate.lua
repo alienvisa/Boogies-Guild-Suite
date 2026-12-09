@@ -42,6 +42,8 @@ events:RegisterEvent("ADDON_LOADED")
 events:SetScript("OnEvent", function(self, _, name)
     if name ~= ADDON then return end
     self:UnregisterEvent("ADDON_LOADED")
+    -- No saved data at all: a new install (WhatsNew.lua shows it no news).
+    addon.FreshInstall = BoogiesGuildSuiteDB == nil and BoogiesGuildSuiteBounties == nil and BoogiesGuildSuiteCrafting == nil
     local api = C_AddOns or {}
     for _, old in ipairs(OLD) do
         local done = type(BoogiesGuildSuiteDB) == "table" and type(BoogiesGuildSuiteDB.imported) == "table"

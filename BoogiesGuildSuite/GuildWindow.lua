@@ -700,6 +700,8 @@ SlashCmdList.BOOGIESGUILDSUITE = function(command)
         board.Options.Open()
     elseif word == "dark" or word == "light" then
         board.Options.SetLook(word)
+    elseif (word == "news" or word == "whatsnew" or word == "changes") and board.WhatsNew then
+        board.WhatsNew.Open()
     else
         showBoard()
     end
