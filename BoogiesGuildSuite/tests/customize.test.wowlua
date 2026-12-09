@@ -136,9 +136,12 @@ local function moveAndSize()
     end
     expect(grip).never.toBeNil()
     expect(grip).toBeVisible()
-    -- Over a board, the pointer on it finds the grip, not the board.
+    -- Over a board, a stratum above it: the pointer on it finds the grip, not the board, however high
+    -- the game stacks the board (a level above one this high is past the client's limit).
     local board = addon.Window.Frame()
-    expect(grip:GetFrameLevel()).toBeGreaterThan(board:GetFrameLevel())
+    board:SetFrameLevel(9500)
+    mock.nextFrame()
+    expect(grip:GetFrameStrata()).toBe("FULLSCREEN")
     mock.hover(grip)
     expect(GetMouseFoci()[1]).toBe(grip)
     -- The player presses the grip, moves the pointer a few frames, and lets go wherever it is.

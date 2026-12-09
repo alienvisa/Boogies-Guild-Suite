@@ -34,9 +34,12 @@ local function cornerFrames()
     end
     return list
 end
--- The size grip goes over the page too, above the corner: the page's level comes from the window's
--- own frames when it opens, and a page above the grip hid it.
-local function gripLevel() return math.min(page:GetFrameLevel() + ABOVE + #CORNER + 10, 9000) end
+-- The size grip goes over the page too, a stratum above it: the page's level comes from the window's
+-- own frames when it opens, and in the game it can stand so high that a level above it is past the
+-- client's limit. A level under the page left only the grip's outer edge to point at: its tooltip
+-- showed, and the page drew over its icon.
+local GRIP_OVER = "FULLSCREEN"
+local gripRest
 local function raiseCorner()
     local level = page:GetFrameLevel() + ABOVE
     for i, f in ipairs(cornerFrames()) do
@@ -44,17 +47,13 @@ local function raiseCorner()
         f:SetFrameStrata("DIALOG")
         f:SetFrameLevel(level + i)
     end
-    if grip then
-        grip:SetFrameStrata("DIALOG")
-        grip:SetFrameLevel(gripLevel())
-    end
+    if grip then grip:SetFrameStrata(GRIP_OVER) end
 end
 local slipped
 local function keepCorner(self)
     if self ~= page then return end
-    local list = cornerFrames()
-    if grip then list[#list + 1] = grip end
-    for _, f in ipairs(list) do
+    if grip and grip:GetFrameStrata() ~= GRIP_OVER then return raiseCorner() end
+    for _, f in ipairs(cornerFrames()) do
         if f:GetFrameStrata() ~= "DIALOG" or f:GetFrameLevel() <= self:GetFrameLevel() then
             if not slipped then
                 slipped = true
@@ -71,6 +70,10 @@ local function lowerCorner()
         f:SetFrameStrata(was[1])
         f:SetFrameLevel(was[2])
         raised[f] = nil
+    end
+    if grip and gripRest then
+        grip:SetFrameStrata(gripRest[1])
+        grip:SetFrameLevel(gripRest[2])
     end
 end
 -- A guild window shown by hand in combat is one Escape closes (see openWindow), until it hides.
@@ -240,7 +243,8 @@ local function makeDragging()
     holder = CreateFrame("Frame", nil, host)
     holder:SetAllPoints(host)
     holder:Hide()
-    holder:SetFrameStrata("DIALOG")
+    -- Over a board too, a stratum above it, as the size grip goes.
+    holder:SetFrameStrata("FULLSCREEN")
     holder:SetFrameLevel(math.min((tab:GetFrameLevel() or 0) + ABOVE + 20, 9000))
     marker = holder:CreateTexture(nil, "OVERLAY")
     marker:SetColorTexture(1, 0.82, 0.2, 0.95)
@@ -328,6 +332,7 @@ local function makeMovable()
     grip:SetPoint("BOTTOMRIGHT", host, "BOTTOMRIGHT", -3, 3)
     grip:SetFrameStrata("DIALOG")
     grip:SetFrameLevel(math.min((tab:GetFrameLevel() or 0) + ABOVE + 30, 9000))
+    gripRest = { grip:GetFrameStrata(), grip:GetFrameLevel() }
     grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
     grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
     grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
