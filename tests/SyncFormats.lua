@@ -113,7 +113,7 @@ assert(count(b,"Already heard new from First Lemon on order "..new.id)==1)
 
 -- New clients learn what each other understand; the old client never says.
 assert(a.Comm:Supports(b.name,"bounty") and a.Comm:Supports(b.name,"craftorder"))
-assert(a.Comm:Supports(b.name,"craftorder",3) and not a.Comm:Supports(b.name,"craftorder",4))
+assert(a.Comm:Supports(b.name,"craftorder",4) and not a.Comm:Supports(b.name,"craftorder",5))
 assert(not a.Comm:Supports(l.name,"bounty") and not a.Comm:PeerCaps(l.name))
 -- A message for the old client goes on the guild channel, with its old-format copy; one for a
 -- new client goes by whisper, and to that client only.

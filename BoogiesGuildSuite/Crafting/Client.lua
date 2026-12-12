@@ -89,6 +89,8 @@ function Compat.GetItemCount(item, includeBank)
 end
 
 function Compat.GetItemInfo(item)
+    -- An enchant order's "item" is minus its recipe (CraftOrders.EnchantOf): no item at all.
+    if type(item) == "number" and item <= 0 then return nil end
     if C_Item and C_Item.GetItemInfo then return C_Item.GetItemInfo(item) end
     if GetItemInfo then return GetItemInfo(item) end
 end
@@ -253,6 +255,31 @@ local function tradeItems(link, info)
 end
 function Compat.TradeItems() return tradeItems(GetTradePlayerItemLink, GetTradePlayerItemInfo) end
 function Compat.TradeTargetItems() return tradeItems(GetTradeTargetItemLink, GetTradeTargetItemInfo) end
+
+-- The item in the trade's slot that is not traded, when an enchantment waits on it: its item ID, on my
+-- side or with `target` on the partner's; nil when there is none. Their info has "usable" before it.
+function Compat.TradeEnchant(target)
+    local slot = TRADE_ENCHANT_SLOT or 7
+    local link = target and GetTradeTargetItemLink or GetTradePlayerItemLink
+    local info = target and GetTradeTargetItemInfo or GetTradePlayerItemInfo
+    if not (link and info) then return nil end
+    local l = link(slot)
+    if type(l) ~= "string" or Compat.IsSecret(l) then return nil end
+    local enchantment = select(target and 6 or 5, info(slot))
+    if Compat.IsSecret(enchantment) or type(enchantment) ~= "string" or enchantment == "" then return nil end
+    return tonumber(l:match("item:(%d+)"))
+end
+
+-- The inventory slot I wear `itemID` in, or nil.
+function Compat.WornSlot(itemID)
+    if not GetInventoryItemID then return nil end
+    for slot = 1, 19 do
+        if GetInventoryItemID("player", slot) == itemID then return slot end
+    end
+end
+function Compat.PickupInventoryItem(slot)
+    if PickupInventoryItem then return PickupInventoryItem(slot) end
+end
 
 -- The money I put in the trade, in copper.
 function Compat.TradeMoney()

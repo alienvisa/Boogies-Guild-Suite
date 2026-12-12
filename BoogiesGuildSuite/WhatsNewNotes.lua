@@ -26,4 +26,6 @@ addon.WhatsNewNotes = {
         text = "An order sent to one crafter can carry a message, shown on its own line on their banner." },
     { id = 7, version = "1.3.0", title = "What's New",
         text = "This window. After each feature update it shows what changed since the version you had. Open it again with /bgs news or from Options." },
+    { id = 8, version = "1.4.0", title = "Enchanting orders", open = "orders",
+        text = "Order an enchant from the guild's enchanters: pick the recipe, choose which of your items it goes on, and say when you are ready to meet. In the trade, Fill trade puts your item in the Will not be traded slot, and the order completes once the enchant is on it." },
 }

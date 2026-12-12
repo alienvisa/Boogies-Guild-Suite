@@ -103,8 +103,8 @@ end
 @test("new clients learn what each other read; the old client never says")
 local function capabilities()
     expect(Comm:Supports(b.name, "bounty")).toBe(true)
-    expect(Comm:Supports(b.name, "craftorder", 3)).toBe(true)
-    expect(Comm:Supports(b.name, "craftorder", 4)).toBeFalsy()
+    expect(Comm:Supports(b.name, "craftorder", 4)).toBe(true)
+    expect(Comm:Supports(b.name, "craftorder", 5)).toBeFalsy()
     expect(Comm:Supports(l.name, "bounty")).toBeFalsy()
     expect(Comm:PeerCaps(l.name)).toBeNil()
     -- One for the old client goes on the guild channel, with its old-format copy; one for a new

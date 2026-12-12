@@ -7,6 +7,8 @@ local C, D, O = craft.Board, craft.ProfDirectory, craft.CraftOrders
 -- Left: craft orders, mine, those for me to craft, those open to me or every running one in the
 -- guild. Right: the chosen order, the steps it goes through, what happens next and whose turn it
 -- is, its terms and materials, and the buttons that move it on; or the form that changes it.
+-- An enchant is not delivered but cast on the author's item in a trade, so its order shows that
+-- item, where the other side is and whether they said they are ready, and helps the two meet.
 ----------------------------------------------------------------------
 local QUEUES = { { "mine", "Mine" }, { "forme", "For me" }, { "open", "Open to me" }, { "guild", "Guild" } }
 local EMPTY = {
@@ -21,9 +23,10 @@ local RANK = { open = 1, accepted = 2, mats = 3, done = 4 }
 -- The steps of `o`: { name, state = "past", "now" or "ahead" }; without materials to send, three.
 local function orderSteps(o)
     local at, out = RANK[O.StateOf(o)], {}
+    local enchant = O.EnchantOf(o.item)
     for k, st in ipairs(STEPS) do
         if not (st[1] == "mats" and o.mode == "own") then
-            out[#out + 1] = { name = st[2], state = at and (k < at and "past" or k == at and "now") or "ahead" }
+            out[#out + 1] = { name = (enchant and st[1] == "done") and "Enchanted" or st[2], state = at and (k < at and "past" or k == at and "now") or "ahead" }
         end
     end
     -- The last step is an end, not something under way.
@@ -35,14 +38,34 @@ local function span(seconds)
     if seconds < 86400 then return math.floor(seconds / 3600) .. " h" end
     return math.floor(seconds / 86400) .. " d"
 end
+-- What happens next for an enchant once it is accepted, and whether it is up to me.
+local function nextEnchant(o, roster, state)
+    local me = O:MyKey()
+    local author = C.Name(o.who, roster)
+    local crafter = C.Name(o.cr, roster)
+    if state == "accepted" and o.mode == "mats" and o.who == me then
+        return "Meet " .. crafter .. " and open a trade: Fill trade puts in your item and the materials.", true
+    elseif o.who == me then
+        return "Meet " .. crafter .. " and open a trade: Fill trade puts your item in the Will not be traded slot.", true
+    elseif o.cr == me then
+        return "Meet " .. author .. " and open a trade. Cast the enchant on their item in the Will not be traded slot;"
+            .. " the order completes when the trade goes through.", true
+    end
+    return crafter .. " will enchant " .. author .. "'s item when they meet."
+end
 -- What happens next, and whether it is up to me.
 local function nextStep(o, roster)
     local me, state = O:MyKey(), O.StateOf(o)
     local author = C.Name(o.who, roster)
     local crafter = o.cr and C.Name(o.cr, roster)
     local rest = o.n - (o.got or 0)
+    if (state == "accepted" or state == "mats") and O.EnchantOf(o.item) then return nextEnchant(o, roster, state) end
     if state == "open" then
         if O:CanAccept(o) then
+            if O.EnchantOf(o.item) then
+                return O:CanCraft(o.item) and "You know this enchant. Accept it, then meet them to cast it."
+                    or "You do not know this enchant. Accept only if you can cast it.", true
+            end
             return O:CanCraft(o.item) and "You can craft this. Accept it to assign yourself."
                 or "You do not know this recipe. Accept only if you can get it made.", true
         end
@@ -125,7 +148,7 @@ local function build(left, right)
     end, function(r, o)
         local roster = page.roster
         r.icon:Set(C.ItemIcon(o.item), C.Quality(o.item))
-        r.name:SetText(C.ItemName(o.item) .. T.Color(T.FADED, "  x" .. o.n))
+        r.name:SetText(C.ItemName(o.item) .. (O.EnchantOf(o.item) and "" or T.Color(T.FADED, "  x" .. o.n)))
         local other
         if page.queue == "mine" then
             other = o.cr and C.Name(o.cr, roster) or o.to and (C.Name(o.to, roster) .. " (asked)") or "any crafter"
@@ -206,10 +229,10 @@ local function build(left, right)
     -- Its terms on the left, the materials it takes on the right.
     local LABEL, COLUMN = 76, 196
     local fields = {}
-    for i, label in ipairs({ "Crafter", "Materials", "Tip", "Delivered", "Expires in", "Note" }) do
+    for i, label in ipairs({ "Crafter", "Enchant on", "Meet", "Materials", "Tip", "Delivered", "Expires in", "Note" }) do
         fields[i] = T.Field(card, label, LABEL, COLUMN)
     end
-    local crafterField, matsField, tipField, deliveredField, expiresField, noteField = unpack(fields)
+    local crafterField, onField, meetField, matsField, tipField, deliveredField, expiresField, noteField = unpack(fields)
     local matHead = T.Text(card, 11, T.RED)
     matHead:SetPoint("TOPLEFT", 222, -152)
     local mats = C.Items(card, 1, 166)
@@ -235,6 +258,14 @@ local function build(left, right)
     local withdraw = add("Withdraw", 90, function()
         page.confirming = page.order and page.order.id
         page:ShowOrder(page.order)
+    end)
+    local ready = add("Ready to meet", 110, function()
+        if page.order then O:Ready(page.order.id) end
+        page:ShowOrder(page.order)
+    end)
+    local invite = add("Invite", 90, function()
+        local call = C_PartyInfo and C_PartyInfo.InviteUnit or InviteUnit
+        if page.whisperTo and call then pcall(call, (page.whisperTo:gsub(" ", "-", 1))) end
     end)
     local whisper = add("Whisper", 110, function() if page.whisperTo and T.Whisper then T.Whisper(O.NameOf(page.whisperTo)) end end)
     local yes = add("Yes, withdraw", 110, function()
@@ -282,7 +313,8 @@ local function build(left, right)
         icon.item = o.item
         kicker:SetText(stateName:upper())
         kicker:SetTextColor(stateColor[1], stateColor[2], stateColor[3])
-        name:SetText(C.ItemName(o.item) .. T.Color(T.FADED, "  x" .. o.n))
+        local enchant = O.EnchantOf(o.item) ~= nil
+        name:SetText(C.ItemName(o.item) .. (enchant and "" or T.Color(T.FADED, "  x" .. o.n)))
         sub:SetText("Requested by " .. C.Name(o.who, roster) .. "  ·  " .. span(t - (o.ts or t)) .. " ago")
         layoutSteps(orderSteps(o))
 
@@ -299,13 +331,30 @@ local function build(left, right)
             banner:SetColorTexture(T.INK[1], T.INK[2], T.INK[3], 0.05)
         end
 
+        crafterField.label:SetText(enchant and "Enchanter" or "Crafter")
+        onField:SetShown(enchant)
+        onField:Set(o.on and C.ItemName(o.on) or T.Color(T.FADED, "Chosen at the trade"))
+        -- Where the other side of an accepted enchant is, and whether they said they are ready.
+        local other = o.who == me and o.cr or (o.cr == me and o.who) or nil
+        local meeting = enchant and other ~= nil and (state == "accepted" or state == "mats")
+        meetField:SetShown(meeting)
+        if meeting then
+            local w = roster[other]
+            local where = not (w and w.online) and T.Color(T.FADED, "offline")
+                or (w.zone and ("in " .. w.zone)) or "online"
+            local said = o.ready and o.ready[other]
+            local mine = o.ready and o.ready[me]
+            meetField:Set(C.First(other) .. " " .. where
+                .. (said and t - said < 3600 and T.Color(T.GREEN, ", ready " .. span(t - said) .. " ago") or "")
+                .. (mine and t - mine < 3600 and T.Color(T.FADED, "  ·  you said you are ready") or ""))
+        end
         crafterField:Set(o.cr and C.Name(o.cr, roster)
             or (o.to and (C.Name(o.to, roster) .. T.Color(T.FADED, " (asked)")) or T.Color(T.FADED, "Any guildmate")))
         matsField:Set(o.mode == "own" and "From the crafter" or "From the requester")
         tipField:Set((o.tip or 0) > 0 and (T.Coins(o.tip) .. (o.who == me and o.paid and T.Color(T.GREEN, "  paid") or ""))
             or T.Color(T.FADED, "None"))
         local got = state == "done" and o.n or o.got or 0
-        deliveredField:SetShown(o.cr ~= nil and o.n > 1)
+        deliveredField:SetShown(o.cr ~= nil and o.n > 1 and not enchant)
         deliveredField:Set(T.Color(got >= o.n and T.GREEN or got > 0 and C.AMBER or T.FADED, got .. " of " .. o.n))
         expiresField:SetShown(state == "open")
         expiresField:Set(span((o.ts or t) + O.OPEN_DAYS * 86400 - t))
@@ -345,6 +394,11 @@ local function build(left, right)
                 sent:SetShown(state == "accepted" and o.mode == "mats")
                 complete:Show()
                 release:SetShown(o.cr == me)
+                if enchant then
+                    ready:Show()
+                    local w = roster[o.who == me and o.cr or o.who]
+                    invite:SetShown(w ~= nil and w.online == true)
+                end
             end
             if o.who == me and active then
                 modify:SetShown(O:CanModify(o))
@@ -356,6 +410,8 @@ local function build(left, right)
                 whisper:SetText("Whisper " .. C.First(self.whisperTo))
                 fit(whisper, 90)
                 whisper:Show()
+                invite:SetText("Invite " .. C.First(self.whisperTo))
+                fit(invite, 80)
             end
         end
         flow()

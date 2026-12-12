@@ -8,7 +8,8 @@ local AREAS = { prof="Professions", craftorder="Orders", memberGear="Gear" }
 -- gear. An area's capability number goes up when it learns actions older copies do not know.
 local PRIORITY = { craftorder="NORMAL" }
 -- prof and memberGear 2: they pass on the records of guildmates who are offline (Repair.Relay).
-local VERSION = { craftorder=3, prof=2, memberGear=2 }
+-- craftorder 4: enchant orders (a negative item) and rdy.
+local VERSION = { craftorder=4, prof=2, memberGear=2 }
 -- Recipe lists (sorted and hashed) and gear come by the dozen at login: handled out of combat, a few
 -- each frame (Comm.lua). Orders are not: a crafter is waiting on them.
 local DEFER = { prof=true, memberGear=true }

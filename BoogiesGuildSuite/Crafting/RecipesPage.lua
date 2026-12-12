@@ -7,7 +7,8 @@ local C, D, O = craft.Board, craft.ProfDirectory, craft.CraftOrders
 -- Left: the guild's recipe book, every recipe of every profession or of one: those the guild knows
 -- (at first), all of them or those nobody knows yet, searchable by name and sorted by skill, by name
 -- or by how many know it. Right: the chosen recipe, its reagents and who can craft it, and the form
--- that orders it from the guild.
+-- that orders it from the guild. An enchant is ordered too: the enchanter casts it on the author's
+-- item in a trade.
 ----------------------------------------------------------------------
 local function build(left, right)
     local page = { line = 0, coverage = "guild", query = "", sort = D.SORTS[1][1] }
@@ -134,9 +135,9 @@ local function build(left, right)
     end
     -- Running guild orders for what `r` makes.
     local function running(r)
-        local n = 0
-        if not C.Makes(r) then return n end
-        for _, o in ipairs(O:Rows("guild")) do if o.item == r.out then n = n + 1 end end
+        local n, item = 0, C.OrderItem(r)
+        if not item then return n end
+        for _, o in ipairs(O:Rows("guild")) do if o.item == item then n = n + 1 end end
         return n
     end
 
@@ -153,7 +154,11 @@ local function build(left, right)
         sub:SetText(source(r))
         local yield = item and O:KnownYield(item, r.id) or 1
         stats[1]:Set(#r.crafters, "Crafters", "in the guild", #r.crafters > 0 and T.INK or T.FADED)
-        stats[2]:Set(yield, "Each craft", yield == 1 and "makes one" or "makes")
+        if O.EnchantOf(C.OrderItem(r)) then
+            stats[2]:Set(1, "Each cast", "enchants one item")
+        else
+            stats[2]:Set(yield, "Each craft", yield == 1 and "makes one" or "makes")
+        end
         stats[3]:Set(running(r), "Orders", "running")
         local entries = {}
         for _, v in ipairs(D.Reagents(r.id)) do
@@ -169,8 +174,9 @@ local function build(left, right)
         for _, key in ipairs(r.crafters) do names[#names + 1] = C.Name(key, roster) end
         crafters:SetText(#names > 0 and table.concat(names, ",  ")
             or T.Color(T.FADED, "Nobody in the guild knows this recipe yet."))
-        order:SetShown(item ~= nil)
-        cannot:SetShown(item == nil)
+        local orderable = C.OrderItem(r) ~= nil
+        order:SetShown(orderable)
+        cannot:SetShown(not orderable)
     end
 
     function page:Refresh()
