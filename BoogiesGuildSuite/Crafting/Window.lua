@@ -43,7 +43,9 @@ end
 ----------------------------------------------------------------------
 -- Items, recipes and guildmates
 ----------------------------------------------------------------------
+-- An order's item, or its enchant (CraftOrders.EnchantOf): the enchant's name and spell icon.
 function C.ItemName(id)
+    if O.EnchantOf(id) then return O.ItemName(id) end
     return craft.Compat.GetItemInfo(id) or ("Item #" .. tostring(id))
 end
 function C.Quality(id)
@@ -51,10 +53,18 @@ function C.Quality(id)
     return quality
 end
 function C.ItemIcon(id)
+    local enchant = O.EnchantOf(id)
+    if enchant then return C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(enchant) or 134400 end
     return id and id > 0 and C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(id) or 134400
 end
 local function makes(r) return r.out and r.out > 0 end
 C.Makes = makes
+-- What an order for recipe `r` names as its item: the item it makes, minus the recipe for an enchant
+-- (CraftOrders.EnchantOf), or nil when it can be neither.
+function C.OrderItem(r)
+    if makes(r) then return r.out end
+    return O.EnchantOf(-r.id) and -r.id or nil
+end
 function C.RecipeIcon(r)
     if makes(r) then return C.ItemIcon(r.out) end
     return C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(r.id) or 134400
@@ -85,6 +95,7 @@ function C.First(key) return (O.NameOf(key) or ""):match("^(%S+)") or "" end
 
 -- The tooltip of an item, or of the recipe's spell when it makes none, with lines of help below.
 function C.Tip(owner, item, spell, ...)
+    spell = spell or O.EnchantOf(item)
     if not (item or spell) then return end
     GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
     if item and item > 0 then GameTooltip:SetItemByID(item) else GameTooltip:SetSpellByID(spell) end
@@ -286,7 +297,10 @@ function C.Form(parent, hooks)
     frame:SetAllPoints()
     frame:Hide()
     local form = { frame = frame }
-    local recipe, editing, editFrom, recipient, material
+    local recipe, editing, editFrom, recipient, material, target
+    -- The order's item: the recipe's, or the one under change. Negative for an enchant.
+    local function item() return recipe and C.OrderItem(recipe) or editing and editing.item end
+    local function enchanting() return O.EnchantOf(item()) ~= nil end
 
     local head = T.Text(frame, 22, T.RED, true)
     head:SetPoint("TOPLEFT", 18, -12)
@@ -307,12 +321,25 @@ function C.Form(parent, hooks)
         return fs
     end
 
-    caption("Qty", 18, -118)
+    local qtyCaption = caption("Qty", 18, -118)
     local qty = T.Edit(frame, 40, 3, true)
     qty:SetPoint("TOPLEFT", 24, -132)
-    caption("Crafter", 82, -118)
+    -- An enchant's line of its own: which of my items it goes on.
+    local targetCaption = caption("Item to enchant", 18, -128)
+    local targets = C.Menu(frame, 366, function()
+        local options, seen = {}, {}
+        for _, t in ipairs(O:EnchantTargets(item())) do
+            seen[t.itemID] = true
+            options[#options + 1] = { t.itemID, C.ItemName(t.itemID) .. (t.worn and "" or "  (in your bags)") }
+        end
+        if target and not seen[target] then options[#options + 1] = { target, C.ItemName(target) } end
+        options[#options + 1] = { false, "I will put it in the trade myself" }
+        return options
+    end, function() return target end, function(v) target = v end)
+    targets:SetPoint("TOPLEFT", 14, -140)
+    local crafterCaption = caption("Crafter", 82, -118)
     local who = C.Menu(frame, 150, function()
-        local options = { { false, "Any guild crafter" } }
+        local options = { { false, enchanting() and "Any enchanter" or "Any guild crafter" } }
         local roster = D.Roster()
         local keys = recipe and recipe.crafters or {}
         if editing then
@@ -337,23 +364,23 @@ function C.Form(parent, hooks)
         form:Labels()
     end)
     who:SetPoint("TOPLEFT", 78, -130)
-    caption("Materials", 246, -118)
+    local materialsCaption = caption("Materials", 246, -118)
     local materials = C.Menu(frame, 140, function()
         return { { "mats", "I send them" }, { "own", "Crafter's own" } }
     end, function() return material end, function(v) material = v end)
     materials:SetPoint("TOPLEFT", 242, -130)
 
-    caption("Tip", 18, -164)
+    local tipCaption = caption("Tip", 18, -164)
     -- Named, because the template names its gold, silver and copper boxes after the frame.
     local ok, tipFrame = pcall(CreateFrame, "Frame", "BoogiesGuildSuiteCraftTip" .. forms, frame, "MoneyInputFrameTemplate")
-    local tipBox
+    local tipBox, copperCaption
     if ok and tipFrame then
         tipFrame:SetPoint("TOPLEFT", 20, -180)
     else
         tipFrame = nil
         tipBox = T.Edit(frame, 90, 10, true)
         tipBox:SetPoint("TOPLEFT", 24, -178)
-        caption("copper", 120, -183)
+        copperCaption = caption("copper", 120, -183)
     end
     local function tipCopper()
         if tipFrame and MoneyInputFrame_GetCopper then return MoneyInputFrame_GetCopper(tipFrame) or 0 end
@@ -373,13 +400,39 @@ function C.Form(parent, hooks)
     local note = T.Edit(frame, 166, O.NOTE_MAX or 80)
     note:SetPoint("TOPLEFT", 220, -178)
     function form:Labels()
-        noteCaption:SetText((recipient and "Message to crafter" or "Note"):upper())
+        local enchant = enchanting()
+        noteCaption:SetText((recipient and (enchant and "Message to enchanter" or "Message to crafter") or "Note"):upper())
+        crafterCaption:SetText((enchant and "Enchanter" or "Crafter"):upper())
     end
 
     local reagentHead = T.Section(frame, "Reagents")
-    reagentHead:SetPoint("TOPLEFT", 18, -212)
     local reagents = C.Items(frame, 2, 366)
-    reagents:SetPoint("TOPLEFT", 18, -228)
+    -- An enchant has no quantity but the item it goes on, on a line above the rest.
+    local function at(region, x, y)
+        region:ClearAllPoints()
+        region:SetPoint("TOPLEFT", x, y)
+    end
+    local function layout()
+        local enchant = enchanting()
+        local down = enchant and 56 or 0
+        qtyCaption:SetShown(not enchant)
+        qty:SetShown(not enchant)
+        targetCaption:SetShown(enchant)
+        targets:SetShown(enchant)
+        local x = enchant and 18 or 82
+        at(crafterCaption, x, -118 - down)
+        at(who, x - 4, -130 - down)
+        at(materialsCaption, x + 164, -118 - down)
+        at(materials, x + 160, -130 - down)
+        at(tipCaption, 18, -164 - down)
+        if tipFrame then at(tipFrame, 20, -180 - down) end
+        if tipBox then at(tipBox, 24, -178 - down) end
+        if copperCaption then at(copperCaption, 120, -183 - down) end
+        at(noteCaption, 214, -164 - down)
+        at(note, 220, -178 - down)
+        at(reagentHead, 18, -212 - down)
+        at(reagents, 18, -228 - down)
+    end
     local status = T.Para(frame, 11, T.RED, 366)
     status:SetPoint("BOTTOMLEFT", 18, 42)
 
@@ -399,7 +452,8 @@ function C.Form(parent, hooks)
             crafts = O:Crafts(editing)
             n = editing.n
         end
-        reagentHead:SetText(("Reagents for " .. n .. (crafts ~= n and (" (" .. crafts .. " crafts)") or "")):upper())
+        reagentHead:SetText(enchanting() and "REAGENTS"
+            or ("Reagents for " .. n .. (crafts ~= n and (" (" .. crafts .. " crafts)") or "")):upper())
         reagents:Set(entries)
     end
     qty:SetScript("OnTextChanged", function() if recipe then showReagents() end end)
@@ -413,20 +467,21 @@ function C.Form(parent, hooks)
         local o, tip = editing, tipCopper()
         local said = (note:GetText() or ""):match("^%s*(.-)%s*$")
         if n == o.n and tip == (o.tip or 0) and said == (o.note or "") and material == o.mode
-            and (recipient or nil) == (o.cr or o.to) then
+            and (recipient or nil) == (o.cr or o.to) and (target or nil) == o.on then
             saved(o)   -- nothing changed: nobody is asked again
             return
         end
-        local placed, err = O:Modify(o.id, { n = n, tip = tip, note = said, to = recipient or nil, mode = material })
+        local placed, err = O:Modify(o.id, { n = n, tip = tip, note = said, to = recipient or nil, mode = material,
+            on = target or false })
         if placed then saved(placed) else status:SetText(err) end
     end
     place = T.Button(frame, "Place order", 110, function()
         if not (recipe or editing) then return end
-        local n = qty:GetNumber()
+        local n = enchanting() and 1 or qty:GetNumber()
         if n < 1 or n > O.MAX_N then status:SetText("Enter a quantity from 1 to " .. O.MAX_N .. ".") return end
         if editing then saveChanges(n) return end
-        local o, err = O:Place(recipe.out, { recipe = recipe.id, n = n, tip = tipCopper(),
-            note = note:GetText(), to = recipient or nil, mode = material })
+        local o, err = O:Place(item(), { recipe = recipe.id, n = n, tip = tipCopper(),
+            note = note:GetText(), to = recipient or nil, mode = material, on = target or nil })
         if o then
             frame:Hide()
             C.Show("orders", o.id)
@@ -446,13 +501,18 @@ function C.Form(parent, hooks)
     local function open()
         frame:Show()
         status:SetText("")
+        layout()
         who:Update()
         materials:Update()
+        targets:Update()
     end
 
     function form:Order(r, to)
         recipe, editing = r, nil
         recipient, material = to or false, "mats"
+        -- What I wear where the enchant goes, when I wear something there.
+        local first = O:EnchantTargets(C.OrderItem(r))[1]
+        target = first and first.worn and first.itemID or false
         if recipient == O:MyKey() then recipient = false end
         head:SetText("Place an Order")
         icon:Set(C.RecipeIcon(r), C.Quality(r.out))
@@ -460,8 +520,10 @@ function C.Form(parent, hooks)
         name:SetText(C.RecipeName(r))
         local yield = O:KnownYield(r.out, r.id) or 1
         sub:SetText(C.RecipeLine(r) .. (yield > 1 and ("  ·  each craft makes " .. yield) or ""))
-        about:SetText("Guildmates who know the recipe see it at once. It runs out if nobody accepts it within "
-            .. O.OPEN_DAYS .. " days.")
+        about:SetText((enchanting()
+            and "Enchanters see it at once. When one accepts, meet and trade: they cast it on your item. "
+            or "Guildmates who know the recipe see it at once. ")
+            .. "It runs out if nobody accepts it within " .. O.OPEN_DAYS .. " days.")
         place:SetText("Place order")
         cancel:SetText("Cancel")
         qty:SetText("1")
@@ -473,7 +535,7 @@ function C.Form(parent, hooks)
     end
     function form:Edit(o)
         recipe, editing = nil, o
-        recipient, material = o.cr or o.to or false, o.mode
+        recipient, material, target = o.cr or o.to or false, o.mode, o.on or false
         editFrom = recipient
         head:SetText("Change Your Order")
         icon:Set(C.ItemIcon(o.item), C.Quality(o.item))
@@ -513,6 +575,7 @@ function C.Form(parent, hooks)
             name:SetText(C.RecipeName(recipe))
         end
         who:Update()
+        targets:Update()
         showReagents()
         return true
     end

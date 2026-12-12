@@ -5,8 +5,9 @@ local log = addon.Log or function() end
 ----------------------------------------------------------------------
 -- Boogie's Guild Suite - Craft order banners
 --
--- A banner at the top of the screen when a guildmate asks me to craft something ("request"), and
--- when an order of mine is completed ("done", with a reminder of the promised tip). It stays HOLD
+-- A banner at the top of the screen when a guildmate asks me to craft something ("request"), when
+-- an order of mine is completed ("done", with a reminder of the promised tip), and when the other
+-- side of an enchant is ready to meet ("ready", with where they are). It stays HOLD
 -- seconds and fades; the pointer over it holds it. Left-click opens the order, right-click
 -- dismisses it. One at a time; none in combat: they wait for it to end.
 -- What it says is the player's to write (Notify.lua), and a request shows the message its author
@@ -53,7 +54,13 @@ end
 local function values(kind, o, name)
     local tip = (o.tip or 0) > 0 and Compat.Coins(o.tip)
     local v = { item = name, count = o.n }
-    if kind == "done" then
+    if kind == "ready" then
+        -- The other side of the enchant: the enchanter of my order, or the author of theirs.
+        local by = o.who == O:MyKey() and o.cr or o.who
+        v.name = by and O.NameOf(by) or "Your guildmate"
+        local where = by and O.Where(by) or ""
+        v.where = where ~= "" and ("They are" .. where .. ".") or color(T.FADED, "Whisper them to meet up.")
+    elseif kind == "done" then
         v.crafter = o.cr and O.NameOf(o.cr) or "The crafter"
         v.tip = not tip and color(T.FADED, "No tip was promised.")
             or o.paid and color(T.GREEN, "Tip paid: " .. tip)
@@ -91,7 +98,13 @@ local function paint()
     frame.hint:SetText(HINT)
     local name, _, quality, _, _, _, _, _, _, icon = Compat.GetItemInfo(o.item)
     name = name or O.ItemName(o.item)
-    frame.icon:SetTexture(icon or (C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(o.item)) or 134400)
+    local enchant = O.EnchantOf(o.item)
+    if enchant then
+        icon = C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(enchant)
+    elseif not icon then
+        icon = C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(o.item)
+    end
+    frame.icon:SetTexture(icon or 134400)
     rim(quality)
     frame.item:SetText(name .. (o.n > 1 and color(T.FADED, "  x" .. o.n) or ""))
     local v = values(kind, o, name)
@@ -117,6 +130,7 @@ local function holds(entry)
     if not o then return false end
     local state = O.StateOf(o)
     if entry.kind == "done" then return state == "done" end
+    if entry.kind == "ready" then return state == "accepted" or state == "mats" end
     return state == "open" and o.to == O:MyKey()
 end
 
@@ -286,7 +300,8 @@ local function add(entry)
     C_Timer.After(SETTLE + 0.05, function() pump() end)
 end
 
--- kind "request" (someone asks me to craft o) or "done" (my order o is completed).
+-- kind "request" (someone asks me to craft o), "done" (my order o is completed) or "ready" (the other
+-- side of enchant o is ready to meet).
 O.uiBanner = function(kind, o)
     if current and current.id == o.id and current.kind == kind then return end
     add({ kind = kind, id = o.id, o = o })
@@ -360,6 +375,11 @@ function craft.PreviewBanners(kind)
     local o = O:Rows("mine")[1] or O:Rows("guild")[1]
     local sample = { id = o and o.id or "preview", item = o and o.item or 2454, n = o and o.n or 1, mode = "mats", tip = 10000,
         who = O:MyKey(), cr = O:MyKey(), note = "Could you make it before the raid tonight? Thanks!" }
+    if kind == "ready" then
+        local enchant = { id = "preview/ready", item = -7418, n = 1, mode = "mats", who = O:MyKey(), cr = O:MyKey() }
+        add({ kind = "ready", id = enchant.id, o = enchant, preview = true })
+        return
+    end
     if kind ~= "done" then add({ kind = "request", id = sample.id, o = sample, preview = true }) end
     if kind ~= "request" then add({ kind = "done", id = sample.id, o = sample, preview = true }) end
 end

@@ -1,0 +1,243 @@
+-- Enchant orders: an enchant makes no item, so its order names minus the recipe and the item to
+-- enchant; the two sides meet, and the enchant cast on that item in a trade completes it. The
+-- trade window's slots are faked, as the emulator puts nothing in them.
+import test, beforeAll, beforeEach, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "../support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ timeout = 300 })
+
+local O: any
+local C: any
+local me: string
+local b: s.Mate
+local c: s.Mate
+local ENCHANT = 7418          -- Enchant Bracer - Minor Health
+local ITEM = -ENCHANT
+local BRACER = 4062
+local DUST = 247786
+local seq = 0
+local banners: string[] = {}
+
+-- The trade window: whom it is with, and what each side put in: { id, count, enchantment }.
+local T: any = { mine = {}, theirs = {} }
+local function now(): number return GetServerTime() end
+local function link(id: number): string return "|cffffffff|Hitem:" .. id .. "::::::::60:::::|h[Item " .. id .. "]|h|r" end
+
+local function fakes()
+    local realName = UnitFullName
+    mock.fake("UnitFullName", function(unit: any)
+        if unit == "player" then return "Player", nil end
+        if (unit == "NPC" or unit == "npc") and T.partner then return T.partner.first, T.partner.last end
+        return realName(unit)
+    end)
+    mock.fake("GetTradePlayerItemLink", function(i: number): any
+        local x = T.mine[i]
+        return x and link(x[1]) or nil
+    end)
+    mock.fake("GetTradePlayerItemInfo", function(i: number): ...any
+        local x = T.mine[i]
+        if x then return "Item " .. x[1], 134187, x[2], 1, x[3], false, false, x[1] end
+        return nil, nil, 0, 0, nil, false, false, 0
+    end)
+    mock.fake("GetTradeTargetItemLink", function(i: number): any
+        local x = T.theirs[i]
+        return x and link(x[1]) or nil
+    end)
+    mock.fake("GetTradeTargetItemInfo", function(i: number): ...any
+        local x = T.theirs[i]
+        if x then return "Item " .. x[1], 134187, x[2], 1, true, x[3], x[1] end
+        return nil, nil, 0, 0, false, nil, 0
+    end)
+    mock.fake("GetPlayerTradeMoney", function() return 0 end)
+    mock.stub(O, "uiBanner", function(kind: string, o: any) banners[#banners + 1] = kind .. " " .. o.id end)
+end
+
+local function said(pattern: string): boolean
+    for _, line in ipairs(mock.printed()) do
+        if line:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):find(pattern) then return true end
+    end
+    return false
+end
+local function from(mate: s.Mate, action: string, payload: any)
+    s.send(mate, "craftorder", action, payload)
+    mock.nextFrame()
+end
+-- An enchant order a guildmate places.
+local function theirsOf(mate: s.Mate, opts: any?): any
+    seq += 1
+    local t = now()
+    local o: any = { id = "e" .. t .. seq, item = ITEM, n = 1, mode = "own", tip = 0, ts = t, at = t, on = BRACER }
+    for k, v in pairs(opts or {}) do o[k] = v end
+    from(mate, "new", o)
+    return O:Get(o.id)
+end
+-- A trade with `mate` that went through.
+local function trade(mate: s.Mate, gives: any, takes: any)
+    T.partner = mate
+    mock.fireEvent("TRADE_SHOW")
+    T.mine, T.theirs = gives, takes
+    mock.fireEvent("TRADE_ACCEPT_UPDATE", 1, 1)
+    mock.fireEvent("TRADE_CLOSED")
+    T.mine, T.theirs = {}, {}
+    mock.fireEvent("TRADE_PLAYER_ITEM_CHANGED", 1)
+    mock.fireEvent("UI_INFO_MESSAGE", LE_GAME_ERR_TRADE_COMPLETE, ERR_TRADE_COMPLETE)
+    T.partner = nil
+    mock.nextFrame()
+end
+local function clear()
+    for _, o in ipairs(O:Rows("mine")) do
+        if O.IsActive(o) then O:Act(o.id, "cancel") end
+    end
+    mock.advanceTime(60)
+    mock.nextFrame()
+    banners = {}
+    s.clearSent()
+end
+local function root(): any return C.Frame() end
+
+@beforeEach
+local function each()
+    fakes()
+    if O then clear() end
+end
+
+@beforeAll
+local function setup()
+    O = addon.Crafting.CraftOrders
+    fakes()
+    me = s.me()
+    s.freshGuild()
+    b = s.guildmate("Second", "Lemon", { zone = "Ironforge" })
+    c = s.guildmate("Third", "Lemon", { zone = "Stormwind City" })
+    s.offerRecipes(b, 333, 100, { ENCHANT })
+    mock.defineItem(BRACER, { name = "Test Bracers", quality = 2 })
+    mock.defineItem(DUST, { name = "Test Dust", stackCount = 20, maxStack = 20, quality = 1 })
+    mock.player:equip(9, BRACER)
+    mock.waitSeconds(25)
+    SlashCmdList.BOOGIESGUILDSUITE("orders")
+    mock.nextFrame()
+    C = addon.Crafting.Board
+end
+
+@test("the recipe book orders an enchant for the bracers the player wears, one at a time")
+local function ordering()
+    expect(O.EnchantOf(ITEM)).toBe(ENCHANT)
+    expect(#O:CraftersOf(ITEM)).toBe(1)
+    C.Open("recipes", ENCHANT)
+    mock.nextFrame()
+    expect(s.shown(root(), "This recipe makes no item, so it cannot be ordered.")).toBeNil()
+    expect(s.press(root(), "Place an order")).toBe(true)
+    mock.nextFrame()
+    expect(s.shown(root(), "ITEM TO ENCHANT")).never.toBeNil()
+    expect(s.shown(root(), "ENCHANTER")).never.toBeNil()
+    expect(s.press(root(), "Place order")).toBe(true)
+    mock.nextFrame()
+    local o = O:Rows("mine")[1]
+    expect(o).never.toBeNil()
+    expect(o.item).toBe(ITEM)
+    expect(o.on).toBe(BRACER)
+    expect(o.n).toBe(1)
+    -- The Orders page shows what it goes on, and no quantity.
+    expect(C.Current()).toBe("orders")
+    expect(s.shown(root(), "Enchant on")).never.toBeNil()
+    expect(s.shown(root(), "Test Bracers")).never.toBeNil()
+    -- Its guildmates' enchanter heard it with the item named.
+    local sent = s.only(s.sent(true), "craftorder", "new")
+    expect(#sent).toBeGreaterThan(0)
+    expect(sent[1].m.p.item).toBe(ITEM)
+    expect(sent[1].m.p.on).toBe(BRACER)
+    -- Changing it keeps the item, or names none.
+    local changed = O:Modify(o.id, { n = 1, mode = "own", on = false })
+    expect(changed.on).toBeNil()
+    expect(O:Modify(changed.id, { n = 1, mode = "own", on = BRACER }).on).toBe(BRACER)
+end
+
+@test("accepted: either side says it is ready, and the other hears where they are")
+local function meeting()
+    local o = O:Place(ITEM, { recipe = ENCHANT, on = BRACER, mode = "own" })
+    mock.nextFrame()
+    from(b, "acc", { id = o.id, at = now() })
+    expect(said("Second Lemon accepted your order for .*Meet them and open a trade")).toBe(true)
+    -- Only its enchanter's word counts; not before it is accepted, nor from anyone else.
+    from(c, "rdy", { id = o.id, at = now() })
+    expect(O:Get(o.id).ready).toBeNil()
+    from(b, "rdy", { id = o.id, at = now() })
+    expect(O:Get(o.id).ready[b.name]).never.toBeNil()
+    expect(said("Second Lemon is ready to meet for .* in Ironforge")).toBe(true)
+    expect(banners[#banners]).toBe("ready " .. o.id)
+    -- The page says where they are and that they are ready; the player can say so too.
+    C.Open("orders", o.id)
+    mock.nextFrame()
+    expect(s.shownLike(root(), "Second in Ironforge.*ready")).never.toBeNil()
+    expect(s.press(root(), "Ready to meet")).toBe(true)
+    mock.nextFrame()
+    local rdy = s.only(s.sent(true), "craftorder", "rdy")
+    expect(#rdy).toBeGreaterThan(0)
+    expect(O:Get(o.id).ready[me]).never.toBeNil()
+    expect(s.shown(root(), "Invite Second")).never.toBeNil()
+    -- An item's order has no meeting.
+    local P = addon.Crafting.ProfCatalog
+    local potion = O:Place(P.recipes[2329][P.F.out], { recipe = 2329, mode = "own" })
+    mock.nextFrame()
+    from(b, "acc", { id = potion.id, at = now() })
+    expect(O:Ready(potion.id)).toBe(false)
+end
+
+@test("as the author: the button puts the bracers in the slot that is not traded, and the cast completes it")
+local function authoring()
+    local o = O:Place(ITEM, { recipe = ENCHANT, on = BRACER, mode = "mats" })
+    mock.nextFrame()
+    from(b, "acc", { id = o.id, at = now(), rg = { DUST, 1 }, y = 1 })
+    -- What is worn cannot go in a trade: the player is told to take it off.
+    local dropped: any = nil
+    expect(O:PutEnchantItem(O:Get(o.id), function() end)).toBe(false)
+    expect(said("Take off")).toBe(true)
+    -- From the bags it goes in.
+    mock.player:equip(9, nil)
+    mock.setBag(0, { slots = 16, items = { { id = BRACER, count = 1 }, { id = DUST, count = 5 } } })
+    mock.nextFrame()
+    expect(O:PutEnchantItem(O:Get(o.id), function() dropped = { GetCursorInfo() } end)).toBe(true)
+    expect(dropped[2]).toBe(BRACER)
+    -- A trade with the dust but no enchant cast moves the materials only.
+    trade(b, { { DUST, 1 }, [7] = { BRACER, 1 } }, {})
+    expect(O:Get(o.id).st).toBe("mats")
+    -- The enchant cast on the bracers in the trade completes the order.
+    trade(b, { [7] = { BRACER, 1, "Minor Health" } }, {})
+    expect(O:Get(o.id).st).toBe("done")
+    expect(said("Order completed: Second Lemon enchanted your item")).toBe(true)
+    expect(banners[#banners]).toBe("done " .. o.id)
+    mock.setBag(0, { slots = 16, items = {} })
+    mock.player:equip(9, BRACER)
+end
+
+@test("as the enchanter: casting it on their item in a trade completes their order; nothing is mailed")
+local function enchanting()
+    local o = theirsOf(b)
+    expect(o).never.toBeNil()
+    expect(O:CanAccept(o)).toBeTruthy()
+    expect(O:Act(o.id, "accept")).toBeTruthy()
+    mock.nextFrame()
+    expect(#O:MailRows()).toBe(0)
+    expect(#(O:ToHand(O:Get(o.id), "crafter"))).toBe(0)
+    -- Their bracers without the enchant: nothing moves. With it: done.
+    trade(b, {}, { [7] = { BRACER, 1 } })
+    expect(O:Get(o.id).st).toBe("accepted")
+    trade(b, {}, { [7] = { BRACER, 1, "Minor Health" } })
+    expect(O:Get(o.id).st).toBe("done")
+    expect(said("Order completed: you put .* on Second Lemon's item")).toBe(true)
+end
+
+@test("an enchant order's number must be an enchant; it is always one, on an item if any")
+local function cleaning()
+    expect(theirsOf(b, { item = -2329 })).toBeNil()           -- a recipe that makes an item
+    expect(theirsOf(b, { item = -99999999 })).toBeNil()
+    expect(theirsOf(b, { item = 0 })).toBeNil()
+    local many = theirsOf(b, { n = 5, on = "x" })
+    expect(many.n).toBe(1)
+    expect(many.on).toBeNil()
+    from(b, "can", { id = many.id, at = now() + 1 })
+end

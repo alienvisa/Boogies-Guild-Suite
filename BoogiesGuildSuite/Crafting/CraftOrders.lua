@@ -10,6 +10,12 @@ local craft = addon.Crafting
 -- Changing an order withdraws it and places another that names it (`prev`, `next`), so nobody is
 -- held to terms they did not accept.
 --
+-- An enchant makes no item: its order names minus the recipe's ID as its item (ProfDirectory.
+-- EnchantRecipe), one at a time, and `on`, the item the author wants enchanted. The two meet: in a
+-- trade the author puts that item in the slot that is not traded and the enchanter casts on it, and
+-- the trade going through with the enchantment on it completes the order. Either may say they are
+-- ready to meet (rdy), which tells the other where they are. Older clients drop such orders.
+--
 -- Every change goes through one rule (apply), the same for my own clicks and for what guildmates
 -- send: the author is always the sender, never what a message says.
 --
@@ -17,6 +23,7 @@ local craft = addon.Crafting
 --   new  { order, prev }  acc { id, at, rg }   dec { id }   rel { id }
 --   mats { id }           done { id }          can { id, next }
 --   dlv  { id, n }        (new clients only: the crafter has handed over n in all so far)
+--   rdy  { id }           (an enchant: its author or enchanter is ready to meet now)
 --   ask  {}               have { l = { orders } }
 --
 -- Repair (new clients only): every SUMMARY_EVERY seconds a member lists the orders it speaks for
@@ -125,7 +132,8 @@ end
 local function clean(v, who)
     if type(v) ~= "table" then return nil end
     local id = cleanText(v.id, 20)
-    local item = int(v.item, 1, MAX_ITEM_ID - 1)
+    local item = int(v.item, 1 - MAX_ITEM_ID, MAX_ITEM_ID - 1)
+    if item and item <= 0 and not CraftOrders.EnchantOf(item) then item = nil end
     local n = int(v.n, 1, CraftOrders.MAX_N)
     who = who or keyOf(cleanText(v.who, 60))
     if not (id and item and n and who) then return nil end
@@ -149,11 +157,21 @@ local function clean(v, who)
         prev = cleanText(v.prev, 20), next = cleanText(v.next, 20),
     }
     if o.to == who then o.to = nil end
+    if item < 0 then
+        -- One enchant at a time, on the item named, if any.
+        o.n, o.y, o.got, o.on = 1, nil, nil, int(v.on, 1, MAX_ITEM_ID - 1)
+    end
     if o.st == "open" then o.cr, o.acc, o.got = nil, nil, nil end
     if o.got then o.got = math.min(o.got, o.n) end
     if (o.st == "accepted" or o.st == "mats") and not o.cr then o.st = "open" end
     if o.st == "mats" and o.mode ~= "mats" then o.st = "accepted" end
     return o
+end
+
+-- The recipe of an enchant order's item (see the top), or nil for an item.
+function CraftOrders.EnchantOf(item)
+    local D = craft.ProfDirectory
+    return D and D.EnchantRecipe and D.EnchantRecipe(item) or nil
 end
 
 -- An order's state as it reads: an open order nobody took in OPEN_DAYS has expired.
@@ -251,6 +269,15 @@ function CraftOrders:Apply(act, data, by)
     elseif act == "can" then
         if by ~= o.who or not ACTIVE[st] then return nil end
         o.st, o.next = "cancelled", cleanText(data.next, 20)
+    elseif act == "rdy" then
+        if not CraftOrders.EnchantOf(o.item) or not (st == "accepted" or st == "mats")
+            or not (by == o.who or by == o.cr) then
+            return nil
+        end
+        -- Kept here only, not in the order's copies: it is news, not a change of terms.
+        o.ready = o.ready or {}
+        o.ready[by] = at
+        return o
     elseif act == "dlv" then
         local n = int(data.n, 1, o.n)
         if not n or not (st == "accepted" or st == "mats") or by ~= o.cr or n <= (o.got or 0) then return nil end
@@ -358,6 +385,7 @@ end
 
 -- How many items one craft makes, from the catalog's recipe; nil when it does not say.
 function CraftOrders:KnownYield(item, recipeId, key)
+    if CraftOrders.EnchantOf(item) then return 1 end
     local r, cat = catalogRecipe(recipeId or self:RecipeFor(item, key))
     local n = r and tonumber(r[cat.F.outCount])
     if n and n >= 1 then return math.floor(n) end
@@ -407,6 +435,35 @@ function CraftOrders:Needs(o)
     for _, r in ipairs(self:Reagents(o.item, o)) do
         local need = r.count * crafts
         out[#out + 1] = { itemID = r.itemID, need = need, have = Compat.GetItemCount(r.itemID) or 0 }
+    end
+    return out
+end
+
+-- What I could have enchanted with enchant `item`: { { itemID, worn } }, what I wear where it goes
+-- first, then what fits there from my bags. When the enchant does not say where, all I wear.
+local ANY_GEAR = { 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18 }
+function CraftOrders:EnchantTargets(item)
+    local id = CraftOrders.EnchantOf(item)
+    if not id then return {} end
+    local where = craft.ProfDirectory.EnchantSlot(id)
+    local out, seen = {}, {}
+    local function add(itemID, worn)
+        if type(itemID) == "number" and itemID > 0 and not seen[itemID] then
+            seen[itemID] = true
+            out[#out + 1] = { itemID = itemID, worn = worn }
+        end
+    end
+    for _, slot in ipairs(where and where.slots or ANY_GEAR) do
+        add(GetInventoryItemID and GetInventoryItemID("player", slot), true)
+    end
+    if where then
+        for _, bag in ipairs(Compat.BagIDs()) do
+            for slot = 1, Compat.GetContainerNumSlots(bag) do
+                local info = Compat.GetContainerItemInfo(bag, slot)
+                local loc = info and select(9, Compat.GetItemInfo(info.itemID))
+                if loc and where.locs[loc] then add(info.itemID, false) end
+            end
+        end
     end
     return out
 end
@@ -476,6 +533,8 @@ end
 
 -- An item's name: the client's, else its recipe's until the client has loaded the item.
 function CraftOrders.ItemName(item)
+    local enchant = CraftOrders.EnchantOf(item)
+    if enchant then return craft.ProfDirectory.RecipeName(enchant) end
     local name = Compat.GetItemInfo(item)
     if name then return name end
     local id = CraftOrders:RecipeFor(item)
@@ -484,9 +543,15 @@ function CraftOrders.ItemName(item)
 end
 
 local function itemText(item)
+    local enchant = CraftOrders.EnchantOf(item)
+    if enchant then
+        return Compat.RecipeLink(enchant) or ("|cffffffff[" .. CraftOrders.ItemName(item) .. "]|r")
+    end
     local _, link = Compat.GetItemInfo(item)
     return link or ("|cffffffff[" .. CraftOrders.ItemName(item) .. "]|r")
 end
+
+CraftOrders.ItemText = itemText
 
 -- A member's name in their class color.
 function CraftOrders.NameText(key)
@@ -588,11 +653,12 @@ local function tell(act, data, o, options)
 end
 
 -- Place an order. opts = { n, mode ("mats"/"own"), tip (copper), note, to (a member key), recipe (the
--- catalog recipe opened, whose reagents and yield the order carries until a crafter answers), and
--- from Modify id, prev, rg and y }. Returns the order, or nil and why.
+-- catalog recipe opened, whose reagents and yield the order carries until a crafter answers), on (an
+-- enchant's item to enchant), and from Modify id, prev, rg and y }. Returns the order, or nil and why.
 function CraftOrders:Place(item, opts)
     opts = opts or {}
-    item = int(item, 1, MAX_ITEM_ID - 1)
+    item = int(item, 1 - MAX_ITEM_ID, MAX_ITEM_ID - 1)
+    if item and item <= 0 and not CraftOrders.EnchantOf(item) then item = nil end
     if not item then return nil, L["That names no item."] end
     local me = self:MyKey()
     if openCount(me) >= self.OPEN_PER then
@@ -608,6 +674,7 @@ function CraftOrders:Place(item, opts)
         to = opts.to ~= me and opts.to or nil,
         rg = opts.rg or self:ReagentsFlat(item, opts.to, opts.recipe),
         y = opts.y or self:KnownYield(item, opts.recipe, opts.to), ts = t, at = t,
+        on = item < 0 and int(opts.on, 1, MAX_ITEM_ID - 1) or nil,
     }
     local o = self:Apply("new", data, me)
     if not o then
@@ -629,7 +696,7 @@ function CraftOrders:CanModify(o)
     return true
 end
 
--- Change my order `id`: opts = { n, mode, tip, note, to }. It is withdrawn and placed again, so a
+-- Change my order `id`: opts = { n, mode, tip, note, to, on (false: no item named) }. It is withdrawn and placed again, so a
 -- crafter who took it is asked anew (older copies see just that). Returns the new order, or nil and
 -- why.
 function CraftOrders:Modify(id, opts)
@@ -642,8 +709,10 @@ function CraftOrders:Modify(id, opts)
     if not self:Apply("can", data, me) then return nil, L["The order could not be changed."] end
     log("Orders", "Changing order %s, now %s", id, fresh)
     tell("can", data, o)
+    local on = opts.on
+    if on == nil then on = o.on elseif on == false then on = nil end
     local placed, err = self:Place(o.item, { id = fresh, prev = id, n = opts.n, mode = opts.mode, tip = opts.tip,
-        note = opts.note, to = opts.to, rg = o.rg, y = o.y })
+        note = opts.note, to = opts.to, rg = o.rg, y = o.y, on = on })
     if placed then placed.paid, placed.sent, placed.sentTo = o.paid, o.sent, o.sentTo end
     return placed, err
 end
@@ -672,6 +741,23 @@ function CraftOrders:Act(id, what)
     return true
 end
 
+-- An enchant of mine, to give or to get: tell the other side I am ready to meet now.
+function CraftOrders:Ready(id)
+    local data = { id = id, at = now() }
+    local o = self:Apply("rdy", data, self:MyKey())
+    if not o then return false end
+    log("Orders", "Ready to meet for order %s", tostring(id))
+    tell("rdy", data, o, { newOnly = true })
+    self:Refresh()
+    return true
+end
+
+-- Where a member is by the guild roster: " in Ironforge", or "" when it does not say.
+function CraftOrders.Where(key)
+    local w = readRoster()[key]
+    return w and w.online ~= false and w.zone and (" in " .. w.zone) or ""
+end
+
 ----------------------------------------------------------------------
 -- Sync
 ----------------------------------------------------------------------
@@ -686,6 +772,17 @@ function CraftOrders:Notify(act, o, by)
     local who, what = CraftOrders.NameText(by), itemText(o.item) .. (o.n > 1 and (" x" .. o.n) or "")
     local msg, tone
     local N = addon.Notify
+    local enchant = CraftOrders.EnchantOf(o.item) ~= nil
+    if act == "rdy" then
+        if not (o.who == me or o.cr == me) then return end
+        if N.Chats("ready") then
+            self:SayText("ask", o, N.Text("ready", "text", { name = who, item = what, where = CraftOrders.Where(by) },
+                function(words) return "|c" .. TONES.ask .. words .. "|r" end))
+        end
+        N.Sound("ready")
+        if N.Shows("ready") then banner("ready", o) end
+        return
+    end
     if act == "new" then
         if o.to == me and o.prev then
             if N.Chats("request") then msg, tone = L["%s changed an order and asks you to craft %s."], "ask" end
@@ -698,10 +795,13 @@ function CraftOrders:Notify(act, o, by)
                     function(words) return "|c" .. TONES.ask .. words .. "|r" end))
             end
         elseif not o.to and self:CanCraft(o.item) then
-            msg, tone = L["%s asks the guild's crafters for %s."], "ask"
+            msg, tone = enchant and L["%s asks the guild's enchanters for %s."]
+                or L["%s asks the guild's crafters for %s."], "ask"
         end
     elseif o.who == me then
-        if act == "acc" and o.cr == by then msg, tone = L["%s accepted your order for %s."], "good"
+        if act == "acc" and o.cr == by and enchant then
+            msg, tone = L["%s accepted your order for %s. Meet them and open a trade to have it applied."], "good"
+        elseif act == "acc" and o.cr == by then msg, tone = L["%s accepted your order for %s."], "good"
         elseif act == "dec" then msg, tone = L["%s declined your order for %s: it is open to every crafter now."], "warn"
         elseif act == "rel" then msg, tone = L["%s gave your order for %s back: it is open again."], "warn"
         elseif act == "done" then
@@ -719,6 +819,7 @@ function CraftOrders:Notify(act, o, by)
         elseif act == "can" and o.next then
             msg, tone = L["%s is changing the order for %s: it is no longer yours."], "warn"
         elseif act == "can" then msg, tone = L["%s withdrew the order for %s."], "warn"
+        elseif act == "done" and enchant then msg, tone = L["%s has %s on their item now."], "good"
         elseif act == "done" then msg, tone = L["%s got the %s you crafted."], "good" end
     end
     if msg then self:Say(tone, o, msg, who, what) end
@@ -1106,6 +1207,8 @@ function CraftOrders:ToHand(o, role)
         end
         return {}, tip
     end
+    -- An enchant is cast in the trade, not handed over.
+    if CraftOrders.EnchantOf(o.item) then return {}, 0 end
     return { { itemID = o.item, need = o.n - (o.got or 0) } }, 0
 end
 
@@ -1225,6 +1328,67 @@ function CraftOrders:Received(partner, items, pick)
     return first
 end
 
+-- A trade with `partner` went through with an enchantment on the item in the slot that is not traded
+-- (`enchant` = { mine, theirs }: whether my item, or theirs, carried one, and its item ID): the
+-- enchant order it was for is done. The one naming that item, else the picked one, else the oldest.
+-- Returns that order, or nil.
+function CraftOrders:Enchanted(partner, enchant, pick)
+    if type(enchant) ~= "table" then return nil end
+    local found, foundRole
+    for _, x in ipairs(pickedFirst(self:OrdersWith(partner), pick)) do
+        local o, side = x.o, x.role == "author" and enchant.mine or enchant.theirs
+        if CraftOrders.EnchantOf(o.item) and side then
+            if not found or (o.on and o.on == side and found.on ~= side) then found, foundRole = o, x.role end
+        end
+    end
+    if not found then return nil end
+    if self:Act(found.id, "done") then
+        if foundRole == "author" then
+            self:Say("good", found, L["Order completed: %s enchanted your item with %s."],
+                CraftOrders.NameText(found.cr), itemText(found.item))
+            sound()
+            banner("done", found)
+        else
+            self:Say("good", found, L["Order completed: you put %s on %s's item."], itemText(found.item),
+                CraftOrders.NameText(found.who))
+        end
+    end
+    return found
+end
+
+-- The item an enchant order of mine names, from my bags, else from what I wear, into the trade's slot
+-- that is not traded. Returns false and says why when it could not.
+function CraftOrders:PutEnchantItem(o, drop)
+    if not o.on then
+        self:Say("info", o, L["Put the item you want enchanted in the trade's Will not be traded slot."])
+        return false
+    end
+    if Compat.CursorHasItem() then Compat.ClearCursor() end
+    for _, bag in ipairs(Compat.BagIDs()) do
+        for slot = 1, Compat.GetContainerNumSlots(bag) do
+            local info = Compat.GetContainerItemInfo(bag, slot)
+            if info and info.itemID == o.on and not info.isLocked then
+                Compat.PickupContainerItem(bag, slot)
+                drop()
+                if Compat.CursorHasItem() then Compat.ClearCursor() end
+                return true
+            end
+        end
+    end
+    local worn = Compat.WornSlot(o.on)
+    if worn then
+        Compat.PickupInventoryItem(worn)
+        drop()
+        if not Compat.CursorHasItem() then return true end
+        Compat.ClearCursor()
+        self:Say("warn", o, L["Take off %s and use the button again: what you wear cannot go in a trade."], itemText(o.on))
+        return false
+    end
+    self:Say("warn", o, L["You do not carry %s. Put the item you want enchanted in the Will not be traded slot."],
+        itemText(o.on))
+    return false
+end
+
 -- Put `wants` ({ { itemID, need } }) from my bags into the free `slots`, through `drop(slot)`.
 -- Whole stacks first, a split for the last of each. Returns what is still missing, by item id,
 -- and whether it ran out of slots.
@@ -1272,6 +1436,7 @@ function CraftOrders:SnapshotTrade(accepting)
     -- The slots empty as the window closes: what they held until then is what changed hands.
     if not t or t.closed then return end
     t.mine, t.theirs = Compat.TradeItems(), Compat.TradeTargetItems()
+    t.enchant = { mine = Compat.TradeEnchant(false), theirs = Compat.TradeEnchant(true) }
     -- Changing the money takes both sides' agreement back, so what both agreed to is what goes.
     if accepting or not t.agreed then t.money = Compat.TradeMoney() end
 end
@@ -1284,7 +1449,7 @@ end
 -- A trade went through: what it means for the order with that partner. `money`: the copper I put
 -- in, which pays the tip when it covers it. `tipPut` (the bar's button put it there) only decides on
 -- a client that cannot say how much money went.
-function CraftOrders:OnTradeDone(partner, mine, theirs, tipPut, pick, money)
+function CraftOrders:OnTradeDone(partner, mine, theirs, tipPut, pick, money, enchant)
     local list, tips, me = self:OrdersWith(partner), {}, self:MyKey()
     -- My orders this trade may pay the tip of: the running ones, and one whose completion the
     -- partner told this client before the trade did.
@@ -1300,8 +1465,10 @@ function CraftOrders:OnTradeDone(partner, mine, theirs, tipPut, pick, money)
     -- picked on the bar when they fit it, else the oldest they fit.
     local delivered = self:Delivered(partner, mine, pick)
     local received = self:Received(partner, theirs, pick)
+    -- An enchant cast in the trade: its materials, if they came along, went with it.
+    local enchanted = self:Enchanted(partner, enchant, pick)
     local chosen, chosenRole
-    if not (delivered or received) then
+    if not (delivered or received or enchanted) then
         local gave, got = totals(mine), totals(theirs)
         for _, x in ipairs(pickedFirst(list, pick)) do
             local side = x.role == "author" and gave or got
@@ -1313,13 +1480,15 @@ function CraftOrders:OnTradeDone(partner, mine, theirs, tipPut, pick, money)
         end
     end
     -- The tip went with this trade: it belongs to the picked order, or the only one.
-    local tipFor = pick or (#tips == 1 and tips[1].id) or (received and received.id) or (chosen and chosen.id)
+    local tipFor = pick or (#tips == 1 and tips[1].id) or (received and received.id)
+        or (enchanted and enchanted.id) or (chosen and chosen.id)
     for _, o in ipairs(tips) do
         local tip = o.tip or 0
         local covered = tip > 0 and ((money and money >= tip) or (money == nil and tipPut))
         if o.id == tipFor and covered then o.paid = true end
     end
-    log("Orders", "Trade with %s finished: %s", partner, (delivered or received) and "items delivered"
+    log("Orders", "Trade with %s finished: %s", partner, enchanted and ("enchant of order " .. enchanted.id)
+        or (delivered or received) and "items delivered"
         or chosen and ("materials for order " .. chosen.id) or "no order moved")
     if chosen and chosenRole == "author" then
         self:SentMaterials(chosen, mine)
@@ -1344,7 +1513,8 @@ function CraftOrders:MailRows()
             rows[#rows + 1] = { o = o, role = "author", act = "mats" }
         elseif o.who == me and st == "done" and (o.tip or 0) > 0 and not o.paid and o.cr then
             rows[#rows + 1] = { o = o, role = "author", act = "tip" }
-        elseif o.cr == me and (st == "mats" or (st == "accepted" and o.mode == "own")) then
+        elseif o.cr == me and (st == "mats" or (st == "accepted" and o.mode == "own"))
+            and not CraftOrders.EnchantOf(o.item) then
             rows[#rows + 1] = { o = o, role = "crafter", act = "done" }
         end
     end
@@ -1363,7 +1533,7 @@ function CraftOrders:FillMail(row)
     end
     Compat.ShowSendMail()
     local to = CraftOrders.NameOf(row.role == "author" and o.cr or o.who)
-    local subject = string.format(L["Craft order: %s"], (Compat.GetItemInfo(o.item)) or ("item:" .. o.item))
+    local subject = string.format(L["Craft order: %s"], CraftOrders.ItemName(o.item))
     local wants, tip = {}, 0
     if row.act == "mats" then
         wants, tip = self:ToHand(o, "author")
@@ -1490,7 +1660,7 @@ function CraftOrders:Initialize()
                 local t = CraftOrders.trade
                 CraftOrders.trade = nil
                 if t and t.partner then
-                    craft:SafeCall(function() CraftOrders:OnTradeDone(t.partner, t.mine, t.theirs, t.tipPut, t.pick, t.money) end)
+                    craft:SafeCall(function() CraftOrders:OnTradeDone(t.partner, t.mine, t.theirs, t.tipPut, t.pick, t.money, t.enchant) end)
                 end
             end
         elseif event == "MAIL_SHOW" then

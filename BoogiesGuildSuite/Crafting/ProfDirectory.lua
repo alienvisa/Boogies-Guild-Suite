@@ -124,14 +124,15 @@ function ProfDirectory.RecipeRows(line, mode, query, sort)
     return rows
 end
 
--- key -> { name, class, online } for everyone on the guild roster, read once per call.
+-- key -> { name, class, online, zone } for everyone on the guild roster, read once per call.
 local function roster()
     local out = {}
     for i = 1, GetNumGuildMembers() or 0 do
-        local full, _, _, _, _, _, _, _, online, _, class = GetGuildRosterInfo(i)
+        local full, _, _, _, _, zone, _, _, online, _, class = GetGuildRosterInfo(i)
         local key = full and craft.Professions.KeyFor(full)
         if key then
-            out[key] = { name = addon.Owner(full), class = class, online = online and true or false }
+            out[key] = { name = addon.Owner(full), class = class, online = online and true or false,
+                zone = type(zone) == "string" and zone ~= "" and zone or nil }
         end
     end
     return out
@@ -162,11 +163,60 @@ function ProfDirectory.MemberRows(line)
     return rows
 end
 
+-- An enchant: a recipe that puts an enchantment on an item and makes none. Orders name it where they
+-- name an item, as minus its recipe ID (item -7418 is Enchant Bracer - Minor Health). Returns the
+-- recipe ID for such a number, else nil.
+function ProfDirectory.EnchantRecipe(item)
+    if type(item) ~= "number" or item >= 0 or item % 1 ~= 0 then return nil end
+    local cat = catalog()
+    local r = cat.recipes[-item]
+    if r and (r[cat.F.out] or 0) == 0 and (r[cat.F.enchant] or 0) > 0 then return -item end
+end
+
+-- Where an enchant goes: the inventory slots that take it and the equip locations of the items that
+-- do. The catalog's category says it for Forever's enchants; the English name for the rest.
+local SLOTS = {
+    head = { slots = { 1 }, locs = { INVTYPE_HEAD = true } },
+    shoulder = { slots = { 3 }, locs = { INVTYPE_SHOULDER = true } },
+    chest = { slots = { 5 }, locs = { INVTYPE_CHEST = true, INVTYPE_ROBE = true } },
+    legs = { slots = { 7 }, locs = { INVTYPE_LEGS = true } },
+    boots = { slots = { 8 }, locs = { INVTYPE_FEET = true } },
+    bracer = { slots = { 9 }, locs = { INVTYPE_WRIST = true } },
+    gloves = { slots = { 10 }, locs = { INVTYPE_HAND = true } },
+    ring = { slots = { 11, 12 }, locs = { INVTYPE_FINGER = true } },
+    cloak = { slots = { 15 }, locs = { INVTYPE_CLOAK = true } },
+    weapon = { slots = { 16, 17 }, locs = { INVTYPE_WEAPON = true, INVTYPE_WEAPONMAINHAND = true,
+        INVTYPE_WEAPONOFFHAND = true, INVTYPE_2HWEAPON = true } },
+    twohand = { slots = { 16 }, locs = { INVTYPE_2HWEAPON = true } },
+    shield = { slots = { 17 }, locs = { INVTYPE_SHIELD = true } },
+}
+local SLOT_OF_CATEGORY = { [2495] = "chest", [2496] = "bracer", [2497] = "gloves", [2500] = "boots",
+    [2501] = "twohand", [2502] = "weapon", [2503] = "shield", [2506] = "cloak" }
+local SLOT_WORDS = { { "2H Weapon", "twohand" }, { "Two%-Hand", "twohand" }, { "Bracer", "bracer" }, { "Chest", "chest" },
+    { "Cloak", "cloak" }, { "Boots", "boots" }, { "Gloves", "gloves" }, { "Shield", "shield" }, { "Weapon", "weapon" },
+    { "Head", "head" }, { "Legs", "legs" }, { "Shoulder", "shoulder" }, { "Ring", "ring" } }
+-- { slots, locs } for an enchant recipe, or nil when nothing says (then any gear will do).
+function ProfDirectory.EnchantSlot(id)
+    local cat = catalog()
+    local r = cat.recipes[id]
+    if not r then return nil end
+    local key = SLOT_OF_CATEGORY[r[cat.F.category]]
+    if not key then
+        local name = ProfDirectory.RecipeName(id)
+        for _, w in ipairs(SLOT_WORDS) do
+            if name:find("^Enchant " .. w[1]) then key = w[2] break end
+        end
+    end
+    return key and SLOTS[key]
+end
+
 -- The catalog recipes that create an item (a map built once per catalog): the shown ones, or with
--- `all` every one, which is the same list on every client.
+-- `all` every one, which is the same list on every client. An enchant's is its own recipe.
 local byItem, byItemFor
 function ProfDirectory.ItemRecipes(itemID, all)
     local cat = catalog()
+    local enchant = ProfDirectory.EnchantRecipe(itemID)
+    if enchant then return (all or shown(enchant)) and { enchant } or {} end
     if byItemFor ~= cat then
         byItem, byItemFor = {}, cat
         for id, r in pairs(cat.recipes) do
