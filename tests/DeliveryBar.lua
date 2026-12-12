@@ -19,7 +19,10 @@ CreateFrame = function(kind, _, parent) return widget(kind, parent) end
 local rows, filled = {}, nil
 local O = { trade = {}, MailRows = function() return rows end, OrdersWith = function() return rows end,
     FillMail = function(_, row) filled = row end, ToHand = function() return {}, 0 end, PutItems = noop,
-    SayMissing = noop, Say = function(_, tone) told = tone end }
+    SayMissing = noop, Say = function(_, tone) told = tone end,
+    ItemName = function(id) return "Item " .. id end, EnchantOf = function(id) return id < 0 and -id or nil end,
+    ItemText = function(id) return "[" .. id .. "]" end, NameText = function(k) return k end,
+    PutEnchantItem = function(_, o) enchantPut = o.id end }
 local addon = { Crafting = { CraftOrders = O, L = setmetatable({}, { __index = function(_, k) return k end }),
     Compat = { Coins = tostring, GetItemInfo = function(id) return "Item " .. id end } } }
 GetTradePlayerItemLink, ClickTradeButton, GetMoney = noop, noop, function() return 0 end
@@ -80,6 +83,22 @@ assert(told == "warn" and not put and not O.trade.tipPut)
 GetMoney = function() return 50 end
 trade.send.scripts.OnClick()
 assert(put == 50 and O.trade.tipPut)
+-- An enchant: the author's button also puts the item in the slot that is not traded; the enchanter's
+-- says what to cast and fills nothing.
+rows = { { o = { id = "e", item = -7418, n = 1 }, role = "author" }, { o = { id = "c", item = -13646, n = 1 }, role = "crafter" } }
+O.ToHand, told = function() return {}, 0 end, nil
+O.uiTrade(true)
+assert(trade.send.text == "Fill trade")
+trade.send.scripts.OnClick()
+assert(enchantPut == "e" and O.trade.pick == "e")
+picks = {}
+trade.picker.menu(nil, { CreateRadio = function(_, name, _, choose) picks[name] = choose end })
+assert(picks["Item -7418"] and picks["Item -13646"], "an enchant has no count")
+picks["Item -13646"]()
+assert(trade.send.text == "What to cast")
+enchantPut = nil
+trade.send.scripts.OnClick()
+assert(told == "info" and enchantPut == nil and O.trade.pick == "c")
 O.uiTrade(false)
 assert(not trade.bar.shown)
-print("Delivery bars: placement, button text for each kind of mail, picking an order and filling passed.")
+print("Delivery bars: placement, button text for each kind of mail, picking an order, filling and enchants passed.")

@@ -40,6 +40,7 @@ local orders, opened, known = {}, {}, {}
 local O = {
     Get = function(_, id) return orders[id] end, StateOf = function(o) return o.st end, MyKey = function() return "Me" end,
     ItemName = function(id) return "recipe " .. id end, NameOf = function(k) return "<" .. k .. ">" end,
+    EnchantOf = function() return nil end, Where = function() return "" end,
     Rows = function() return {} end,
 }
 local addon = {
