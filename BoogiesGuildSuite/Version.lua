@@ -31,19 +31,30 @@ local function newer(x, y)
     return y.pre == true and not x.pre
 end
 
-local own
--- This copy's version from the TOC, without the tag's "v" (CurseForge's packager writes the tag,
--- such as v0.9.0), or nil when the client does not say or the copy was not packaged (the TOC still
--- holds the packager's token).
+-- The version the release wrote here, as it writes it into the TOC (scripts/package_release.py).
+-- The client reads the TOC only when the game starts: after an update and a /reload, the TOC still
+-- says the version before, while this file, run again, says the new one.
+addon.STAMPED = "@project-version@"
+
+-- A version as written, without the tag's "v", or nil when there is none (the packager's token).
+local function written(v)
+    if type(v) ~= "string" or v == "" or v:find("@", 1, true) then return nil end
+    return (v:gsub("^v(%d)", "%1"))
+end
+-- The version in the TOC, as the client read it when the game started.
+function addon.TocVersion()
+    return written(C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata("BoogiesGuildSuite", "Version"))
+end
+-- This copy's version: the one stamped in this file, else the TOC's; nil when the copy was not
+-- packaged.
 function addon.Version()
-    if own == nil then
-        own = C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata("BoogiesGuildSuite", "Version") or false
-        if type(own) == "string" then
-            own = own:gsub("^v(%d)", "%1")
-            if own:find("@", 1, true) then own = false end
-        end
-    end
-    return own or nil
+    return written(addon.STAMPED) or addon.TocVersion()
+end
+-- Whether the addon was updated while the game ran: the client still has the TOC from before, so
+-- files the update added are not loaded until the game restarts.
+function addon.NeedsRestart()
+    local stamped, toc = written(addon.STAMPED), addon.TocVersion()
+    return stamped ~= nil and toc ~= nil and stamped ~= toc
 end
 
 local latest, started

@@ -1,0 +1,42 @@
+-- WhatsNew.lua and Version.lua: the game restarted after an update: the TOC and Version.lua agree.
+import test, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "../support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ lifecycle = "manual", timeout = 60 })
+
+local NOTES = {
+    { id = 1, version = "1.4.0", title = "Enchanting orders", text = "Seen at 1.4.0." },
+    { id = 2, version = "1.5.0", title = "Games", text = "Chess with guildmates." },
+    { id = 3, version = "1.6.0", title = "Not yet", text = "A later release." },
+}
+local from = 0
+-- Lines printed since `mark()`.
+local function mark() from = #mock.printed() end
+local function said(pattern: string): boolean
+    local lines = mock.printed()
+    for i = from + 1, #lines do
+        local line = lines[i]
+        if line:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):find(pattern) then return true end
+    end
+    return false
+end
+
+@test("after the restart: the TOC agrees, nothing is shown again and no restart is asked")
+local function restarted()
+    s.version("1.5.0")
+    addon.STAMPED = "1.5.0"
+    addon.WhatsNewNotes = NOTES
+    BoogiesGuildSuiteDB = { whatsNew = { seen = 2, version = "1.5.0" } }
+    expect(addon.NeedsRestart()).toBe(false)
+    mark()
+    mock.login()
+    mock.waitSeconds(6)
+    local f = addon.WhatsNew.Frame()
+    expect(f == nil or not f:IsVisible()).toBe(true)
+    expect(said("Restart the game")).toBe(false)
+end
+

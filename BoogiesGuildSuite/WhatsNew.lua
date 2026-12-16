@@ -11,6 +11,10 @@ local log = addon.Log or function() end
 -- A new install sees nothing: everything is new to it. A copy from before this window (it has
 -- saved data but no record) sees the newest release's entries. /bgs news, or the button in
 -- Options, shows every entry; the Options switch "whatsNew" (on unless false) stops the popup.
+--
+-- An update installed while the game runs shows at the /reload after it: the version comes from
+-- Version.lua, which the reload runs again, not from the TOC, which the client read at launch.
+-- Files the update added load only once the game restarts, so the window and a chat line say so.
 ----------------------------------------------------------------------
 local WhatsNew = {}
 addon.WhatsNew = WhatsNew
@@ -100,7 +104,11 @@ local function paint(groups, since)
     end
     local mine = addon.Version()
     local heading = mine and ("Boogie's Guild Suite " .. mine) or "Boogie's Guild Suite"
-    if since then heading = heading .. T.Color(T.FADED, "   since " .. since) end
+    if addon.NeedsRestart() then
+        heading = T.Color(T.RED, "Restart the game to finish updating to " .. mine .. ".")
+    elseif since then
+        heading = heading .. T.Color(T.FADED, "   since " .. since)
+    end
     frame.sub:SetText(heading)
     local y, used = -4, { section = 0, entry = 0 }
     local function take(kind, make)
@@ -270,6 +278,11 @@ events:RegisterEvent("PLAYER_LOGIN")
 events:SetScript("OnEvent", function(self, event)
     if event == "PLAYER_LOGIN" then
         self:UnregisterEvent("PLAYER_LOGIN")
+        if addon.NeedsRestart() then
+            print(string.format("|cffffd100Boogie's Guild Suite:|r updated to %s while the game was running. Restart the game to finish: /reload does not load the files an update adds.",
+                addon.Version()))
+            log("Addon", "Updated to %s while the game ran; the TOC is still %s's", addon.Version(), addon.TocVersion())
+        end
         local groups, since = WhatsNew.Check()
         if #groups == 0 then return end
         if addon.Options and addon.Options.Get("whatsNew") == false then

@@ -16,6 +16,9 @@ PACKAGER_URL = (
     "01e8631a69c69d7654c788d152630d5fed9e3812/release.sh"
 )
 TOC = Path("BoogiesGuildSuite/BoogiesGuildSuite.toc")
+# The version written in Lua as well: the client reads the TOC only at launch, so after an update and
+# a /reload only Version.lua tells the addon its new version.
+VERSION_LUA = Path("BoogiesGuildSuite/Version.lua")
 
 
 @dataclass(frozen=True)
@@ -47,6 +50,9 @@ def validate_archive(archive, tag):
         manifest_text = "\n".join(manifest)
         if re.findall(r"^## Version: (.+)$", manifest_text, re.MULTILINE) != [tag[1:]]:
             raise ValueError(f"The packaged manifest must have version {tag[1:]}")
+        version_lua = package.read(VERSION_LUA.as_posix()).decode("utf-8")
+        if re.findall(r'^addon\.STAMPED = "(.*)"\r?$', version_lua, re.MULTILINE) != [tag[1:]]:
+            raise ValueError(f"The packaged Version.lua must have version {tag[1:]}")
         interfaces = re.findall(r"^## Interface: (16[0-9]{3})$", manifest_text, re.MULTILINE)
         if len(interfaces) != 1:
             raise ValueError("The packaged manifest must declare one WoW Forever interface")
@@ -78,10 +84,21 @@ def stamp_toc(original, tag):
     return stamped
 
 
+def stamp_lua(original, tag):
+    stamped, replacements = re.subn(
+        rb'(?m)^addon\.STAMPED = "' + re.escape(VERSION_TOKEN) + rb'"(?=\r?$)',
+        f'addon.STAMPED = "{tag[1:]}"'.encode("ascii"),
+        original,
+    )
+    if replacements != 1:
+        raise ValueError('Expected one addon.STAMPED = "@project-version@" line in Version.lua')
+    return stamped
+
+
 def build_archive(root, tag, directory):
-    toc = root / TOC
-    original = toc.read_bytes()
-    stamped = stamp_toc(original, tag)
+    toc, lua = root / TOC, root / VERSION_LUA
+    original, original_lua = toc.read_bytes(), lua.read_bytes()
+    stamped, stamped_lua = stamp_toc(original, tag), stamp_lua(original_lua, tag)
     directory = directory.resolve()
     directory.mkdir(parents=True, exist_ok=True)
     archive = directory / f"BoogiesGuildSuite-{tag}.zip"
@@ -92,6 +109,7 @@ def build_archive(root, tag, directory):
         environment = {key: os.environ[key] for key in ("PATH", "HOME") if key in os.environ}
         try:
             toc.write_bytes(stamped)
+            lua.write_bytes(stamped_lua)
             result = subprocess.run(
                 ["bash", str(packager), "-d", "-g", "forever", "-r", str(directory),
                  "-n", "BoogiesGuildSuite-{project-version}"],
@@ -102,4 +120,5 @@ def build_archive(root, tag, directory):
                 raise ValueError(f"BigWigs packaging failed ({result.returncode})\n{result.stdout[-4000:]}")
         finally:
             toc.write_bytes(original)
+            lua.write_bytes(original_lua)
     return validate_archive(archive, tag)

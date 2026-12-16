@@ -98,7 +98,7 @@ function debug.Clear()
 end
 
 local function report()
-    local version = C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata("BoogiesGuildSuite", "Version") or "?"
+    local version = addon.Version and addon.Version() or "?"
     local game, build = GetBuildInfo()
     local lines = debug.Lines()
     table.insert(lines, 1, string.format("Boogie's Guild Suite %s  ·  WoW %s (%s)", version, tostring(game), tostring(build)))
@@ -232,6 +232,7 @@ end
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")
 events:SetScript("OnEvent", function()
-    local version = C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata("BoogiesGuildSuite", "Version")
-    addon.Log("Addon", "Boogie's Guild Suite %s loaded", version or "?")
+    local version = addon.Version and addon.Version()
+    addon.Log("Addon", "Boogie's Guild Suite %s loaded%s", version or "?",
+        addon.NeedsRestart and addon.NeedsRestart() and (" (the game still has the TOC of " .. addon.TocVersion() .. ")") or "")
 end)
