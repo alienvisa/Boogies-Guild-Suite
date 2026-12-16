@@ -24,14 +24,14 @@ local function frame(parent)
     f.RegisterEvent,f.UnregisterEvent,f.ClearAllPoints=noop,noop,noop
     return f
 end
-local event,regen,tab,craftTab,bankTab,dungeonTab
+local event,regen,tab,craftTab,bankTab,dungeonTab,gamesTab
 function CreateFrame(_,_,parent,template)
     local f=frame(parent)
     -- GuildWindow.lua's own two: the one that waits for the guild window, and the one that hears
     -- combat end.
     if not parent then if event then regen=f else event=f end end
     if template=="CommunitiesFrameTabTemplate" then
-        if bankTab then dungeonTab=f elseif craftTab then bankTab=f elseif tab then craftTab=f else tab=f end
+        if dungeonTab then gamesTab=f elseif bankTab then dungeonTab=f elseif craftTab then bankTab=f elseif tab then craftTab=f else tab=f end
         f.Icon={SetTexture=function(self,id) self.id=id end}
     end
     return f
@@ -112,6 +112,8 @@ event:OnEvent()
 local function below(a,b) return a.y and b.y and a.y-b.y==52 end
 assert(tab:IsShown() and dungeonTab:IsShown() and below(h.GuildInfoTab,dungeonTab) and below(dungeonTab,tab) and not b.crafts)
 assert(dungeonTab.tooltip=="Leaderboard")
+-- No Games board here: its tab stays hidden.
+assert(gamesTab and gamesTab.tooltip=="Games" and not gamesTab:IsShown())
 -- The Leaderboard, above the Bounty Board, takes over the guild window too.
 h.NineSlice:SetFrameLevel(500)
 dungeonTab:OnClick()

@@ -28,4 +28,8 @@ addon.WhatsNewNotes = {
         text = "This window. After each feature update it shows what changed since the version you had. Open it again with /bgs news or from Options." },
     { id = 8, version = "1.4.0", title = "Enchanting orders", open = "orders",
         text = "Order an enchant from the guild's enchanters: pick the recipe, choose which of your items it goes on, and say when you are ready to meet. In the trade, Fill trade puts your item in the Will not be traded slot, and the order completes once the enchant is on it." },
+    { id = 9, version = "1.5.0", title = "Games", open = "games",
+        text = "Play Chess, Mancala and Tic-Tac-Toe with guildmates from the new Games tab, Alliance against Horde, a move at a time. Challenge a guildmate even while they are offline: whoever is online passes it on." },
+    { id = 10, version = "1.5.0", title = "Games leaderboard", open = "games",
+        text = "Each game keeps every guildmate's wins, losses and draws. See who leads on the game's page, and sort by any column." },
 }

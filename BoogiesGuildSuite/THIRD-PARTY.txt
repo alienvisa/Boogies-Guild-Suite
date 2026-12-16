@@ -116,3 +116,10 @@ LibStub, ChatThrottleLib (Libs\LibStub.lua, Libs\ChatThrottleLib.lua)
 --------------------------------------------------------------------------------
 Public domain. LibStub: Kaelten, Cladhaire, ckknight, Mikk, Ammo, Nevcairiel, joshborke.
 ChatThrottleLib: Mikk.
+
+
+Chess pieces (Textures\Chess\*.tga)
+--------------------------------------------------------------------------------
+Drawn from the chess glyphs of DejaVu Sans (https://dejavu-fonts.github.io). The DejaVu
+changes are in the public domain; the fonts they build on are Bitstream Vera, (c) 2003
+Bitstream, Inc. Bitstream Vera is a trademark of Bitstream, Inc.

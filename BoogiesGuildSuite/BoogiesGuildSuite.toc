@@ -35,6 +35,10 @@ Crafting\Sync.lua
 Crafting\Delivery.lua
 Crafting\Banner.lua
 Jobs\OddJobs.lua
+Games\Games.lua
+Games\TicTacToe.lua
+Games\Chess.lua
+Games\Mancala.lua
 Bounty\Theme.lua
 Bounty\Banner.lua
 Bounty\Window.lua
@@ -54,6 +58,7 @@ Crafting\RecipesPage.lua
 Crafting\CraftersPage.lua
 Crafting\OrdersPage.lua
 Jobs\JobsPage.lua
+Games\Window.lua
 GuildBank.lua
 GuildBankPage.lua
 GuildWindow.lua

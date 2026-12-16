@@ -1,0 +1,196 @@
+-- Chess (Games/Chess.lua): the move generator counted against known positions (perft), the rules
+-- that end or bend a game, and a match played by clicking the board.
+import test, beforeAll, beforeEach, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "../support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ timeout = 300 })
+
+local G: any
+local C: any
+local me: string
+local b: s.Mate
+local sheets: { [string]: any } = {}
+
+-- Plays the moves in turn from `fen` (or the start); false at the first refused.
+local function line(fen: string?, moves: string[]): any
+    local st = fen and C.FromFEN(fen) or G.Def("chess").new(1)
+    for _, m in ipairs(moves) do
+        if not C.Play(st, m, st.turn) then return false end
+    end
+    return st
+end
+local function sheetOf(mate: s.Mate): any
+    sheets[mate.name] = sheets[mate.name] or { rev = 0, m = {} }
+    return sheets[mate.name]
+end
+local function post(mate: s.Mate)
+    local sheet = sheetOf(mate)
+    sheet.rev = math.max(sheet.rev + 1, GetServerTime())
+    s.send(mate, "games", "sheet", sheet)
+    mock.nextFrame()
+end
+
+@beforeEach
+local function each()
+    mock.stub(addon, "GameBanner", function() end)
+end
+
+@beforeAll
+local function setup()
+    G = addon.Games
+    C = G.Def("chess").rules
+    me = s.me()
+    s.freshGuild()
+    b = s.guildmate("Second", "Lemon")
+    post(b)
+    mock.waitSeconds(2)
+end
+
+@test("the moves from the start and from four known positions count as they should")
+local function perft()
+    local start = G.Def("chess").new(1)
+    expect(C.Perft(start, 1)).toBe(20)
+    expect(C.Perft(start, 2)).toBe(400)
+    expect(C.Perft(start, 3)).toBe(8902)
+    -- Castling, en passant, promotion and pins all over the board.
+    local kiwi = C.FromFEN("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1")
+    expect(C.Perft(kiwi, 1)).toBe(48)
+    expect(C.Perft(kiwi, 2)).toBe(2039)
+    local ending = C.FromFEN("8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1")
+    expect(C.Perft(ending, 1)).toBe(14)
+    expect(C.Perft(ending, 2)).toBe(191)
+    expect(C.Perft(ending, 3)).toBe(2812)
+    local mirror = C.FromFEN("r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1")
+    expect(C.Perft(mirror, 1)).toBe(6)
+    expect(C.Perft(mirror, 2)).toBe(264)
+    expect(C.Perft(mirror, 3)).toBe(9467)
+    local five = C.FromFEN("rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8")
+    expect(C.Perft(five, 1)).toBe(44)
+    expect(C.Perft(five, 2)).toBe(1486)
+end
+
+@test("mate, stalemate, promotion, castling, en passant and the draws")
+local function rules()
+    -- The quickest mate there is.
+    local fool = line(nil, { "f2f3", "e7e5", "g2g4", "d8h4" })
+    expect(fool.result).toBe("b")
+    expect(fool.why).toBe("checkmate")
+    expect(fool.sans[4]).toBe("Qh4#")
+    expect(C.Play(fool, "a2a3", "a")).toBe(false)
+    -- Out of turn, off the board, not a move.
+    local st = line(nil, {})
+    expect(C.Play(st, "e7e5", "b")).toBe(false)
+    expect(C.Play(st, "e7e5", "a")).toBe(false)
+    expect(C.Play(st, "e2e5", "a")).toBe(false)
+    expect(C.Play(st, "z9z9", "a")).toBe(false)
+    expect(C.Play(st, 52, "a")).toBe(false)
+    -- A check, with SAN that says which knight.
+    local knights = line(nil, { "g1f3", "g8f6", "b1c3", "b8c6", "c3e4", "f6e4" })
+    expect(knights.sans[1]).toBe("Nf3")
+    local twin = line("4k3/8/8/8/8/5N2/8/1N2K3 w - - 0 1", { "b1d2" })
+    expect(twin.sans[1]).toBe("Nbd2")
+    local check = line(nil, { "e2e4", "f7f6", "d1h5" })
+    expect(check.check).toBe(true)
+    expect(check.sans[3]).toBe("Qh5+")
+    expect(C.Play(check, "a7a6", "b")).toBe(false)    -- leaves the king in check
+    expect(C.Play(check, "g7g6", "b")).toBe(true)
+    -- Stalemate.
+    local stale = line("7k/8/5QK1/8/8/8/8/8 w - - 0 1", { "f6f7" })
+    expect(stale.result).toBe("draw")
+    expect(stale.why).toBe("stalemate")
+    -- A pawn on the far rank must say what it becomes.
+    local promo = line("8/P6k/8/8/8/8/8/K7 w - - 0 1", {})
+    expect(C.Play(promo, "a7a8", "a")).toBe(false)
+    expect(C.Play(promo, "a7a8n", "a")).toBe(true)
+    expect(promo.b[C.Square("a8")]).toBe("N")
+    expect(promo.sans[1]).toBe("a8=N")
+    -- Castling: not through an attacked square; the rook comes across.
+    local castle = line("4k3/8/8/8/8/8/5r2/R3K2R w KQ - 0 1", {})
+    expect(C.Play(castle, "e1g1", "a")).toBe(false)
+    expect(C.Play(castle, "e1c1", "a")).toBe(true)
+    expect(castle.b[C.Square("d1")]).toBe("R")
+    expect(castle.sans[1]).toBe("O-O-O")
+    -- Once the king has moved, never again.
+    local moved = line("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1", { "e1e2", "e8e7", "e2e1", "e7e8" })
+    expect(C.Play(moved, "e1g1", "a")).toBe(false)
+    -- En passant, only right after the pawn went by.
+    local ep = line(nil, { "e2e4", "a7a6", "e4e5", "d7d5" })
+    expect(C.Play(ep, "e5d6", "a")).toBe(true)
+    expect(ep.b[C.Square("d5")]).toBeNil()
+    expect(ep.sans[5]).toBe("exd6")
+    local late = line(nil, { "e2e4", "d7d5", "e4e5", "a7a6", "a2a3" })
+    expect(C.Play(late, "e5d6", "a")).toBe(false)
+    -- The same position three times.
+    local rep = line(nil, { "g1f3", "g8f6", "f3g1", "f6g8", "g1f3", "g8f6", "f3g1" })
+    expect(rep.result).toBeNil()
+    expect(C.Play(rep, "f6g8", "b")).toBe(true)
+    expect(rep.result).toBe("draw")
+    expect(rep.why).toBe("repetition")
+    -- Too little left to mate, and fifty moves of nothing.
+    local bare = line("k7/8/8/8/8/8/1q6/K7 w - - 0 1", { "a1b2" })
+    expect(bare.why).toBe("material")
+    local fifty = line("k7/8/8/8/8/8/R7/K7 w - - 99 80", { "a2b2" })
+    expect(fifty.why).toBe("fifty")
+end
+
+@test("a match on the board: pick a piece, see where it goes, move it, and promote")
+local function boardPlay()
+    -- Lemon challenges the player, who plays White.
+    local t = GetServerTime()
+    local id = "c" .. t
+    local e = { g = "chess", a = me, b = b.name, by = b.name, seed = 1, ts = t, at = t, mv = {} }
+    sheetOf(b).m[id] = e
+    post(b)
+    expect(G.Accept(id)).toBe(true)
+    SlashCmdList.BOOGIESGUILDSUITE("games")
+    mock.nextFrame()
+    addon.ShowGame(id)
+    mock.nextFrame()
+    local v = addon.GamesBoard.pages.games.views.chess
+    local function at(name: string): any return v.at[C.Square(name)] end
+    expect(at("e2").piece:IsShown()).toBe(true)
+    -- The pawn on e2 may go to e3 and e4.
+    at("e2"):Click()
+    expect(at("e3").mark:IsShown()).toBe(true)
+    expect(at("e4").mark:IsShown()).toBe(true)
+    expect(at("e5").mark:IsShown()).toBe(false)
+    -- Clicked again, it is put back.
+    at("e2"):Click()
+    expect(at("e4").mark:IsShown()).toBe(false)
+    at("e2"):Click()
+    at("e4"):Click()
+    mock.waitSeconds(1)
+    local o = G.Get(id)
+    expect(o.m[1]).toBe("e2e4")
+    expect(G.MyTurn(o)).toBe(false)
+    -- Its squares are tinted; a black piece cannot be moved by the player.
+    expect(at("e4").tint:IsShown()).toBe(true)
+    at("e7"):Click()
+    expect(at("e5").mark:IsShown()).toBe(false)
+    -- Lemon answers on its sheet.
+    e.mv[2] = "e7e5"
+    post(b)
+    mock.nextFrame()
+    expect(at("e5").piece:IsShown()).toBe(true)
+    expect(v.list:GetText()).toBe("1.  e4  e5")
+    expect(v.status:GetText()).toBe("Alliance to move")
+    expect(v.crest:GetTexture()).never.toBeNil()
+
+    -- A pawn about to promote: the four choices, and the one picked.
+    local st = C.FromFEN("4k3/P7/8/8/8/8/8/4K3 w - - 0 1")
+    local played: string? = nil
+    v:Paint({ id = "promo", st = "live" }, st, "a", true, function(m: string) played = m end)
+    at("a7"):Click()
+    at("a8"):Click()
+    expect(v.picker:IsShown()).toBe(true)
+    v.picker.choices[2]:Click()
+    expect(played).toBe("a7a8r")
+    -- Seen from Black, the board turns round.
+    v:Paint({ id = "flip", st = "live" }, st, "b", false, nil)
+    expect(v.at[C.Square("a1")]).toBe(v.cells[8])
+    expect(v.at[C.Square("h8")]).toBe(v.cells[57])
+end

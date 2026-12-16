@@ -15,6 +15,8 @@ local log = addon.Log or function() end
 -- Odd jobs (Jobs/OddJobs.lua) use it too: "signup" when a guildmate signs up for a job of mine,
 -- "jobdone" when a job I helped with is marked done. Those show the kind's icon and the job's
 -- title, and a click opens the job.
+-- Games (Games/Games.lua) too: "challenge" when a guildmate challenges me, "turn" when it is my move.
+-- Those show the game's icon and name, and a click opens the match.
 -- The options page moves it: a stand-in is dragged to its place, kept in the "banner" setting as
 -- the offset of its center from the screen's.
 --
@@ -32,6 +34,7 @@ local WIDTH, HEIGHT, MESSAGE_HEIGHT = 380, 104, 122
 local T, frame, current, age, paused, moving, dragging
 local HINT = "Left-click to open the order  ·  Right-click to dismiss"
 local JOB_HINT = "Left-click to open the job  ·  Right-click to dismiss"
+local GAME_HINT = "Left-click to open the game  ·  Right-click to dismiss"
 local queue = {}
 local function color(c, s) return T.Color(c, s) end
 local function label(size, c, x, y)
@@ -90,9 +93,27 @@ local function paintJob()
     frame:SetHeight(HEIGHT)
 end
 
+-- What the banner says about a match.
+local function paintGame()
+    local G, N, o, kind = addon.Games, addon.Notify, current.match, current.kind
+    local def = G.Def(o.g)
+    frame.hint:SetText(GAME_HINT)
+    frame.icon:SetTexture(def and def.icon or 134400)
+    rim(nil)
+    frame.item:SetText(def and def.name or o.g)
+    local v = G.Values(kind, o)
+    frame.title:SetText(N.Text(kind, "title", v):upper())
+    frame.who:SetText(N.Text(kind, "line1", v))
+    frame.note:SetText(N.Text(kind, "line2", v))
+    frame.message:SetText("")
+    frame.message:Hide()
+    frame:SetHeight(HEIGHT)
+end
+
 -- What the banner says about its order.
 local function paint()
     if current.job then return paintJob() end
+    if current.match then return paintGame() end
     local o, kind = current.o, current.kind
     local N = addon.Notify
     frame.hint:SetText(HINT)
@@ -121,6 +142,12 @@ end
 -- Whether what it says still holds: an order may be withdrawn or taken while the banner waits.
 local function holds(entry)
     if entry.preview then return true end
+    if entry.match then
+        local o = addon.Games.Get(entry.id)
+        if not o then return false end
+        if entry.kind == "challenge" then return o.st == "invited" end
+        return addon.Games.MyTurn(o)
+    end
     if entry.job then
         if entry.kind ~= "signup" then return true end
         local _, job = addon.OddJobs.Find(entry.id)
@@ -254,6 +281,8 @@ local function build()
         if mouse == "RightButton" then return end
         if entry.job then
             if addon.ShowJob then addon.ShowJob(entry.id) end
+        elseif entry.match then
+            if addon.ShowGame and not entry.preview then addon.ShowGame(entry.id) end
         elseif addon.ShowOrder then
             addon.ShowOrder(entry.o.id)
         end
@@ -282,7 +311,7 @@ pump = function()
                 paint()
                 frame:SetAlpha(0)
                 frame:Show()
-                log("Orders", "Banner: %s, %s %s", entry.kind, entry.job and "job" or "order", entry.id)
+                log("Orders", "Banner: %s, %s %s", entry.kind, entry.job and "job" or entry.match and "game" or "order", entry.id)
                 return
             end
             return pump()
@@ -312,6 +341,12 @@ function addon.JobBanner(kind, author, job, who)
     local key = addon.OddJobs.Key(author, job.id)
     if current and current.id == key and current.kind == kind then return end
     add({ kind = kind, id = key, job = job, author = author, who = who })
+end
+
+-- kind "challenge" (a guildmate challenges me to match o) or "turn" (it is my move in o).
+function addon.GameBanner(kind, o)
+    if current and current.id == o.id and current.kind == kind then return end
+    add({ kind = kind, id = o.id, match = o })
 end
 
 -- Moving it: a stand-in shows until the player is done; banners wait meanwhile.
@@ -366,6 +401,11 @@ end
 -- kind shows a sample job.
 function craft.PreviewBanners(kind)
     local J = addon.OddJobs
+    if addon.Games and (kind == "challenge" or kind == "turn") then
+        local o = { id = "preview/" .. kind, g = "ttt", a = O:MyKey(), b = O:MyKey(), by = O:MyKey(), st = "live", m = {} }
+        add({ kind = kind, id = o.id, match = o, preview = true })
+        return
+    end
     if J and (kind == "signup" or kind == "jobdone") then
         local job = { id = 1, at = GetServerTime(), k = "carry", st = kind == "jobdone" and "done" or "open",
             t = "Carry me through the Deadmines", n = 3, g = 50000, r = "you keep the drops", x = {}, h = {} }

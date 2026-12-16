@@ -1,0 +1,170 @@
+-- The games leaderboard (Games/Games.lua, Games/Window.lua): each member's wins, losses and draws in
+-- each game, kept on their own sheet and counted once a match ends; everyone's, sorted, on the
+-- game's card.
+import test, beforeAll, beforeEach, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "../support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ timeout = 300 })
+
+local G: any
+local me: string
+local b: s.Mate      -- Second Lemon
+local c: s.Mate      -- Third Lemon
+local sheets: { [string]: any } = {}
+local seq = 0
+
+local function sheetOf(mate: s.Mate): any
+    sheets[mate.name] = sheets[mate.name] or { rev = 0, m = {} }
+    return sheets[mate.name]
+end
+local function post(mate: s.Mate)
+    local sheet = sheetOf(mate)
+    sheet.rev = math.max(sheet.rev + 1, GetServerTime())
+    s.send(mate, "games", "sheet", sheet)
+    mock.nextFrame()
+end
+-- A Tic-Tac-Toe match Lemon challenged the player to, accepted; the player moves first.
+local function match(): (string, any)
+    seq += 1
+    local t = GetServerTime()
+    local id = "lb" .. t .. seq
+    local e = { g = "ttt", a = me, b = b.name, by = b.name, seed = 1, ts = t, at = t, mv = {} }
+    sheetOf(b).m[id] = e
+    post(b)
+    expect(G.Accept(id)).toBe(true)
+    return id, e
+end
+-- Plays the squares in turn, the player's through the framework and Lemon's on its sheet.
+local function play(id: string, e: any, squares: number[])
+    for i, sq in ipairs(squares) do
+        if i % 2 == 1 then expect(G.Move(id, sq)).toBe(true) else e.mv[i] = sq; post(b) end
+    end
+    mock.waitSeconds(1)
+end
+local function lastSheet(): any
+    local out = s.only(s.sent(), "games", "sheet")
+    return out[#out] and out[#out].m.p
+end
+
+@beforeEach
+local function each()
+    mock.stub(addon, "GameBanner", function() end)
+    s.clearSent()
+end
+
+@beforeAll
+local function setup()
+    G = addon.Games
+    me = s.me()
+    s.freshGuild()
+    b = s.guildmate("Second", "Lemon")
+    c = s.guildmate("Third", "Lemon")
+    post(b)
+    mock.waitSeconds(2)
+end
+
+@test("a win, a loss and a draw go in the player's record once each, and out on their sheet")
+local function record()
+    expect(G.Record("ttt")).toBe(0)
+    -- A win: the top row.
+    local won, e1 = match()
+    play(won, e1, { 1, 4, 2, 5, 3 })
+    expect(G.Get(won).r).toBe("a")
+    -- A loss: the player resigns.
+    local lost = match()
+    expect(G.Resign(lost)).toBe(true)
+    -- A draw: the board fills with no line.
+    local drawn, e3 = match()
+    play(drawn, e3, { 1, 2, 3, 5, 4, 6, 8, 7, 9 })
+    expect(G.Get(drawn).r).toBe("draw")
+    local w, l, d = G.Record("ttt")
+    expect(w).toBe(1)
+    expect(l).toBe(1)
+    expect(d).toBe(1)
+    local sheet = lastSheet()
+    expect(sheet.rec.ttt[1]).toBe(1)
+    expect(sheet.rec.ttt[2]).toBe(1)
+    expect(sheet.rec.ttt[3]).toBe(1)
+    expect(sheet.m[won].ct).toBe(1)
+    -- Heard again, logged in again: nothing counts twice.
+    post(b)
+    G.Update()
+    mock.waitSeconds(1)
+    w, l, d = G.Record("ttt")
+    expect(w + l + d).toBe(3)
+    -- A player whose saved games were lost gets their sheet back from the guild, already counted.
+    local mine = G.Sheets()[me]
+    local copy = { rev = mine.rev, m = mine.m, rec = mine.rec }
+    G.Sheets()[me] = nil
+    expect(G.Import(me, copy)).toBe(true)
+    w, l, d = G.Record("ttt")
+    expect(w + l + d).toBe(3)
+end
+
+@test("the leaderboard holds every guildmate's record, and nonsense in a record is dropped")
+local function records()
+    sheetOf(b).rec = { ttt = { 5, 2, 0 }, chess = { 1, 0, 0 } }
+    post(b)
+    sheetOf(c).rec = { ttt = { 0, 7, 1 }, mancala = { -1, 2, 0 }, ["bad key"] = { 1, 1, 1 } }
+    post(c)
+    local recs = G.Records("ttt")
+    expect(#recs).toBe(3)
+    local by: { [string]: any } = {}
+    for _, r in ipairs(recs) do by[r.key] = r end
+    expect(by[b.name].w).toBe(5)
+    expect(by[c.name].l).toBe(7)
+    expect(by[me].w).toBe(1)
+    expect(#G.Records("chess")).toBe(1)
+    expect(#G.Records("mancala")).toBe(0)
+    expect(G.Sheets()[c.name].rec["bad key"]).toBeNil()
+    -- Someone not on the roster is not on the leaderboard.
+    local gone = s.stranger("Fourth", "Lemon")
+    s.send(gone, "games", "sheet", { rev = GetServerTime(), m = {}, rec = { ttt = { 99, 0, 0 } } })
+    mock.nextFrame()
+    expect(#G.Records("ttt")).toBe(3)
+end
+
+@test("the game's card shows the leaderboard, sorted by the column picked")
+local function card()
+    SlashCmdList.BOOGIESGUILDSUITE("games")
+    mock.nextFrame()
+    addon.ShowGame("ttt")
+    mock.nextFrame()
+    local page = addon.GamesBoard.pages.games
+    local items = page.ranks.items
+    expect(#items).toBe(3)
+    expect(items[1].key).toBe(b.name)
+    expect(items[1].rank).toBe(1)
+    expect(items[3].key).toBe(c.name)
+    expect(s.shownLike(addon.GamesBoard.Frame(), "you 1%-1%-1")).never.toBeNil()
+    page.heads.l:Click()
+    expect(page.ranks.items[1].key).toBe(c.name)
+    page.heads.d:Click()
+    expect(page.ranks.items[1].key).toBe(me)    -- one draw, and fewer losses than Third Lemon
+    page.heads.w:Click()
+    expect(page.ranks.items[1].key).toBe(b.name)
+end
+
+@test("a finished match never comes back as an open challenge when the player's entry is tidied away")
+local function tidy()
+    local id = match()
+    expect(G.Resign(id)).toBe(true)
+    mock.waitSeconds(1)
+    -- Past the days a finished match is kept, but not past the days its challenge would run: the
+    -- player's entry stays, and the match stays over.
+    mock.advanceTime(G.KEEP_DAYS * 86400 + 60)
+    G.Cancel(G.Challenge("ttt", b.name).id)
+    mock.waitSeconds(1)
+    expect(G.Sheets()[me].m[id]).never.toBeNil()
+    expect(G.Get(id).st).toBe("over")
+    -- Past both: the entry goes, and Lemon's old challenge has run out.
+    mock.advanceTime(G.INVITE_FOR + 60)
+    G.Cancel(G.Challenge("ttt", b.name).id)
+    mock.waitSeconds(1)
+    expect(G.Sheets()[me].m[id]).toBeNil()
+    expect(G.Get(id).st).toBe("expired")
+end
