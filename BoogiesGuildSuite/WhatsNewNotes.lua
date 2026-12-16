@@ -32,4 +32,6 @@ addon.WhatsNewNotes = {
         text = "Play Chess, Mancala and Tic-Tac-Toe with guildmates from the new Games tab, Alliance against Horde, a move at a time. Challenge a guildmate even while they are offline: whoever is online passes it on." },
     { id = 10, version = "1.5.0", title = "Games leaderboard", open = "games",
         text = "Each game keeps every guildmate's wins, losses and draws. See who leads on the game's page, and sort by any column." },
+    { id = 11, version = "1.5.0", title = "Employee of the Month", open = "employee",
+        text = "Vote each day for the guildmate who did the most for the guild. Whoever has the most votes in a month is Employee of the Month for the next, on the Leaderboard with a hall of fame." },
 }

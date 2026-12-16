@@ -17,6 +17,9 @@ local log = addon.Log or function() end
 -- title, and a click opens the job.
 -- Games (Games/Games.lua) too: "challenge" when a guildmate challenges me, "turn" when it is my move.
 -- Those show the game's icon and name, and a click opens the match.
+-- Anything else may show one through addon.CardBanner (kind, card): the card brings its icon, its
+-- line under the title, what fills the kind's placeholders, its hint and what a click opens; the
+-- Employee of the Month (Dungeons/Employee.lua) does, as "employee".
 -- The options page moves it: a stand-in is dragged to its place, kept in the "banner" setting as
 -- the offset of its center from the screen's.
 --
@@ -110,8 +113,25 @@ local function paintGame()
     frame:SetHeight(HEIGHT)
 end
 
+-- What the banner says about a card.
+local function paintCard()
+    local N, card, kind = addon.Notify, current.card, current.kind
+    frame.hint:SetText(card.hint or "Left-click to open  ·  Right-click to dismiss")
+    frame.icon:SetTexture(card.icon or 134400)
+    rim(nil)
+    frame.item:SetText(card.item or "")
+    local v = card.values or {}
+    frame.title:SetText(N.Text(kind, "title", v):upper())
+    frame.who:SetText(N.Text(kind, "line1", v))
+    frame.note:SetText(N.Text(kind, "line2", v))
+    frame.message:SetText("")
+    frame.message:Hide()
+    frame:SetHeight(HEIGHT)
+end
+
 -- What the banner says about its order.
 local function paint()
+    if current.card then return paintCard() end
     if current.job then return paintJob() end
     if current.match then return paintGame() end
     local o, kind = current.o, current.kind
@@ -142,6 +162,7 @@ end
 -- Whether what it says still holds: an order may be withdrawn or taken while the banner waits.
 local function holds(entry)
     if entry.preview then return true end
+    if entry.card then return not entry.card.holds or entry.card.holds() end
     if entry.match then
         local o = addon.Games.Get(entry.id)
         if not o then return false end
@@ -279,7 +300,9 @@ local function build()
         if not entry then return end
         finish()
         if mouse == "RightButton" then return end
-        if entry.job then
+        if entry.card then
+            if entry.card.open and not entry.preview then entry.card.open() end
+        elseif entry.job then
             if addon.ShowJob then addon.ShowJob(entry.id) end
         elseif entry.match then
             if addon.ShowGame and not entry.preview then addon.ShowGame(entry.id) end
@@ -311,7 +334,7 @@ pump = function()
                 paint()
                 frame:SetAlpha(0)
                 frame:Show()
-                log("Orders", "Banner: %s, %s %s", entry.kind, entry.job and "job" or entry.match and "game" or "order", entry.id)
+                log("Orders", "Banner: %s, %s %s", entry.kind, entry.card and "card" or entry.job and "job" or entry.match and "game" or "order", entry.id)
                 return
             end
             return pump()
@@ -347,6 +370,12 @@ end
 function addon.GameBanner(kind, o)
     if current and current.id == o.id and current.kind == kind then return end
     add({ kind = kind, id = o.id, match = o })
+end
+
+-- A banner of `kind` about anything: card = { id, icon, item, values, hint, open(), holds() }.
+function addon.CardBanner(kind, card)
+    if current and current.id == card.id and current.kind == kind then return end
+    add({ kind = kind, id = card.id, card = card })
 end
 
 -- Moving it: a stand-in shows until the player is done; banners wait meanwhile.
@@ -401,6 +430,14 @@ end
 -- kind shows a sample job.
 function craft.PreviewBanners(kind)
     local J = addon.OddJobs
+    if kind == "employee" and addon.Employee then
+        local E = addon.Employee
+        local month = E.Month()
+        add({ kind = kind, id = "preview/employee", preview = true, card = { icon = "Interface\\Icons\\INV_Misc_Note_02",
+            item = E.MonthName(month), values = E.Values({ key = O:MyKey(), votes = 12, month = month, voted = E.Prev(month) }),
+            hint = "Left-click to open the Leaderboard  ·  Right-click to dismiss" } })
+        return
+    end
     if addon.Games and (kind == "challenge" or kind == "turn") then
         local o = { id = "preview/" .. kind, g = "ttt", a = O:MyKey(), b = O:MyKey(), by = O:MyKey(), st = "live", m = {} }
         add({ kind = kind, id = o.id, match = o, preview = true })

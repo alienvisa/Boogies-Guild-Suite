@@ -1,0 +1,265 @@
+-- Employee of the Month (Dungeons/Employee.lua, Dungeons/EmployeePage.lua): a vote a day for a
+-- guildmate, kept on the voter's sheet and passed around the guild; the most votes in a month make
+-- the next month's Employee of the Month, announced once and kept in the hall of fame.
+import test, beforeAll, beforeEach, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "../support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ timeout = 300 })
+
+local E: any
+local me: string
+local b: s.Mate      -- Second Lemon
+local c: s.Mate      -- Third Lemon
+local d: s.Mate      -- Fourth Lemon
+local sheets: { [string]: any } = {}
+local banners: any[] = {}
+local DAY = 86400
+local ahead = 0       -- seconds the realm's calendar runs ahead of the clock
+
+local function sheetOf(mate: s.Mate): any
+    sheets[mate.name] = sheets[mate.name] or { rev = 0, v = {} }
+    return sheets[mate.name]
+end
+local function post(mate: s.Mate)
+    local sheet = sheetOf(mate)
+    sheet.rev = math.max(sheet.rev + 1, GetServerTime())
+    s.send(mate, "employee", "sheet", sheet)
+    mock.nextFrame()
+end
+-- `mate` voted for `who` on day `day` of this month.
+local function voted(mate: s.Mate, day: number, who: string)
+    sheetOf(mate).v[E.Month() .. string.format("-%02d", day)] = who
+end
+local function lastSheet(): any
+    local out = s.only(s.sent(), "employee", "sheet")
+    return out[#out] and out[#out].m.p
+end
+local function said(pattern: string): boolean
+    for _, line in ipairs(mock.printed()) do
+        if line:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):find(pattern) then return true end
+    end
+    return false
+end
+-- To the first day of next month, at noon.
+local function nextMonth()
+    local month = E.Month()
+    while E.Month() == month do ahead += DAY end
+    mock.waitSeconds(61)
+end
+
+@beforeEach
+local function each()
+    s.clearSent()
+    -- The realm's calendar, `ahead` of the clock: days and months turn without the clock running
+    -- a month of timers.
+    mock.stub(C_DateAndTime, "GetCurrentCalendarTime", function(): any
+        local t = date("!*t", GetServerTime() + ahead)
+        return { year = t.year, month = t.month, monthDay = t.day, hour = t.hour, minute = t.min, weekday = t.wday }
+    end)
+    mock.stub(addon, "CardBanner", function(kind: string, card: any)
+        table.insert(banners, { kind = kind, card = card })
+    end)
+end
+
+@beforeAll
+local function setup()
+    E = addon.Employee
+    me = s.me()
+    s.freshGuild()
+    b = s.guildmate("Second", "Lemon")
+    c = s.guildmate("Third", "Lemon")
+    d = s.guildmate("Fourth", "Lemon", { online = false })
+    mock.waitSeconds(30)
+end
+
+@test("the player votes once a day for a guildmate, never for themselves or a stranger")
+local function vote()
+    expect(E.Voted()).toBeNil()
+    local ok, why = E.Vote(me)
+    expect(ok).toBe(false)
+    expect(why).toBe("You cannot vote for yourself.")
+    local gone = s.stranger("Fifth", "Lemon")
+    expect(E.Vote(gone.name)).toBe(false)
+    expect(E.Vote(b.name)).toBe(true)
+    expect(E.Voted()).toBe(b.name)
+    ok, why = E.Vote(c.name)
+    expect(ok).toBe(false)
+    expect(why).toBe("You have voted today. Vote again tomorrow.")
+    mock.waitSeconds(1)
+    local sheet = lastSheet()
+    expect(sheet.v[E.Day()]).toBe(b.name)
+    -- The next day brings another vote.
+    ahead += DAY
+    expect(E.Voted()).toBeNil()
+    expect(E.Vote(c.name)).toBe(true)
+    expect(E.MyVotes()).toBe(2)
+end
+
+@test("a sheet carries only its author's votes of this month and the last, for others, on days gone by")
+local function clean()
+    local month = E.Month()
+    local out = E.Clean(b.name, { rev = 5, v = {
+        [month .. "-01"] = c.name,               -- kept
+        [month .. "-02"] = b.name,               -- for themselves
+        [E.Next(month) .. "-01"] = c.name,       -- a day to come
+        [E.Prev(E.Prev(month)) .. "-03"] = c.name, -- too long ago
+        ["someday"] = c.name,
+    }, h = { [E.Prev(month)] = c.name, bad = c.name } })
+    expect(out.v[month .. "-01"]).toBe(c.name)
+    local n = 0
+    for _ in pairs(out.v) do n += 1 end
+    expect(n).toBe(1)
+    expect(out.h[E.Prev(month)]).toBe(c.name)
+    expect(out.h.bad).toBeNil()
+    expect(E.Clean(b.name, { rev = 0, v = {} })).toBeNil()
+end
+
+@test("the month's most votes make next month's employee, announced once and kept in the hall of fame")
+local function month()
+    local voting = E.Month()
+    -- Third Lemon: 3 votes, the third on day 3; Fourth Lemon: 3 votes, the third on day 2.
+    -- The player gave Second and Third one each.
+    voted(b, 1, c.name); voted(b, 2, d.name); voted(b, 3, c.name)
+    post(b)
+    voted(c, 1, d.name); voted(c, 2, d.name)
+    post(c)
+    local rows = E.Standings(voting)
+    expect(rows[1].key).toBe(d.name)   -- reached 3 first
+    expect(rows[1].votes).toBe(3)
+    expect(rows[2].key).toBe(c.name)
+    expect(rows[2].votes).toBe(3)
+    expect(rows[3].key).toBe(b.name)
+    expect(E.Employee()).toBeNil()
+
+    nextMonth()
+    local now = E.Employee()
+    expect(now.key).toBe(d.name)
+    expect(now.votes).toBe(3)
+    expect(now.voted).toBe(voting)
+    expect(#banners).toBe(1)
+    expect(banners[1].kind).toBe("employee")
+    expect(banners[1].card.values.name).toBe("Fourth Lemon")
+    expect(said("Fourth Lemon is Employee of the Month for")).toBe(true)
+    -- Once a month: logging in again tells nothing new.
+    E.Announce()
+    E.Update()
+    mock.waitSeconds(61)
+    expect(#banners).toBe(1)
+    -- The player's sheet now carries the hall of fame.
+    E.Vote(b.name)
+    mock.waitSeconds(1)
+    expect(lastSheet().h[voting]).toBe(d.name)
+
+    -- A month on, the votes are gone from the sheets, but the hall of fame keeps the winner.
+    nextMonth()
+    nextMonth()
+    post(b)
+    post(c)
+    expect(E.Standings(voting)[1]).toBeNil()
+    local hall = E.Hall()
+    local found: any = nil
+    for _, entry in ipairs(hall) do
+        if entry.voted == voting then found = entry end
+    end
+    expect(found.key).toBe(d.name)
+    expect(found.votes).toBe(3)
+    expect(found.month).toBe(E.Next(voting))
+end
+
+@test("the closest names come first: the whole name, its start, a word's start, then anywhere")
+local function suggest()
+    expect(#E.Suggest("")).toBe(0)
+    expect(#E.Suggest("  ")).toBe(0)
+    expect(E.Suggest("Third Lemon")[1].key).toBe(c.name)
+    expect(E.Suggest("thi")[1].key).toBe(c.name)
+    local lemons = E.Suggest("lemon")
+    expect(#lemons).toBe(3)
+    expect(lemons[3].key).toBe(d.name)     -- offline last
+    expect(E.Suggest("ird")[1].key).toBe(c.name)
+    expect(#E.Suggest("zzz")).toBe(0)
+    expect(#E.Suggest("lemon", 2)).toBe(2)
+    expect(#E.Suggest("%")).toBe(0)
+end
+
+@test("a newcomer learns past employees from the guild's sheets")
+local function newcomer()
+    local data = E.Data()
+    local saved = data.hall
+    data.hall = {}
+    local long = E.Prev(E.Prev(E.Prev(E.Month())))
+    sheetOf(b).h = { [long] = c.name }
+    post(b)
+    sheetOf(c).h = { [long] = c.name }
+    post(c)
+    sheetOf(d).h = { [long] = b.name }
+    post(d)
+    local found: any = nil
+    for _, entry in ipairs(E.Hall()) do
+        if entry.voted == long then found = entry end
+    end
+    expect(found.key).toBe(c.name)
+    data.hall = saved
+end
+
+@test("the Employee of the Month page shows the employee, today's vote and the standings")
+local function page()
+    -- A fresh month: the guild votes.
+    nextMonth()
+    voted(b, 1, c.name)
+    post(b)
+    voted(d, 1, c.name)
+    post(d)
+    SlashCmdList.BOOGIESGUILDSUITE("employee")
+    mock.nextFrame()
+    local D = addon.Dungeons
+    expect(D.Current()).toBe("employee")
+    local p = D.pages.employee
+    expect(s.shownLike(D.Frame(), "Cast Your Vote")).never.toBeNil()
+    expect(s.shownLike(D.Frame(), "You have a vote today")).never.toBeNil()
+    expect(p.standings.items[1].key).toBe(c.name)
+    expect(p.standings.items[1].votes).toBe(2)
+    -- Typing shows the closest names; none before anything is typed.
+    expect(p.suggestions:IsShown()).toBe(false)
+    expect(p.vote:IsEnabled()).toBe(false)
+    mock.typeText(p.box, "lem")
+    mock.nextFrame()
+    expect(p.suggestions:IsShown()).toBe(true)
+    expect(#p.found).toBe(3)          -- every Lemon: "lem" starts a word of each
+    expect(p.found[1].online).toBe(true)
+    -- Narrowed down, Enter takes the closest; the box shows their name.
+    p.box:SetText("")
+    mock.typeText(p.box, "fou")
+    mock.nextFrame()
+    expect(p.found[1].key).toBe(d.name)
+    expect(p.rows[1].text:GetText()).toBe("Fourth Lemon|cff8c8c8c (offline)|r")
+    mock.pressKey("ENTER")
+    mock.nextFrame()
+    expect(p.choice).toBe(d.name)
+    expect(p.box:GetText()).toBe("Fourth Lemon")
+    expect(p.suggestions:IsShown()).toBe(false)
+    expect(p.vote:IsEnabled()).toBe(true)
+    -- Typing again forgets the choice; a click takes any suggestion.
+    p.box:SetText("")
+    mock.typeText(p.box, "le")
+    mock.nextFrame()
+    expect(p.choice).toBeNil()
+    local second: any = nil
+    for _, r in ipairs(p.rows) do
+        if r:IsShown() and r.key == b.name then second = r end
+    end
+    mock.click(second)
+    mock.nextFrame()
+    expect(p.choice).toBe(b.name)
+    expect(s.press(D.Frame(), "Vote")).toBe(true)
+    mock.nextFrame()
+    expect(E.Voted()).toBe(b.name)
+    expect(s.shownLike(D.Frame(), "You voted for Second Lemon today")).never.toBeNil()
+    expect(p.box:IsShown()).toBe(false)
+    expect(#p.standings.items).toBe(2)
+    -- The hall of fame holds the month won before.
+    expect(#p.hall.items >= 1).toBe(true)
+end

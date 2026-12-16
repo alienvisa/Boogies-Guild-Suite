@@ -353,7 +353,7 @@ fills:SetPoint("RIGHT", page, "RIGHT", -14, 0)
 fills:SetWordWrap(true)
 local previewNotify = button("Preview", 90, function()
     local def = kind()
-    if def.group == "crafting" or def.group == "jobs" or def.group == "games" then
+    if def.group == "crafting" or def.group == "jobs" or def.group == "games" or def.group == "guild" then
         craft.PreviewBanners(def.key)
     else
         local b = addon.BountyBanner

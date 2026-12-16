@@ -687,6 +687,7 @@ if SetItemRef and hooksecurefunc then
         if bounty and board.Window then board.Window.Open("bounties", bounty) return end
         local order = craft.Compat.OrderFromLink(link)
         if order then board.ShowOrder(order) return end
+        if board.Employee and board.Employee.FromLink(link) and board.ShowEmployee then board.ShowEmployee() return end
         local game = board.Games and board.Games.FromLink(link)
         if game and board.ShowGame then board.ShowGame(game) return end
         local job = board.OddJobs and board.OddJobs.FromLink(link)
@@ -718,6 +719,8 @@ SlashCmdList.BOOGIESGUILDSUITE = function(command)
         board.Dungeons.Open(word == "raids" and "raids" or nil)
     elseif (word == "pvp" or word == "battlegrounds") and board.Dungeons then
         board.Dungeons.Open("pvp")
+    elseif (word == "employee" or word == "eotm" or word == "vote") and board.ShowEmployee then
+        board.ShowEmployee()
     elseif (word == "games" or word == "game" or word == "play") and board.GamesBoard then
         board.GamesBoard.Open()
     elseif word == "options" then
