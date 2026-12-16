@@ -24,8 +24,10 @@ local RANK = { open = 1, accepted = 2, mats = 3, done = 4 }
 local function orderSteps(o)
     local at, out = RANK[O.StateOf(o)], {}
     local enchant = O.EnchantOf(o.item)
+    -- An enchant's materials come to the same trade as the item: no step of their own.
+    if enchant and at == RANK.mats then at = RANK.accepted end
     for k, st in ipairs(STEPS) do
-        if not (st[1] == "mats" and o.mode == "own") then
+        if not (st[1] == "mats" and (o.mode == "own" or enchant)) then
             out[#out + 1] = { name = (enchant and st[1] == "done") and "Enchanted" or st[2], state = at and (k < at and "past" or k == at and "now") or "ahead" }
         end
     end
@@ -250,24 +252,75 @@ local function build(left, right)
     local sent = add("Materials sent", 120, act("mats"))
     local complete = add("Complete", 90, act("done"))
     local release = add("Release", 84, act("release"))
-    local modify = add("Modify", 84, function()
+    local function edit()
         if not page.order then return end
         card:Hide()
         form:Edit(page.order)
-    end)
-    local withdraw = add("Withdraw", 90, function()
+    end
+    local function askWithdraw()
         page.confirming = page.order and page.order.id
         page:ShowOrder(page.order)
-    end)
+    end
+    local modify = add("Modify", 84, edit)
+    local withdraw = add("Withdraw", 90, askWithdraw)
     local ready = add("Ready to meet", 110, function()
         if page.order then O:Ready(page.order.id) end
         page:ShowOrder(page.order)
     end)
-    local invite = add("Invite", 90, function()
+    local function inviteThem()
         local call = C_PartyInfo and C_PartyInfo.InviteUnit or InviteUnit
         if page.whisperTo and call then pcall(call, (page.whisperTo:gsub(" ", "-", 1))) end
+    end
+    local function whisperThem() if page.whisperTo and T.Whisper then T.Whisper(O.NameOf(page.whisperTo)) end end
+    local whisper = add("Whisper", 110, whisperThem)
+    -- A button that opens a short menu; fill(root) adds its entries. An accepted enchant keeps its row
+    -- to three: Ready to meet, whom to reach, and the rest under More.
+    local function menuButton(caption, width, fill)
+        local b
+        local function generate(_, root) fill(root) end
+        b = add(caption, width, function()
+            -- Above the button, as the row sits at the foot of the card; at the cursor where the
+            -- client cannot anchor one.
+            local ok = pcall(function()
+                local desc = MenuUtil.CreateRootMenuDescription(MenuVariants.GetDefaultContextMenuMixin())
+                Menu.PopulateDescription(generate, b, desc)
+                Menu.GetManager():OpenMenu(b, desc, AnchorUtil.CreateAnchor("BOTTOMLEFT", b, "TOPLEFT", 0, 2))
+            end)
+            if not ok and MenuUtil and MenuUtil.CreateContextMenu then MenuUtil.CreateContextMenu(b, generate) end
+        end)
+        b.fill = fill
+        local text = b.GetFontString and b:GetFontString()
+        if text then
+            text:ClearAllPoints()
+            text:SetPoint("CENTER", -6, 0)
+        end
+        local arrow = b.CreateTexture and b:CreateTexture(nil, "OVERLAY")
+        if arrow then
+            arrow:SetTexture("Interface\\ChatFrame\\ChatFrameExpandArrow")
+            arrow:SetSize(10, 10)
+            arrow:SetPoint("RIGHT", -8, 0)
+            arrow:SetRotation(-math.pi / 2)
+        end
+        return b
+    end
+    local contact = menuButton("Contact", 110, function(root)
+        root:CreateButton("Whisper", whisperThem)
+        local invite = root:CreateButton(page.theyOnline and "Invite to group" or "Invite to group (offline)", inviteThem)
+        if not page.theyOnline and invite.SetEnabled then invite:SetEnabled(false) end
     end)
-    local whisper = add("Whisper", 110, function() if page.whisperTo and T.Whisper then T.Whisper(O.NameOf(page.whisperTo)) end end)
+    local more = menuButton("More", 74, function(root)
+        local o = page.order
+        if not o then return end
+        local me, state = O:MyKey(), O.StateOf(o)
+        if (state == "accepted" or state == "mats") and (o.who == me or o.cr == me) then
+            root:CreateButton("Mark as enchanted", act("done"))
+            if o.cr == me then root:CreateButton("Give the order back", act("release")) end
+        end
+        if o.who == me and O.IsActive(o) then
+            if O:CanModify(o) then root:CreateButton("Modify", edit) end
+            root:CreateButton("Withdraw", askWithdraw)
+        end
+    end)
     local yes = add("Yes, withdraw", 110, function()
         page.confirming = nil
         if page.order then O:Act(page.order.id, "cancel") end
@@ -278,10 +331,10 @@ local function build(left, right)
         page:ShowOrder(page.order)
     end)
     -- A button as wide as its caption needs.
-    local function fit(b, least)
+    local function fit(b, least, extra)
         local fs = b.GetFontString and b:GetFontString()
         local w = fs and fs.GetStringWidth and fs:GetStringWidth()
-        local width = type(w) == "number" and math.max(least, math.ceil(w) + 24) or least
+        local width = type(w) == "number" and math.max(least, math.ceil(w) + 24 + (extra or 0)) or least
         b:SetWidth(width)
         b.flowWidth = width
     end
@@ -390,28 +443,34 @@ local function build(left, right)
                 accept:Show()
                 decline:SetShown(o.to == me)
             end
-            if (state == "accepted" or state == "mats") and (o.who == me or o.cr == me) then
-                sent:SetShown(state == "accepted" and o.mode == "mats")
-                complete:Show()
-                release:SetShown(o.cr == me)
-                if enchant then
-                    ready:Show()
-                    local w = roster[o.who == me and o.cr or o.who]
-                    invite:SetShown(w ~= nil and w.online == true)
-                end
-            end
-            if o.who == me and active then
-                modify:SetShown(O:CanModify(o))
-                withdraw:Show()
-            end
             -- Whom to talk to: the crafter for my order, the requester for theirs.
             self.whisperTo = o.who == me and (o.cr or o.to) or o.who
-            if self.whisperTo and self.whisperTo ~= me then
-                whisper:SetText("Whisper " .. C.First(self.whisperTo))
-                fit(whisper, 90)
-                whisper:Show()
-                invite:SetText("Invite " .. C.First(self.whisperTo))
-                fit(invite, 80)
+            if self.whisperTo == me then self.whisperTo = nil end
+            local w = self.whisperTo and roster[self.whisperTo]
+            self.theyOnline = w ~= nil and w.online == true
+            if enchant and meeting then
+                ready:Show()
+                if self.whisperTo then
+                    contact:SetText("Contact " .. C.First(self.whisperTo))
+                    fit(contact, 110, 14)
+                    contact:Show()
+                end
+                more:Show()
+            else
+                if (state == "accepted" or state == "mats") and (o.who == me or o.cr == me) then
+                    sent:SetShown(state == "accepted" and o.mode == "mats")
+                    complete:Show()
+                    release:SetShown(o.cr == me)
+                end
+                if o.who == me and active then
+                    modify:SetShown(O:CanModify(o))
+                    withdraw:Show()
+                end
+                if self.whisperTo then
+                    whisper:SetText("Whisper " .. C.First(self.whisperTo))
+                    fit(whisper, 90)
+                    whisper:Show()
+                end
             end
         end
         flow()

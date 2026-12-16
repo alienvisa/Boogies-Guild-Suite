@@ -178,7 +178,28 @@ local function meeting()
     local rdy = s.only(s.sent(true), "craftorder", "rdy")
     expect(#rdy).toBeGreaterThan(0)
     expect(O:Get(o.id).ready[me]).never.toBeNil()
-    expect(s.shown(root(), "Invite Second")).never.toBeNil()
+    -- Three buttons: Ready to meet, whom to reach, and the rest under More.
+    local contact, more = s.shown(root(), "Contact Second"), s.shown(root(), "More")
+    expect(contact).never.toBeNil()
+    expect(more).never.toBeNil()
+    for _, gone in ipairs({ "Materials sent", "Complete", "Withdraw", "Modify", "Whisper Second", "Invite Second" }) do
+        expect(s.shown(root(), gone)).toBeNil()
+    end
+    local function entries(button)
+        local out = {}
+        button.fill({ CreateButton = function(_, label, fn)
+            out[label] = fn
+            return { SetEnabled = function(_, on) if not on then out[label] = false end end }
+        end })
+        return out
+    end
+    local reach = entries(contact)
+    expect(type(reach["Whisper"])).toBe("function")
+    expect(type(reach["Invite to group"])).toBe("function")
+    local rest = entries(more)
+    expect(type(rest["Mark as enchanted"])).toBe("function")
+    expect(type(rest["Withdraw"])).toBe("function")
+    expect(rest["Give the order back"]).toBeNil()
     -- An item's order has no meeting.
     local P = addon.Crafting.ProfCatalog
     local potion = O:Place(P.recipes[2329][P.F.out], { recipe = 2329, mode = "own" })
