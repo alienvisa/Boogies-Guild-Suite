@@ -1,6 +1,6 @@
 local _, board = ...
 local log = board.Log or function() end
-local host, tab, page, craftTab, craftPage, bountyPage, bankTab, bankPage, dungeonTab, dungeonPage
+local host, tab, page, craftTab, craftPage, bountyPage, bankTab, bankPage, dungeonTab, dungeonPage, gamesTab, gamesPage
 -- The grip in the window's corner that sizes it (below).
 local grip
 local sides = {"ChatTab","RosterTab","GuildBenefitsTab","GuildInfoTab","GuildPreferredPlaySettingsTab"}
@@ -87,12 +87,14 @@ local function release()
 end
 local function boardShown()
     return craftPage:IsShown() or bountyPage:IsShown() or bankPage:IsShown() or dungeonPage:IsShown()
+        or gamesPage:IsShown()
 end
 local function hideBoard()
     craftPage:Hide()
     bountyPage:Hide()
     bankPage:Hide()
     dungeonPage:Hide()
+    gamesPage:Hide()
     lowerCorner()
 end
 -- The native side tab of the page the window shows, as UpdateCommunitiesTabs checks it.
@@ -118,14 +120,15 @@ end
 -- Guild Info tab would make a loop the client refuses.
 ----------------------------------------------------------------------
 local DEFAULT_ORDER = {"ChatTab","RosterTab","GuildBenefitsTab","GuildInfoTab","GuildPreferredPlaySettingsTab",
-    "dungeons","bounty","crafting","bank"}
+    "dungeons","bounty","crafting","bank","games"}
 local KNOWN = {}
 for _, key in ipairs(DEFAULT_ORDER) do KNOWN[key] = true end
 local TAB_TOP, TAB_GAP, TAB_SIZE = -36, 20, 32
 local function options() return board.Options end
 local function tabFrame(key)
     if key == "dungeons" then return dungeonTab elseif key == "bounty" then return tab
-    elseif key == "crafting" then return craftTab elseif key == "bank" then return bankTab end
+    elseif key == "crafting" then return craftTab elseif key == "bank" then return bankTab
+    elseif key == "games" then return gamesTab end
     return host[key]
 end
 -- Every tab's key, in the player's order.
@@ -297,7 +300,8 @@ local function refreshBoard()
         if page.Refresh then page:Refresh() end
         return
     end
-    local owner = page == craftPage and board.Crafting.Board or page == dungeonPage and board.Dungeons or board.Window
+    local owner = page == craftPage and board.Crafting.Board or page == dungeonPage and board.Dungeons
+        or page == gamesPage and board.GamesBoard or board.Window
     if owner and owner.Refresh then owner:Refresh() end
 end
 local function savePlace()
@@ -427,6 +431,7 @@ local function updateTabs()
     tab:SetShown(last ~= nil)
     craftTab:SetShown(last ~= nil)
     bankTab:SetShown(last ~= nil and board.GuildBank ~= nil)
+    gamesTab:SetShown(last ~= nil and board.GamesBoard ~= nil)
     if not last then hideBoard() end
     layoutTabs()
     showGrip()
@@ -440,6 +445,7 @@ local function updateTabs()
     dungeonTab:SetChecked(dungeonPage:IsShown())
     craftTab:SetChecked(craftPage:IsShown())
     bankTab:SetChecked(bankPage:IsShown())
+    gamesTab:SetChecked(gamesPage:IsShown())
 end
 local function close()
     if boardShown() then
@@ -457,13 +463,14 @@ local function open(which)
     if which == bountyPage and not board.Window then return end
     if which == bankPage and not (board.GuildBank and board.GuildBank.Build) then return end
     if which == dungeonPage and not board.Dungeons then return end
+    if which == gamesPage and not board.GamesBoard then return end
     -- The minimized window has no room for a board, and maximizing it here would taint it.
     if host:GetDisplayMode() == COMMUNITIES_FRAME_DISPLAY_MODES.MINIMIZED then
         board.Crafting:Print("Maximize the guild window to open its boards.")
         return
     end
     -- One board at a time.
-    for _, other in ipairs({craftPage, bountyPage, bankPage, dungeonPage}) do
+    for _, other in ipairs({craftPage, bountyPage, bankPage, dungeonPage, gamesPage}) do
         if other ~= which then other:Hide() end
     end
     page = which
@@ -480,12 +487,15 @@ local function open(which)
         if not page.Refresh then board.GuildBank.Build(page) end
     elseif page == dungeonPage then
         board.Dungeons.Attach(page)
+    elseif page == gamesPage then
+        board.GamesBoard.Attach(page)
     else
         board.Window.Attach(page)
     end
     page:Show()
     log("Window", page == craftPage and "Opened the Orders board" or page == bankPage and "Opened the Guild Bank"
-        or page == dungeonPage and "Opened the Leaderboard" or "Opened the Bounty Board")
+        or page == dungeonPage and "Opened the Leaderboard" or page == gamesPage and "Opened the Games board"
+        or "Opened the Bounty Board")
     if page == bankPage then page:Refresh() end
     updateTabs()
 end
@@ -516,6 +526,7 @@ local function attach()
     bountyPage = makeBoardPage()
     bankPage = makeBoardPage()
     dungeonPage = makeBoardPage()
+    gamesPage = makeBoardPage()
     page = craftPage
     tab = CreateFrame("CheckButton",nil,host,"CommunitiesFrameTabTemplate")
     tab.Icon:SetTexture("Interface\\AddOns\\BoogiesGuildSuite\\BountySkull")
@@ -544,6 +555,13 @@ local function attach()
     dungeonTab:SetScript("OnClick",function(self)
         RightSideTabMixin.OnClick(self)
         if board.Dungeons then board.Dungeons.Open() end
+    end)
+    gamesTab = CreateFrame("CheckButton",nil,host,"CommunitiesFrameTabTemplate")
+    gamesTab.Icon:SetTexture("Interface\\Icons\\INV_Misc_Dice_01")
+    gamesTab.tooltip = "Games"
+    gamesTab:SetScript("OnClick",function(self)
+        RightSideTabMixin.OnClick(self)
+        if board.GamesBoard then board.GamesBoard.Open() end
     end)
     hooksecurefunc(host,"UpdateCommunitiesTabs",updateTabs)
     hooksecurefunc(host,"SetDisplayMode",close)
@@ -633,6 +651,8 @@ function board.ShowDungeonHost() return showHost(function() return dungeonPage e
 function board.HideDungeonHost() hideHost(dungeonPage) end
 function board.ShowCraftHost() return showHost(function() return craftPage end, "The Orders board") end
 function board.HideCraftHost() hideHost(craftPage) end
+function board.ShowGamesHost() return showHost(function() return gamesPage end, "The Games board") end
+function board.HideGamesHost() hideHost(gamesPage) end
 -- Opens the Bounty Board (composing for `info` when given), or the Orders board: on
 -- `recipe` or `order` when given.
 local function showBoard(info, recipe, order, crafting)
@@ -667,6 +687,8 @@ if SetItemRef and hooksecurefunc then
         if bounty and board.Window then board.Window.Open("bounties", bounty) return end
         local order = craft.Compat.OrderFromLink(link)
         if order then board.ShowOrder(order) return end
+        local game = board.Games and board.Games.FromLink(link)
+        if game and board.ShowGame then board.ShowGame(game) return end
         local job = board.OddJobs and board.OddJobs.FromLink(link)
         if job and board.ShowJob then board.ShowJob(job) return end
         local recipe = craft.Compat.RecipeFromLink(link)
@@ -696,6 +718,8 @@ SlashCmdList.BOOGIESGUILDSUITE = function(command)
         board.Dungeons.Open(word == "raids" and "raids" or nil)
     elseif (word == "pvp" or word == "battlegrounds") and board.Dungeons then
         board.Dungeons.Open("pvp")
+    elseif (word == "games" or word == "game" or word == "play") and board.GamesBoard then
+        board.GamesBoard.Open()
     elseif word == "options" then
         board.Options.Open()
     elseif word == "dark" or word == "light" then

@@ -1,0 +1,327 @@
+-- Games: the framework (Games/Games.lua) through its first game, Tic-Tac-Toe. Each member's sheet
+-- holds what they did in their matches; scripted guildmates put theirs out on the guild channel.
+-- A challenge and the moves go back and forth, a move that cannot be made is not taken, and a
+-- challenge from or to a guildmate who is offline is passed on by whoever is online.
+import test, beforeAll, beforeEach, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "../support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ timeout = 300 })
+
+local G: any
+local me: string
+local b: s.Mate       -- Second Lemon, online
+local c: s.Mate       -- Third Lemon, online, not in the matches
+local d: s.Mate       -- Fourth Lemon, offline
+local banners: string[] = {}
+local sheets: { [string]: any } = {}
+local seq = 0
+
+local function said(pattern: string): boolean
+    for _, line in ipairs(mock.printed()) do
+        if line:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):find(pattern) then return true end
+    end
+    return false
+end
+local function sheetOf(mate: s.Mate): any
+    sheets[mate.name] = sheets[mate.name] or { rev = 0, m = {} }
+    return sheets[mate.name]
+end
+-- The guildmate puts out their sheet, a revision up.
+local function post(mate: s.Mate)
+    local sheet = sheetOf(mate)
+    sheet.rev = math.max(sheet.rev + 1, GetServerTime())
+    s.send(mate, "games", "sheet", sheet)
+    mock.nextFrame()
+end
+-- The guildmate's entry for match `o`, made from its challenge.
+local function entry(mate: s.Mate, o: any): any
+    local sheet = sheetOf(mate)
+    sheet.m[o.id] = sheet.m[o.id] or { g = o.g, a = o.a, b = o.b, by = o.by, seed = o.seed, ts = o.ts, at = GetServerTime(), mv = {} }
+    return sheet.m[o.id]
+end
+-- The player's sheets as they went out.
+local function sentSheets(): s.Sent[]
+    mock.waitSeconds(1)
+    return s.only(s.sent(), "games", "sheet")
+end
+local function cur(o: any): any return G.Get(o.id) end
+-- The side's move: the player's through the framework, Lemon's on Lemon's sheet.
+local function play(o: any, side: string, square: number): boolean
+    if G.Side(o) == side then return G.Move(o.id, square) end
+    local n = #cur(o).m
+    entry(b, o).mv[n + 1] = square
+    post(b)
+    return #cur(o).m == n + 1
+end
+-- A match with Lemon, accepted, as the player challenged it.
+local function started(): any
+    local o = G.Challenge("ttt", b.name)
+    entry(b, o).acc = GetServerTime()
+    post(b)
+    return cur(o)
+end
+-- A challenge from `mate`; `first`: their side moves first.
+local function challenged(mate: s.Mate, first: boolean, posted: boolean?): any
+    seq += 1
+    local t = GetServerTime()
+    local o = { id = "t" .. t .. seq, g = "ttt", a = first and mate.name or me, b = first and me or mate.name,
+        by = mate.name, seed = 7, ts = t }
+    entry(mate, o)
+    if posted ~= false then post(mate) end
+    return o
+end
+
+@beforeEach
+local function each()
+    banners = {}
+    mock.stub(addon, "GameBanner", function(kind: string, o: any) banners[#banners + 1] = kind .. " " .. o.id end)
+    s.clearSent()
+end
+
+@beforeAll
+local function setup()
+    G = addon.Games
+    me = s.me()
+    s.freshGuild()
+    b = s.guildmate("Second", "Lemon")
+    c = s.guildmate("Third", "Lemon")
+    d = s.guildmate("Fourth", "Lemon", { online = false })
+    -- Second and Third Lemon have played before: their sheets are known.
+    post(b)
+    post(c)
+    mock.waitSeconds(2)
+end
+
+@test("every member puts out a sheet; a challenge goes out on the player's, and the match plays to a win")
+local function challenge()
+    expect(G.Def("ttt").name).toBe("Tic-Tac-Toe")
+    local players = G.Players()
+    expect(players[1].online).toBe(true)
+    local o = G.Challenge("ttt", b.name)
+    expect(o.st).toBe("invited")
+    local out = sentSheets()
+    expect(#out).toBe(1)
+    expect(out[1].channel).toBe("GUILD")
+    local e = out[1].m.p.m[o.id]
+    expect(e.g).toBe("ttt")
+    expect(e.by).toBe(me)
+    expect(e.a == me or e.b == me).toBe(true)
+    expect(G.Move(o.id, 5)).toBe(false)
+    entry(b, o).acc = GetServerTime()
+    post(b)
+    expect(cur(o).st).toBe("live")
+    expect(said("Second Lemon accepted your challenge to Tic%-Tac%-Toe")).toBe(true)
+    -- X takes the top row while O plays the middle one.
+    expect(play(o, "a", 1)).toBe(true)
+    expect(play(o, "b", 4)).toBe(true)
+    expect(play(o, "a", 2)).toBe(true)
+    expect(play(o, "b", 5)).toBe(true)
+    expect(play(o, "a", 3)).toBe(true)
+    o = cur(o)
+    expect(o.st).toBe("over")
+    expect(o.r).toBe("a")
+    expect(G.Turn(o)).toBeNil()
+    -- The player's sheet holds only the player's moves.
+    local last = sentSheets()
+    local moves = last[#last].m.p.m[o.id].mv
+    for n in pairs(moves) do expect(G.Side(o)).toBe(n % 2 == 1 and "a" or "b") end
+    if G.Side(o) == "b" then expect(said("Second Lemon beat you at Tic%-Tac%-Toe")).toBe(true) end
+end
+
+@test("a move out of turn, on a taken square, for the other side or by someone else is not taken")
+local function refused()
+    local o = started()
+    if G.Side(o) == "b" then expect(play(o, "a", 5)).toBe(true) else expect(G.Move(o.id, 5)).toBe(true) end
+    o = cur(o)
+    local n = #o.m
+    if G.MyTurn(o) then
+        -- Lemon writes its next move before the player's: it waits for its turn, and is then taken
+        -- only when it is still allowed.
+        entry(b, o).mv[n + 2] = 5
+        post(b)
+        expect(#cur(o).m).toBe(n)
+        expect(G.Move(o.id, 5)).toBe(false)     -- taken
+        expect(G.Move(o.id, 10)).toBe(false)    -- off the board
+        expect(G.Move(o.id, 2.5)).toBe(false)
+        expect(G.Move(o.id, 1)).toBe(true)
+        expect(#cur(o).m).toBe(n + 1)           -- Lemon's 5 is on a taken square
+    else
+        expect(G.Move(o.id, 1)).toBe(false)
+        -- A taken square, then a word for a move.
+        entry(b, o).mv[n + 1] = 5
+        post(b)
+        expect(#cur(o).m).toBe(n)
+        entry(b, o).mv[n + 1] = "x"
+        post(b)
+        expect(#cur(o).m).toBe(n)
+        -- Someone else in the guild cannot move for Lemon: an entry of a match they are not in is
+        -- dropped from their sheet.
+        entry(c, o).mv[n + 1] = 1
+        post(c)
+        expect(#cur(o).m).toBe(n)
+        expect(G.Sheets()[c.name].m[o.id]).toBeNil()
+        entry(b, o).mv[n + 1] = 1
+        post(b)
+        expect(#cur(o).m).toBe(n + 1)
+    end
+    G.Resign(o.id)
+end
+
+@test("a guildmate's challenge: the player hears it, accepts, hears of their turn, and may resign")
+local function incoming()
+    local o = challenged(b, true)
+    expect(cur(o).st).toBe("invited")
+    expect(banners[#banners]).toBe("challenge " .. o.id)
+    expect(said("Second Lemon challenges you to Tic%-Tac%-Toe")).toBe(true)
+    -- Told once: the same sheet again says nothing new.
+    post(b)
+    expect(#banners).toBe(1)
+    expect(G.Accept(o.id)).toBe(true)
+    local out = sentSheets()
+    expect(out[#out].m.p.m[o.id].acc).never.toBeNil()
+    expect(play(o, "a", 5)).toBe(true)
+    expect(banners[#banners]).toBe("turn " .. o.id)
+    expect(G.Resign(o.id)).toBe(true)
+    local over = cur(o)
+    expect(over.st).toBe("over")
+    expect(over.r).toBe("a")
+    expect(over.how).toBe("resign")
+    -- Declined, and Lemon resigning.
+    local dd = challenged(b, false)
+    expect(G.Decline(dd.id)).toBe(true)
+    expect(cur(dd).st).toBe("declined")
+    local r = challenged(b, false)
+    G.Accept(r.id)
+    entry(b, r).rs = GetServerTime()
+    post(b)
+    expect(cur(r).st).toBe("over")
+    expect(cur(r).r).toBe(G.Side(r))
+    expect(said("Second Lemon resigned")).toBe(true)
+    -- A match between two others is no match of the player's.
+    seq += 1
+    local other = { id = "x" .. seq, g = "ttt", a = c.name, b = b.name, by = c.name, seed = 1, ts = GetServerTime() }
+    entry(c, other)
+    post(c)
+    expect(G.Get(other.id)).toBeNil()
+end
+
+@test("a challenge to a guildmate who is offline waits on the player's sheet; one from them is passed on by whoever is online")
+local function offline()
+    -- Fourth Lemon is offline, and has played before: the player may challenge them.
+    local fourth = sheetOf(d)
+    fourth.rev = GetServerTime()
+    expect(G.Import(d.name, fourth)).toBe(true)
+    local listed = false
+    for _, p in ipairs(G.Players()) do if p.key == d.name then listed = not p.online end end
+    expect(listed).toBe(true)
+    local mine = G.Challenge("ttt", d.name)
+    expect(mine.st).toBe("invited")
+    -- The challenge is on the player's sheet, which a guildmate who logs in later fetches.
+    mock.waitSeconds(1)
+    s.clearSent()
+    s.send(c, "games", "fetch", { me })
+    mock.waitSeconds(4)
+    local relays = s.only(s.sent(), "games", "relay")
+    expect(#relays).toBe(1)
+    expect(relays[1].m.p.a).toBe(me)
+    expect(relays[1].m.p.s.m[mine.id].by).toBe(me)
+
+    -- The other way: Fourth Lemon challenged the player while the player was away, and logged off.
+    -- Third Lemon holds Fourth Lemon's sheet; the player logs in and says hello.
+    local o = challenged(d, true, false)
+    fourth.rev = GetServerTime() + 1
+    s.clearSent()
+    G.Request()
+    mock.waitSeconds(2)
+    expect(#s.only(s.sent(), "games", "hello")).toBe(1)
+    s.send(c, "games", "digest", { v = 2, r = { [d.name] = fourth.rev } })
+    mock.waitSeconds(1)
+    local fetch = s.only(s.sent(), "games", "fetch")
+    expect(#fetch).toBe(1)
+    expect(fetch[1].m.p[1]).toBe(d.name)
+    s.send(c, "games", "relay", { v = 2, a = d.name, s = fourth }, { whisper = true, to = me })
+    mock.nextFrame()
+    expect(cur(o).st).toBe("invited")
+    expect(banners[#banners]).toBe("challenge " .. o.id)
+    -- The player accepts; Fourth Lemon moves first, and gets the answer by the same road.
+    expect(G.Accept(o.id)).toBe(true)
+    local relayed = cur(o)
+    expect(relayed.st).toBe("live")
+    expect(G.MyTurn(relayed)).toBe(false)
+    -- And the player passes Fourth Lemon's sheet on to a guildmate who logged in after it went out.
+    mock.waitSeconds(1)
+    s.clearSent()
+    s.send(c, "games", "fetch", { d.name })
+    mock.waitSeconds(4)
+    local passed = s.only(s.sent(), "games", "relay")
+    expect(#passed).toBe(1)
+    expect(passed[1].m.p.a).toBe(d.name)
+    expect(passed[1].m.p.s.m[o.id].by).toBe(d.name)
+    -- The sheet of a guildmate who is online is never taken from someone else.
+    local lemon = G.Sheets()[b.name].rev
+    local forged = { rev = GetServerTime() + 30, m = {} }
+    s.send(c, "games", "digest", { v = 2, r = { [b.name] = forged.rev } })
+    mock.waitSeconds(1)
+    s.send(c, "games", "relay", { v = 2, a = b.name, s = forged }, { whisper = true, to = me })
+    mock.nextFrame()
+    expect(G.Sheets()[b.name].rev).toBe(lemon)
+    G.Cancel(mine.id)
+    G.Resign(o.id)
+end
+
+@test("an unanswered challenge runs out")
+local function runsOut()
+    local o = challenged(b, true)
+    expect(cur(o).st).toBe("invited")
+    mock.advanceTime(G.INVITE_FOR + 5)
+    expect(cur(o).st).toBe("expired")
+end
+
+@test("the Games board: challenge from the game's card, and play the squares by clicking")
+local function boardPlay()
+    post(b)
+    SlashCmdList.BOOGIESGUILDSUITE("games")
+    mock.nextFrame()
+    local W = addon.GamesBoard
+    expect(W:IsVisible()).toBe(true)
+    local root = W.Frame()
+    expect(s.shown(root, "Tic-Tac-Toe")).never.toBeNil()
+    addon.ShowGame("ttt")
+    mock.nextFrame()
+    expect(s.press(root, "Challenge")).toBe(true)
+    local out = sentSheets()
+    expect(#out).toBe(1)
+    local id: any = nil
+    for key, e in pairs(out[1].m.p.m) do
+        if e.by == me and e.ts >= GetServerTime() - 5 then id = key end
+    end
+    local o = G.Get(id)
+    expect(o).never.toBeNil()
+    expect(s.shownLike(root, "accept")).never.toBeNil()
+    entry(b, o).acc = GetServerTime()
+    post(b)
+    if not G.MyTurn(cur(o)) then play(o, "a", 5) end
+    expect(s.shownLike(root, "Your move")).never.toBeNil()
+    -- Its news is not told twice while the board shows the match.
+    expect(#banners).toBe(0)
+    local page = W.pages.games
+    local v = page.views.ttt
+    local square = cur(o).m[1] == 1 and 9 or 1
+    v.cells[square]:Click()
+    mock.waitSeconds(1)
+    o = cur(o)
+    expect(o.m[#o.m]).toBe(square)
+    expect(s.shownLike(root, "'s move")).never.toBeNil()
+    -- Resigning asks first.
+    expect(s.press(root, "Resign")).toBe(true)
+    mock.nextFrame()
+    expect(cur(o).st).toBe("live")
+    expect(s.press(root, "Yes, resign")).toBe(true)
+    mock.nextFrame()
+    expect(cur(o).st).toBe("over")
+    expect(s.shown(root, "Play again")).never.toBeNil()
+end
