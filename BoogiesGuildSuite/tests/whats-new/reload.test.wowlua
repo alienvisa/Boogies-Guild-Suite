@@ -1,0 +1,60 @@
+-- WhatsNew.lua and Version.lua: an update installed while the game runs, then /reload. The client
+-- keeps the TOC it read at launch, so the version comes from Version.lua; the window shows the
+-- update's news and asks for a restart, which loads the files the update added.
+import test, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "../support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ lifecycle = "manual", timeout = 60 })
+
+local NOTES = {
+    { id = 1, version = "1.4.0", title = "Enchanting orders", text = "Seen at 1.4.0." },
+    { id = 2, version = "1.5.0", title = "Games", text = "Chess with guildmates." },
+    { id = 3, version = "1.6.0", title = "Not yet", text = "A later release." },
+}
+local from = 0
+-- Lines printed since `mark()`.
+local function mark() from = #mock.printed() end
+local function said(pattern: string): boolean
+    local lines = mock.printed()
+    for i = from + 1, #lines do
+        local line = lines[i]
+        if line:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):find(pattern) then return true end
+    end
+    return false
+end
+
+@test("updated to 1.5.0 and reloaded: the TOC still says 1.4.0, the news of 1.5.0 shows, with a restart asked")
+local function reloaded()
+    s.version("v1.4.0")              -- the TOC, as the client read it at launch
+    addon.STAMPED = "1.5.0"          -- Version.lua, run again by the reload
+    addon.WhatsNewNotes = NOTES
+    BoogiesGuildSuiteDB = { whatsNew = { seen = 1, version = "1.4.0" } }
+    expect(addon.Version()).toBe("1.5.0")
+    expect(addon.TocVersion()).toBe("1.4.0")
+    expect(addon.NeedsRestart()).toBe(true)
+    mark()
+    mock.login()
+    mock.waitSeconds(6)
+    local f = addon.WhatsNew.Frame()
+    expect(f).toBeVisible()
+    expect(s.shown(f, "Games")).never.toBeNil()
+    expect(s.shown(f, "Not yet")).toBeNil()
+    expect(s.shownLike(f, "Restart the game to finish updating to 1%.5%.0")).never.toBeNil()
+    expect(said("updated to 1%.5%.0 while the game was running%. Restart the game")).toBe(true)
+    expect(BoogiesGuildSuiteDB.whatsNew).toEqual({ seen = 2, version = "1.5.0" })
+end
+
+
+@test("a copy from source has no stamped version: the TOC's is used, as before")
+local function source()
+    s.version("v1.4.0")
+    addon.STAMPED = "@project-version@"
+    expect(addon.Version()).toBe("1.4.0")
+    expect(addon.NeedsRestart()).toBe(false)
+    s.version("@project-version@")
+    expect(addon.Version()).toBeNil()
+end

@@ -703,7 +703,7 @@ SLASH_BOOGIESGUILDSUITE3 = "/evil"
 SlashCmdList.BOOGIESGUILDSUITE = function(command)
     local word = command:lower():match("^%s*(%S*)%s*$")
     if word == "version" then
-        print("Boogie's Guild Suite " .. C_AddOns.GetAddOnMetadata("BoogiesGuildSuite","Version"))
+        print("Boogie's Guild Suite " .. (board.Version() or "(not packaged)"))
     elseif word == "debug" then
         board.DebugLog.Toggle()
     elseif word == "banner" then

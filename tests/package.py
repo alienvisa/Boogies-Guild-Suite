@@ -38,15 +38,19 @@ class PackageTests(unittest.TestCase):
                      "commit", "-qm", "feat: later commit")
             toc = root / "BoogiesGuildSuite/BoogiesGuildSuite.toc"
             original = toc.read_bytes()
+            lua = root / "BoogiesGuildSuite/Version.lua"
+            original_lua = lua.read_bytes()
             with chdir(root):
                 package = build_at_tag("v0.4.5", root / ".release")
             self.assertEqual(package.archive.name, "BoogiesGuildSuite-v0.4.5.zip")
             self.assertEqual(package.interface, 16001)
             self.assertEqual(toc.read_bytes(), original)
+            self.assertEqual(lua.read_bytes(), original_lua)
             tags = subprocess.run(["git", "tag"], cwd=root, check=True, capture_output=True, text=True)
             self.assertIn("v0.4.5-alpha.1", tags.stdout.split(), "only the packaging copy loses the tag")
             with ZipFile(package.archive) as archive:
                 self.assertIn(b"## Version: 0.4.5", archive.read("BoogiesGuildSuite/BoogiesGuildSuite.toc"))
+                self.assertIn(b'addon.STAMPED = "0.4.5"', archive.read("BoogiesGuildSuite/Version.lua"))
                 self.assertNotIn("BoogiesGuildSuite/Future.lua", archive.namelist())
                 self.assertNotIn("BoogiesGuildSuite/wowlua.json", archive.namelist())
                 for name in archive.namelist():
