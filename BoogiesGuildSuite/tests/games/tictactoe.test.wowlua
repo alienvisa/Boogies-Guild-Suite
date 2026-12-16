@@ -93,7 +93,8 @@ local function setup()
     -- Second and Third Lemon have played before: their sheets are known.
     post(b)
     post(c)
-    mock.waitSeconds(2)
+    -- Every area's hello at login goes out first.
+    mock.waitSeconds(10)
 end
 
 @test("every member puts out a sheet; a challenge goes out on the player's, and the match plays to a win")
