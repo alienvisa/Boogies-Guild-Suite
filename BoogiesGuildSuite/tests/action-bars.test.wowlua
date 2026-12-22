@@ -1,0 +1,143 @@
+-- The game's action bars, after the player used the addon and fought. A Blizzard window opened from
+-- an addon's code can leave the bars' anchors tainted: the next fight then clears a bar's anchors, is
+-- refused the new ones, and the bar is gone until combat ends. The last test does that on purpose,
+-- so the check the others rely on is known to see it.
+import test, beforeAll, expect, config from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "./support"
+
+local _, addon = ...
+s.use(addon)
+
+config({ timeout = 60 })
+
+local G = _G :: any
+local BARS = { "MainActionBar", "MultiBarBottomLeft", "MultiBarBottomRight", "MultiBarRight", "MultiBarLeft",
+    "StanceBar", "PetActionBar", "MainStatusTrackingBarContainer" }
+local wolf: any
+
+local function wait() mock.waitSeconds(0.5) end
+local function press(binding: string)
+    mock.pressBinding(binding)
+    wait()
+end
+local function bgs(command: string)
+    mock.slash("/bgs " .. command)
+    wait()
+end
+local function pet() mock.setPet(wolf, { happiness = 3, actions = {} }) end
+
+-- What is wrong with the bars: hidden, without an anchor, or anchored by tainted code.
+local function wrong(): string
+    local found = {}
+    for _, name in ipairs(BARS) do
+        local bar = G[name]
+        if not bar:IsVisible() then found[#found + 1] = name .. " is hidden" end
+        if bar:GetNumPoints() == 0 then found[#found + 1] = name .. " has no anchor" end
+        if not issecurevariable(bar, "snappedToFrame") then found[#found + 1] = name .. " is tainted" end
+    end
+    return table.concat(found, ", ")
+end
+
+-- The player's own books, then a fight in which the pet goes and comes back, which lays the bars out
+-- again. Returns what is wrong with the bars during it, and the protected calls refused.
+local function fight(): (string, number)
+    local before = #mock.refusals()
+    for _, book in ipairs({ "TOGGLESPELLBOOK", "TOGGLETALENTS", "TOGGLEPROFESSIONBOOK" }) do
+        press(book)
+        press(book)
+    end
+    mock.player:enterCombat()
+    wait()
+    mock.setPet(nil)
+    wait()
+    pet()
+    wait()
+    local found = wrong()
+    mock.player:leaveCombat()
+    wait()
+    return found, #mock.refusals() - before
+end
+local function expectBars()
+    local found, refused = fight()
+    expect(found).toBe("")
+    expect(refused).toBe(0)
+end
+
+@beforeAll
+local function setup()
+    mock.setPlayer({ name = "Tamsin", level = 20, class = "HUNTER", race = "Dwarf", health = 500, maxHealth = 500,
+        powerType = 0, power = 600, maxPower = 600 })
+    s.freshGuild()
+    wolf = mock.spawnUnit({ name = "Fang", level = 19, reaction = "friendly", health = 400, maxHealth = 400,
+        creatureType = "Beast", creatureTypeID = 1, creatureFamily = "Wolf", creatureFamilyID = 1 })
+    pet()
+    mock.waitSeconds(5)
+end
+
+@test("the action bars stay with the addon only loaded")
+local function loaded()
+    expectBars()
+end
+
+@test("the action bars stay after the boards were opened and closed")
+local function boards()
+    for _, command in ipairs({ "", "bank", "crafting", "leaderboard", "games", "vote" }) do bgs(command) end
+    expect(CommunitiesFrame).toBeShown()
+    press("TOGGLEGUILDTAB")
+    -- Over the spellbook, which lays out the bars as it hides.
+    press("TOGGLESPELLBOOK")
+    bgs("")
+    press("TOGGLEGUILDTAB")
+    expect(CommunitiesFrame).never.toBeShown()
+    expectBars()
+end
+
+@test("the action bars stay after the guild window was opened in combat")
+local function inCombat()
+    mock.player:enterCombat()
+    wait()
+    bgs("")
+    expect(CommunitiesFrame).toBeShown()
+    press("TOGGLESPELLBOOK")
+    press("TOGGLESPELLBOOK")
+    mock.pressKey("ESCAPE")
+    wait()
+    bgs("bank")
+    mock.player:leaveCombat()
+    mock.waitSeconds(2)
+    if CommunitiesFrame:IsShown() then press("TOGGLEGUILDTAB") end
+    expectBars()
+end
+
+@test("the action bars stay after What's New, the options and the banners")
+local function windows()
+    s.version("v1.5.0")
+    bgs("news")
+    expect(addon.WhatsNew.Frame()).toBeShown()
+    press("TOGGLESPELLBOOK")
+    for _ = 1, 3 do
+        if addon.WhatsNew.Frame():IsShown() then
+            mock.pressKey("ESCAPE")
+            wait()
+        end
+    end
+    expect(addon.WhatsNew.Frame()).never.toBeShown()
+    bgs("options")
+    mock.pressKey("ESCAPE")
+    wait()
+    bgs("banner")
+    mock.waitSeconds(20)
+    expectBars()
+end
+
+@test("the check sees a bar lost to a window that addon code opened")
+local function control()
+    G.PlayerSpellsUtil.ToggleSpellBookFrame()
+    wait()
+    G.PlayerSpellsUtil.ToggleSpellBookFrame()
+    wait()
+    local found, refused = fight()
+    expect(found).toContain("MainActionBar has no anchor")
+    expect(refused).toBeGreaterThan(0)
+end
