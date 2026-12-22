@@ -202,7 +202,7 @@ function P.Listen(fn) listeners[#listeners + 1] = fn end
 local function changed(author)
     for _, fn in ipairs(listeners) do
         local ok, err = pcall(fn, author)
-        if not ok then log("Progress", "A listener failed: %s", tostring(err)) end
+        if not ok and board.LogError then board.LogError("Progress", "A listener failed", err) end
     end
 end
 

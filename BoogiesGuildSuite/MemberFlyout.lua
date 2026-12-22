@@ -192,7 +192,7 @@ local function tryLend(unit)
     local ok,err=pcall(lend,unit)
     if not ok and not lendFailed then
         lendFailed=true
-        log("Card","Borrowing a body failed: %s",tostring(err))
+        if addon.LogError then addon.LogError("Card","Borrowing a body failed",err) end
     end
 end
 -- Every player who has a unit now, not only one just moused over, targeted or given a nameplate:
@@ -542,7 +542,7 @@ looker:SetScript("OnUpdate",function(_,elapsed)
     local ok,err=pcall(lookAround)
     if not ok and not lookFailed then
         lookFailed=true
-        log("Card","Looking for a body failed: %s",tostring(err))
+        if addon.LogError then addon.LogError("Card","Looking for a body failed",err) end
     end
 end)
 local events=CreateFrame("Frame")

@@ -66,7 +66,7 @@ function Bank.Listen(fn) listeners[#listeners + 1] = fn end
 local function changed()
     for _, fn in ipairs(listeners) do
         local ok, err = pcall(fn)
-        if not ok then log("Bank", "A listener failed: %s", tostring(err)) end
+        if not ok and board.LogError then board.LogError("Bank", "A listener failed", err) end
     end
 end
 

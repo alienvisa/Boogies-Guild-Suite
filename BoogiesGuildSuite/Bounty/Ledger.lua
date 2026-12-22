@@ -78,7 +78,7 @@ function Ledger.Listen(fn) listeners[#listeners + 1] = fn end
 local function changed(author)
     for _, fn in ipairs(listeners) do
         local ok, err = pcall(fn, author)
-        if not ok then log("Ledger", "A listener failed: %s", tostring(err)) end
+        if not ok and board.LogError then board.LogError("Ledger", "A listener failed", err) end
     end
 end
 

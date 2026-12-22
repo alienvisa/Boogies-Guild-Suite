@@ -87,7 +87,7 @@ function T.SetLook(name)
     if not changed then return end
     for _, fn in ipairs(lookListeners) do
         local ok, err = pcall(fn, look)
-        if not ok and board.Log then board.Log("Window", "A look listener failed: %s", tostring(err)) end
+        if not ok and board.LogError then board.LogError("Window", "A look listener failed", err) end
     end
 end
 -- Tints `tex` with `color` (T.PAPER, T.WOOD), now and whenever the look changes.
