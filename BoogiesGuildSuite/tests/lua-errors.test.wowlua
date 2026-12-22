@@ -1,0 +1,132 @@
+-- Debug.lua: Lua errors from the addon's code are kept for the debug log and its report; other
+-- addons' errors are not.
+import test, beforeEach, expect from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as s from "./support"
+
+local _, addon = ...
+s.use(addon)
+
+@beforeEach
+local function setup()
+    addon.DebugLog.Clear()
+end
+
+-- The tests' own error handler stands in for the client's (Blizzard_ScriptErrors), which gives the
+-- game's error window each error with its stack and locals. This does the same, with the real window.
+local function clientHandler(message: any)
+    -- Without this file's own calls: it is in the addon's folder, so they would count as the addon's.
+    local stack = debugstack(2):gsub("[^\n]*lua%-errors%.test.*$", "")
+    _G.ScriptErrorsFrame:DisplayMessageInternal(message, 0, stack, debuglocals(3))
+    return message
+end
+
+-- Raises an error from `path` through the game's error handler, called by `caller` if given.
+local function raise(path: string, text: string, caller: string?)
+    local inner: any = assert(loadstring("local payload = 'secret plans' error('" .. text .. "')", "@Interface/AddOns/" .. path))
+    local run: any = inner
+    if caller then
+        run = assert(loadstring("local f = ... f() return 1", "@Interface/AddOns/" .. caller))
+    end
+    xpcall(function() run(inner) end, clientHandler)
+end
+
+local function errors(): any[]
+    return addon.DebugLog.Errors()
+end
+
+@test("an error in the addon's code is kept with its place, stack and locals, and logged")
+local function own()
+    raise("BoogiesGuildSuite/Bounty/Hunt.lua", "boom")
+    expect(#errors()).toBe(1)
+    local e = errors()[1]
+    expect(e.message:find("BoogiesGuildSuite/Bounty/Hunt.lua:1: boom", 1, true) ~= nil).toBe(true)
+    expect(e.stack:find("Hunt.lua", 1, true) ~= nil).toBe(true)
+    expect(e.locals:find("secret plans", 1, true) ~= nil).toBe(true)
+    expect(s.logged("%[Lua Error%]  .*Hunt.lua:1: boom")).toBe(1)
+end
+
+@test("another addon's error is not kept")
+local function foreign()
+    raise("SomeBars/Core.lua", "boom")
+    expect(#errors()).toBe(0)
+    expect(s.logged("boom")).toBe(0)
+end
+
+@test("another addon's error under the addon's code is kept, but not one only passing through its libraries")
+local function through()
+    raise("SomeBars/Core.lua", "called", "BoogiesGuildSuite/GuildWindow.lua")
+    expect(#errors()).toBe(1)
+    raise("SomeBars/Core.lua", "dispatched", "BoogiesGuildSuite/Libs/AceComm-3.0.lua")
+    expect(#errors()).toBe(1)
+end
+
+@test("a repeated error is counted, and logged once")
+local function repeated()
+    for _ = 1, 5 do raise("BoogiesGuildSuite/Sync.lua", "again") end
+    expect(#errors()).toBe(1)
+    expect(errors()[1].count).toBe(5)
+    expect(s.logged("again")).toBe(1)
+end
+
+@test("a paused log still keeps errors, and clearing forgets them")
+local function pausing()
+    addon.DebugLog.Toggle()
+    local pause: any = nil
+    for _, child in ipairs({ _G.BoogiesGuildSuiteDebugWindow:GetChildren() }) do
+        if child.GetText and child:GetText() == "Pause" then pause = child end
+    end
+    pause:Click()
+    raise("BoogiesGuildSuite/Sync.lua", "while paused")
+    pause:Click()
+    addon.DebugLog.Toggle()
+    expect(#errors()).toBe(1)
+    addon.DebugLog.Clear()
+    expect(#errors()).toBe(0)
+end
+
+@test("the report starts with the errors, and says so when there are none")
+local function report()
+    expect(addon.DebugLog.Report():find("No Lua errors", 1, true) ~= nil).toBe(true)
+    raise("BoogiesGuildSuite/Sync.lua", "reported")
+    raise("BoogiesGuildSuite/Sync.lua", "reported")
+    local text = addon.DebugLog.Report()
+    expect(text:find("Lua errors: 1", 1, true) ~= nil).toBe(true)
+    expect(text:find("2x", 1, true) ~= nil).toBe(true)
+    expect(text:find("secret plans", 1, true) ~= nil).toBe(true)
+end
+
+@test("an error with a value the game hides is kept without it, and broken text is made printable")
+local function hidden()
+    local window = _G.ScriptErrorsFrame
+    window:DisplayMessageInternal(secretwrap("hidden words"), 0, "Interface/AddOns/BoogiesGuildSuite/Sync.lua:9: in f", "x = \"\1\255\"")
+    expect(#errors()).toBe(1)
+    expect(errors()[1].message).toBe("(hidden by the game)")
+    expect(errors()[1].locals:find("[\1\255]")).toBeNil()
+end
+
+@test("the last 25 different errors are kept")
+local function limit()
+    for i = 1, 30 do raise("BoogiesGuildSuite/Sync.lua", "number " .. i) end
+    expect(#errors()).toBe(25)
+    expect(errors()[1].message:find("number 6$") ~= nil).toBe(true)
+end
+
+@test("an action the game blocks and blames on the addon is kept")
+local function blocked()
+    mock.fireEvent("ADDON_ACTION_BLOCKED", "BoogiesGuildSuite", "MainActionBar:Hide()")
+    mock.fireEvent("ADDON_ACTION_FORBIDDEN", "SomeBars", "TargetUnit()")
+    expect(#errors()).toBe(1)
+    expect(errors()[1].message:find("MainActionBar:Hide()", 1, true) ~= nil).toBe(true)
+end
+
+@test("an error the addon catches itself is kept")
+local function caught()
+    local armed = true
+    addon.Theme.OnLook(function() if armed then error("listener broke") end end)
+    addon.Options.SetLook(addon.Theme.Look() == "dark" and "light" or "dark")
+    armed = false
+    expect(#errors()).toBe(1)
+    expect(errors()[1].message:find("A look listener failed: .*listener broke") ~= nil).toBe(true)
+    expect(s.logged("%[Window Error%]  A look listener failed: .*listener broke")).toBe(1)
+end

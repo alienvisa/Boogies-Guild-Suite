@@ -1,0 +1,27 @@
+-- Debug.lua with BugGrabber, which keeps errors from the game's own error window: the addon's errors
+-- come from BugGrabber instead, with paths that leave out Interface/AddOns/.
+import test, expect from "wowlua:test"
+import * as mock from "wowlua:mock"
+
+local _, addon = ...
+
+@test("the addon's errors are taken from BugGrabber, once each, and other addons' are not")
+local function grabbed()
+    local heard: any = nil
+    _G.BugGrabber = {
+        RegisterCallback = function(_: any, event: string, fn: any)
+            expect(event).toBe("BugGrabber_BugGrabbed")
+            expect(heard).toBeNil()
+            heard = fn
+        end,
+    }
+    mock.fireEvent("PLAYER_LOGIN")
+    mock.fireEvent("PLAYER_LOGIN")
+    addon.DebugLog.Clear()
+    heard("BugGrabber_BugGrabbed", { message = "BoogiesGuildSuite/Sync.lua:12: boom", stack = "[BoogiesGuildSuite/Sync.lua]:12: in function <x>", locals = "a = 1" })
+    heard("BugGrabber_BugGrabbed", { message = "SomeBars/Core.lua:12: boom", stack = "[SomeBars/Core.lua]:12: in function <x>" })
+    heard("BugGrabber_BugGrabbed", { message = "[ADDON_ACTION_BLOCKED] AddOn 'BoogiesGuildSuite' tried to call the protected function 'X()'.", stack = "[BoogiesGuildSuite/Sync.lua]:12: in function <x>" })
+    _G.BugGrabber = nil
+    expect(#addon.DebugLog.Errors()).toBe(1)
+    expect(addon.DebugLog.Errors()[1].message).toBe("BoogiesGuildSuite/Sync.lua:12: boom")
+end

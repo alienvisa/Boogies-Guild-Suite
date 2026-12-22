@@ -73,7 +73,7 @@ function PvP.Listen(kind, fn) table.insert(listeners[kind], fn) end
 local function tell(kind, foe)
     for _, fn in ipairs(listeners[kind]) do
         local ok, err = pcall(fn, foe)
-        if not ok then log("PvP", "A %s listener failed: %s", kind, tostring(err)) end
+        if not ok and board.LogError then board.LogError("PvP", "A " .. kind .. " listener failed", err) end
     end
 end
 

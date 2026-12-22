@@ -1,4 +1,4 @@
-local _, addon = ...
+local addonName, addon = ...
 ----------------------------------------------------------------------
 -- Boogie's Guild Suite debug log
 --
@@ -8,10 +8,16 @@ local _, addon = ...
 --
 --   addon.Log(category, format, ...)                 an addon event
 --   addon.LogSync("in"|"out"|"drop", category, format, ...)   a sync message
+--   addon.LogError(category, what, err)              an error the addon caught itself
+--
+-- Lua errors from the addon's code are kept apart from the log, with their stack and locals, so
+-- sync traffic does not push them out. Other addons' errors are left alone.
 ----------------------------------------------------------------------
 local LIMIT = 500
 local MAX_TEXT = 400
+local MAX_ERRORS, MAX_STACK, MAX_LOCALS = 25, 3000, 1500
 local entries, first, count = {}, 1, 0
+local errors = {}    -- oldest first: { message, stack, locals, count, first, last }
 local paused, syncOnly = false, false
 local frame, output, copyScroll, copyBox, status, pauseButton, copyButton
 
@@ -19,6 +25,7 @@ local DIRECTIONS = {
     ["in"] = { tag = "In", color = "ff66dd66" },
     out = { tag = "Out", color = "ff66ccff" },
     drop = { tag = "Drop", color = "ffff9933" },
+    error = { tag = "Error", color = "ffff5555" },
 }
 
 local function compose(fmt, ...)
@@ -54,7 +61,7 @@ local function plain(entry)
 end
 
 local function visible(entry)
-    return not syncOnly or entry.dir ~= nil
+    return not syncOnly or (entry.dir ~= nil and entry.dir ~= "error")
 end
 
 local function each(fn)
@@ -63,7 +70,8 @@ end
 
 local function updateStatus()
     if not frame then return end
-    status:SetText((paused and "Paused" or "Recording") .. "  ·  " .. count .. "/" .. LIMIT)
+    status:SetText((paused and "Paused" or "Recording") .. "  ·  " .. count .. "/" .. LIMIT
+        .. (errors[1] and ("  ·  |cffff5555Errors: " .. #errors .. "|r") or ""))
     pauseButton:SetText(paused and "Resume" or "Pause")
 end
 
@@ -81,8 +89,92 @@ end
 function addon.Log(cat, fmt, ...) record(nil, cat, fmt, ...) end
 function addon.LogSync(dir, cat, fmt, ...) record(DIRECTIONS[dir] and dir or nil, cat, fmt, ...) end
 
+----------------------------------------------------------------------
+-- Lua errors
+----------------------------------------------------------------------
+local function secret(v) return issecretvalue ~= nil and issecretvalue(v) end
+
+-- Text an edit box can show: it shows nothing at all when given control characters or broken UTF-8,
+-- which the locals of a sync error hold.
+local function printable(v, size)
+    if v == nil then return "" end
+    if secret(v) then return "(hidden by the game)" end
+    local text = tostring(v)
+    if #text > size then text = text:sub(1, size) .. "..." end
+    if C_StringUtil and C_StringUtil.EscapeDecimalNonPrintables then
+        return C_StringUtil.EscapeDecimalNonPrintables(text)
+    end
+    return (text:gsub("[^\n\32-\126]", "?"))
+end
+
+-- Keeps an error, or counts it again; true if it is new. Kept while the log is paused, too.
+local function keep(message, stack, locals)
+    message, stack, locals = printable(message, MAX_TEXT), printable(stack, MAX_STACK), printable(locals, MAX_LOCALS)
+    local now = date("%H:%M:%S")
+    for _, e in ipairs(errors) do
+        if e.message == message then
+            e.count, e.last = e.count + 1, now
+            return false
+        end
+    end
+    if #errors == MAX_ERRORS then table.remove(errors, 1) end
+    errors[#errors + 1] = { message = message, stack = stack, locals = locals, count = 1, first = now, last = now }
+    return true, message
+end
+
+-- Whether an error is this addon's: raised in one of its files, or in code that one of them called.
+-- Its libraries are shared, so another addon's error that only passed through them is not.
+local OURS = addonName .. "[/\\]"
+local function ours(message, stack)
+    if type(message) == "string" and not secret(message) then
+        local place = message:match("^(.-):%d+:")
+        if place and place:find(OURS) then return true end
+    end
+    if type(stack) ~= "string" or secret(stack) then return false end
+    for line in stack:gmatch("[^\n]+") do
+        if line:find(OURS) and not line:find(OURS .. "Libs[/\\]") then return true end
+    end
+    return false
+end
+
+local function capture(message, stack, locals)
+    if not ours(message, stack) then return end
+    local new, text = keep(message, stack, locals)
+    if new then record("error", "Lua", "%s", text) else updateStatus() end
+end
+
+function addon.LogError(cat, what, err)
+    local new, text = keep(what .. ": " .. (secret(err) and "(hidden by the game)" or tostring(err)))
+    if new then record("error", cat, "%s", text) else updateStatus() end
+end
+
+-- The game's own error window gets every Lua error, shown or not. Hooking it, rather than setting an
+-- error handler, leaves the game's error handling untainted. A hook's own error would come back here,
+-- hence the pcall.
+if ScriptErrorsFrame and ScriptErrorsFrame.DisplayMessageInternal then
+    hooksecurefunc(ScriptErrorsFrame, "DisplayMessageInternal", function(_, message, _, stack, locals)
+        pcall(capture, message, stack, locals)
+    end)
+end
+-- BugGrabber keeps errors from that window and passes them on itself. It leaves "Interface/AddOns/"
+-- out of paths, and makes errors of blocked actions, which are taken from their events below.
+local grabbing = false
+local function listenToBugGrabber()
+    local grabber = BugGrabber
+    if grabbing or type(grabber) ~= "table" or type(grabber.RegisterCallback) ~= "function" then return end
+    grabbing = pcall(grabber.RegisterCallback, errors, "BugGrabber_BugGrabbed", function(_, e)
+        if type(e) ~= "table" then return end
+        if type(e.message) == "string" and not secret(e.message) and e.message:find("^%[ADDON_ACTION_") then return end
+        pcall(capture, e.message, e.stack, e.locals)
+    end)
+end
+listenToBugGrabber()
+
 local debug = {}
 addon.DebugLog = debug
+
+-- The errors kept, oldest first.
+function debug.Errors() return errors end
 
 -- The recorded lines, oldest first, without color codes.
 function debug.Lines()
@@ -92,16 +184,25 @@ function debug.Lines()
 end
 
 function debug.Clear()
-    entries, first, count = {}, 1, 0
+    entries, first, count, errors = {}, 1, 0, {}
     if output then output:Clear() end
     updateStatus()
 end
 
-local function report()
+-- What Copy log gives: the versions, the errors in full, then the log.
+function debug.Report()
     local version = addon.Version and addon.Version() or "?"
     local game, build = GetBuildInfo()
-    local lines = debug.Lines()
-    table.insert(lines, 1, string.format("Boogie's Guild Suite %s  ·  WoW %s (%s)", version, tostring(game), tostring(build)))
+    local lines = { string.format("Boogie's Guild Suite %s  ·  WoW %s (%s)", version, tostring(game), tostring(build)),
+        errors[1] and ("Lua errors: " .. #errors) or "No Lua errors" }
+    for i, e in ipairs(errors) do
+        local when = e.first == e.last and e.first or (e.first .. " to " .. e.last)
+        lines[#lines + 1] = string.format("\n%d. %dx  %s  %s", i, e.count, when, e.message)
+        if e.stack ~= "" then lines[#lines + 1] = "Stack:\n" .. e.stack end
+        if e.locals ~= "" then lines[#lines + 1] = "Locals:\n" .. e.locals end
+    end
+    lines[#lines + 1] = "\nLog:"
+    for _, line in ipairs(debug.Lines()) do lines[#lines + 1] = line end
     return table.concat(lines, "\n")
 end
 
@@ -120,7 +221,7 @@ end
 local function showCopy()
     output:Hide()
     copyScroll:Show()
-    copyBox:SetText(report())
+    copyBox:SetText(debug.Report())
     copyBox:SetCursorPosition(0)
     copyBox:HighlightText()
     copyBox:SetFocus()
@@ -231,7 +332,17 @@ end
 
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")
-events:SetScript("OnEvent", function()
+events:RegisterEvent("ADDON_ACTION_BLOCKED")
+events:RegisterEvent("ADDON_ACTION_FORBIDDEN")
+events:SetScript("OnEvent", function(_, event, culprit, action)
+    if event ~= "PLAYER_LOGIN" then
+        -- Not a Lua error, but the game blames this addon for it.
+        if culprit ~= addonName then return end
+        local new, text = keep("The game blocked " .. tostring(action), debugstack and debugstack(2))
+        if new then record("error", "Action", "%s", text) else updateStatus() end
+        return
+    end
+    listenToBugGrabber()
     local version = addon.Version and addon.Version()
     addon.Log("Addon", "Boogie's Guild Suite %s loaded%s", version or "?",
         addon.NeedsRestart and addon.NeedsRestart() and (" (the game still has the TOC of " .. addon.TocVersion() .. ")") or "")

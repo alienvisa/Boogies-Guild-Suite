@@ -114,7 +114,7 @@ After an update that brings new features, a **What's New** window opens a few se
 - `/bgs options` opens the addon's page in the game's options.
 - `/bgs banner` previews the crafting banners.
 - `/bgs dark` and `/bgs light` switch the boards and banners between dark and light.
-- `/bgs debug` opens or closes the debug log. It lists the addon's last 500 events since login: sync messages sent and received, messages it ignored and why, and actions such as posting a bounty or accepting a craft order. Tick **Sync only** to see just the sync traffic, choose **Copy log** and press Ctrl+C to copy it into a bug report, or choose **Pause** to stop recording.
+- `/bgs debug` opens or closes the debug log. It lists the addon's last 500 events since login: sync messages sent and received, messages it ignored and why, and actions such as posting a bounty or accepting a craft order. Tick **Sync only** to see just the sync traffic, choose **Copy log** and press Ctrl+C to copy it into a bug report, or choose **Pause** to stop recording. It also keeps Lua errors that come from this addon, and actions the game blocks because of it, even while paused. **Copy log** puts them at the top with their stack and local values. Other addons' errors are left out.
 
 ## Download and install
 
